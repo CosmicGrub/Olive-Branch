@@ -22,6 +22,7 @@ import 'calendar_day_logic.dart' show formatTimeOfDay, hhmmNow;
 import 'guardian_home.dart';
 import 'guardian_local_scope.dart';
 import 'local_family.dart';
+import 'local_services.dart';
 import 'screen_share_ui.dart' show ShareScreenAction;
 
 class LocalGuardianHome extends StatelessWidget {
@@ -60,6 +61,8 @@ class LocalGuardianHome extends StatelessWidget {
           Expanded(
             child: GuardianHome(
               childName: family.childName,
+              // The one owner id of her records on this phone, so the home tiles and the More hub open the same ones.
+              childId: LocalServices.current.childId,
               childLocalTime: sameZone ? phoneClock : '',
               childZoneAbbr: sameZone ? DateTime.now().timeZoneName : homeZoneLabel(family.homeZone),
               actorLocalTime: phoneClock,

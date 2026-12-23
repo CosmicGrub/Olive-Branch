@@ -331,7 +331,8 @@ const List<LocalDataEntry> localDataCatalogue = <LocalDataEntry>[
   LocalDataEntry(
       area: 'account', scope: LocalScope.device, encrypted: true, maxBytes: 4 * 1024,
       what: 'Whether this phone has an optional Olive account, how far setting it up got, and which child was added '
-          'to it (an id, never her name). Never a PIN, an invite code or a sign-in key: those are not kept here '
+          'to it (an id, never her name), and which account was the first to connect here (an id), so another account on '
+          'the same phone does not open its records. Never a PIN, an invite code or a sign-in key: those are not kept here '
           '(the sign-in key lives only in the phone\'s secure storage). Sealed on the device. Nothing here is '
           'needed to use Olive on this phone, and a device wipe removes it.'),
   LocalDataEntry(
@@ -372,6 +373,7 @@ class LocalServices {
     this.isLive = false,
     this.demoSeeds = true,
     this.keyring,
+    this.standInChildId,
   }) {
     scopeChild(childId); // fails fast on an illegal live scope
   }
@@ -414,6 +416,15 @@ class LocalServices {
   /// Held only to drop the encryption key on a wipe.
   final StoreCipherKeyring? keyring;
 
+  /// The id a grown-up's shell carries when it does not know the child's own (guardian_child_scope.dart). Asked for by
+  /// that id, records come from [childId]: the stand-in is the same for every account, so it must never be an owner.
+  final String? standInChildId;
+
+  /// The same open store, with [childId] as the child it is about.
+  LocalServices lookingAt(String childId, {String? standIn}) => LocalServices(
+      store: store, childId: childId, guardianId: guardianId, isLive: isLive, demoSeeds: demoSeeds, keyring: keyring,
+      standInChildId: standIn);
+
   static LocalServices _current = LocalServices.memory();
   static LocalServices get current => _current;
   static void install(LocalServices services) => _current = services;
@@ -451,7 +462,7 @@ class LocalServices {
   /// [StateError] in a live build for the preview literal 'demo-child', so a
   /// live screen can never write into the demo scope.
   String scopeChild([String? id]) {
-    final String raw = id ?? childId;
+    final String raw = id == null || id == standInChildId ? childId : id;
     if (isLive && raw == 'demo-child') {
       throw StateError('a live build must not scope data to the literal "demo-child"');
     }

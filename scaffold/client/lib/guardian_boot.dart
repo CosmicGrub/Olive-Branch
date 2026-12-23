@@ -40,6 +40,7 @@ import 'device_identity.dart';
 import 'device_role.dart';
 import 'family_account_entry.dart';
 import 'family_account_store.dart';
+import 'guardian_child_scope.dart';
 import 'guardian_home_live.dart';
 import 'app_lock.dart';
 import 'screen_share_ui.dart';
@@ -140,11 +141,11 @@ Future<bool> Function() _liveCheckExistingPin({required String guardianId}) {
 /// runs in memory (nothing persists that run) rather than failing to boot.
 Future<void> _openLocalStorage(String guardianId) async {
   try {
-    await LocalServices.boot(childId: 'guardian-device', guardianId: guardianId, isLive: true);
+    await LocalServices.boot(childId: kOldGuardianDeviceScope, guardianId: guardianId, isLive: true);
   } catch (e) {
     debugPrint('[olive.localStore] on-device storage unavailable, running in memory: $e');
     LocalServices.install(LocalServices.memory(
-        childId: 'guardian-device', guardianId: guardianId, isLive: true, demoSeeds: false));
+        childId: kOldGuardianDeviceScope, guardianId: guardianId, isLive: true, demoSeeds: false));
   }
 }
 
@@ -164,8 +165,9 @@ Future<void> bootLiveGuardian({required String guardianId, required AuthSession 
   // connecting.
   await _openLocalStorage(guardianId);
   unawaited(_startUpdater());
-  final GuardianLocalServices local = GuardianLocalServices.from(LocalServices.current);
   final String childId = await _liveChildId();
+  await useConnectedChildScope(guardianId: guardianId, childId: childId);
+  final GuardianLocalServices local = GuardianLocalServices.from(LocalServices.current);
   final initialTheme = await _fetchInitialTheme(guardianId, childId);
   final bool? serverHasPin = await _fetchServerHasPin(guardianId);
   final bool localPinSet = await _safe(local.pin.isSet, false);
@@ -259,6 +261,7 @@ Future<void> _startUpdater() async {
 /// already-open store (the unified entry opened it to read the role).
 Future<void> bootGuardianFlow(DeviceRole role, {bool reuseStorage = false}) async {
   if (!reuseStorage) await _openLocalStorage(kLocalGuardianScope);
+  await useOfflineChildScope();
   final GuardianLocalServices local = GuardianLocalServices.from(LocalServices.current);
   final LocalFamily? family = await _safe(local.families.load, null);
   final bool pinSet = await _safe(local.pin.isSet, false);
