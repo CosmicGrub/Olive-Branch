@@ -346,6 +346,9 @@ class TabletUpdateService extends ChangeNotifier {
       _fail(TabletUpdateCode.busy);
       return;
     }
+    // A refused phone transfer may still be sitting in [_receiver]: its "refused" phase would otherwise outrank the
+    // update this fallback is about to stage (or any failure of its own) in [view].
+    await stopReceiving();
     final OwnUpdateOffer? offer = _own ?? await engine.ownOffer();
     if (offer == null) {
       _fail(TabletUpdateCode.upToDate);
