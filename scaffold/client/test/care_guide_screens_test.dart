@@ -47,6 +47,7 @@ void main() {
     await t.tap(find.byKey(const Key('careEmergencyButton')));
     await t.pumpAndSettle();
     expect(find.byKey(const Key('careHelplines')), findsOneWidget); // G3: the numbers are on the screen
+    expect(t.widget<Text>(find.byKey(const Key('careRegion_XX_555-0100'))).data, 'XX', reason: 'whose number it is');
   });
 
   testWidgets('G1: with nothing available the emergency button is still there and the draft banner is not', (WidgetTester t) async {

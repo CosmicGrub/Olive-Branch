@@ -29,6 +29,7 @@ import 'connected_devices_screen.dart';
 import 'unlock_challenge.dart' show UnlockResponder;
 import 'unlock_child_screen.dart';
 import 'device_keys.dart';
+import 'local_family.dart' show kHomeZoneDevice;
 import 'local_pin.dart' show kLocalGuardianScope;
 import 'local_services.dart';
 import 'pairing_picture.dart';
@@ -532,6 +533,7 @@ class GuardianMoreScreen extends StatelessWidget {
     final GrowingCareStores stores = GrowingCareStores.forChild(childId: childId);
     _open(context, CareHubScreen(
       service: svc, principal: _careMe, childName: childName, byName: _careByName(context),
+      homeZone: GuardianLocalScope.maybeOf(context)?.family?.homeZone ?? kHomeZoneDevice,
       emergencyVersion: () async => (await card.read(_careMe)).version,
       links: CareHubLinks(
         emergencyCard: (_) => EmergencyCardScreen(childName: childName, baseUrl: baseUrl, guardianId: guardianId,

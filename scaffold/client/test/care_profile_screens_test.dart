@@ -485,6 +485,21 @@ void main() {
     });
   });
 
+  testWidgets('"Show as" left open: what was shown until six is gone at six', (t) async {
+    final String a = (await svc.addPerson(mom, 'Nan', CpPersonKind.carer)).value!;
+    await svc.addEntry(mom, CareProfilePart.safe, 'Peanut allergy');
+    final CpPerson nan = (await svc.read(mom)).people.singleWhere((CpPerson p) => p.id == a);
+    expect(nan.grants[CareProfilePart.safe], isNotNull);
+    final DateTime end = clock.t.add(const Duration(hours: 2));
+    await svc.setGrant(mom, a, CareProfilePart.safe, until: end);
+    await _show(t, CareProfileViewAsScreen(service: svc, plans: plans, principal: mom, personId: a, childName: 'Mia', clock: clock.call));
+    expect(find.text('Peanut allergy'), findsOneWidget);
+    clock.t = end.add(const Duration(seconds: 1));
+    await t.pump(const Duration(hours: 2, seconds: 1));
+    expect(find.text('Peanut allergy'), findsNothing);
+    await t.pumpWidget(const SizedBox());
+  });
+
   group('the doctor sheet', () {
     Widget sheet({Future<bool> Function(String)? pin = _pinOk}) => CareProfileSheetScreen(
           service: svc, plans: plans, principal: mom, childName: 'Mia', meds: meds, emergency: card, verifyPin: pin, clock: clock.call);

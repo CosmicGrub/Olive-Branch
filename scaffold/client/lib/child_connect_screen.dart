@@ -192,6 +192,7 @@ class _ChildConnectScreenState extends State<ChildConnectScreen> {
     if (!mounted || _chosen != null) return;
     if (_adultPic != null) _pinnedFp = await _adultPic!.fingerprint();
     if (!mounted) return;
+    _helloTimer?.cancel(); // the picture did its work; its ten minutes must not close what comes after it
     setState(() {
       _chosen = w;
       _stage = _Stage.keypad;

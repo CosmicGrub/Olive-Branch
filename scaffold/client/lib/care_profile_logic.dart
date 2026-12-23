@@ -842,6 +842,9 @@ String cpDoctorSheetText({
         ].join(', ')}',
       );
     }
+    for (final m in card.medicines) {
+      b.writeln('Medicine on the card: ${<String>[m.name, if (m.dose.isNotEmpty) m.dose].join(', ')}');
+    }
     for (final c in card.contacts) {
       b.writeln('Contact: ${<String>[c.name, if (c.relation.isNotEmpty) c.relation, if (c.phone.isNotEmpty) c.phone].join(', ')}');
     }
@@ -851,7 +854,7 @@ String cpDoctorSheetText({
   b.writeln('MEDICINES (from the medicines log, as written)');
   final List<CpMedLine> lines = cpMedicineLines(meds);
   if (lines.isEmpty) {
-    b.writeln('(none written)');
+    b.writeln((card?.medicines.isEmpty ?? true) ? '(none written)' : '(none in the log; see the emergency card above)');
   } else {
     for (final CpMedLine m in lines) {
       b.writeln('- ${m.text}');

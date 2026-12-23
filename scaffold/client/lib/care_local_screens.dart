@@ -24,6 +24,7 @@ import 'care_local.dart';
 import 'family_structure_logic.dart' show FamilyPrincipal, canEditStructure;
 import 'guardian_local_scope.dart' show GuardianLocalController, GuardianLocalScope;
 import 'hub_widgets.dart';
+import 'local_family.dart' show homeZoneLabel, kHomeZoneDevice;
 import 'screen_share_ui.dart' show ShareScreenAction, ShareRedact;
 
 // ----------------------------------------------------------------- helpers ---
@@ -187,12 +188,16 @@ class CareHubScreen extends StatefulWidget {
     this.emergencyVersion,
     this.clock,
     this.guardianCount = 1,
+    this.homeZone = kHomeZoneDevice,
   });
   final CareService service;
   final FamilyPrincipal? principal;
   final String childName;
   final String? byName;
   final CareHubLinks links;
+
+  /// Her home zone as the family wrote it (local_family.dart). Default: the same as this phone.
+  final String homeZone;
 
   /// Version of the on-device emergency card, shown on its row; null shows no version.
   final Future<int> Function()? emergencyVersion;
@@ -378,7 +383,12 @@ class _CareHubState extends State<CareHubScreen> with _CareLoad<CareHubScreen> {
                 icon: Icons.schedule_outlined,
                 title: 'Her time, your time',
                 subtitle: 'Overlap window',
-                onTap: () => _go(OverlapScreen(childName: widget.childName)),
+                onTap: () => _go(OverlapScreen(
+                  childName: widget.childName,
+                  sameZone: widget.homeZone == kHomeZoneDevice,
+                  herZoneLabel: homeZoneLabel(widget.homeZone),
+                  clock: widget.clock,
+                )),
               ),
             ],
           ),
@@ -939,13 +949,22 @@ class _LocalExpensesState extends State<LocalExpensesScreen> with _CareLoad<Loca
     super.dispose();
   }
 
+  bool _proposing = false;
+
   Future<void> _propose() async {
-    final CareResult<String> r = await widget.service.proposeExpense(
-      widget.principal,
-      _title.text,
-      _amount.text,
-      byName: widget.byName,
-    );
+    if (_proposing) return; // a second tap while the first is being written would record it twice
+    _proposing = true;
+    final CareResult<String> r;
+    try {
+      r = await widget.service.proposeExpense(
+        widget.principal,
+        _title.text,
+        _amount.text,
+        byName: widget.byName,
+      );
+    } finally {
+      _proposing = false;
+    }
     if (!mounted) return;
     if (r.ok) {
       _title.clear();
