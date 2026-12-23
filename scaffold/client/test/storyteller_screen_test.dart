@@ -28,6 +28,16 @@ Future<void> askForAStory(WidgetTester tester) async {
   await tester.pumpAndSettle();
 }
 
+/// Stories are random and some are long enough to push the bookmark row below
+/// the fold, where a bare tap() misses it and only prints a warning. Scroll to
+/// it first, as she would.
+Future<void> tapResume(WidgetTester tester) async {
+  final row = find.text('Pick up right where you stopped');
+  await tester.ensureVisible(row);
+  await tester.pumpAndSettle();
+  await tester.tap(row);
+}
+
 /// MASTERFILE's own mandated minimum widths for a responsive audit: the
 /// Fold5's cover screen and its unfolded main screen, plus a standard phone
 /// width and a desktop-scale width now that Windows is a real target (§5.20).
@@ -230,7 +240,7 @@ void main() {
       await tester.tap(find.text('Stop here for tonight'));
       await tester.pump();
 
-      await tester.tap(find.text('Pick up right where you stopped'));
+      await tapResume(tester);
       await tester.pumpAndSettle();
 
       expect(find.textContaining('Last time, her line was'), findsOneWidget);
@@ -272,22 +282,24 @@ void main() {
 
       // First reread (count=1): storyArtifact()'s own timesRead>=2 threshold
       // isn't met yet, so no nudge.
-      await tester.tap(find.text('Pick up right where you stopped'));
+      await tapResume(tester);
       await tester.pumpAndSettle();
       expect(find.textContaining('star it to keep it close'), findsNothing);
 
       // Bookmark isn't cleared by resuming — tap it again for a second
       // reread (count=2), which crosses the threshold.
-      await tester.tap(find.text('Pick up right where you stopped'));
+      await tapResume(tester);
       await tester.pumpAndSettle();
       expect(find.textContaining('star it to keep it close'), findsOneWidget);
       // Let the 4-second SnackBar actually finish dismissing (pumpAndSettle
       // alone doesn't wait out a real-time auto-dismiss Timer with no
       // animation frame scheduled in between) before the next check.
       await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle(); // and its exit animation, so it cannot cover the row
+      expect(find.textContaining('star it to keep it close'), findsNothing);
 
       // A third reread of the SAME story must not nudge again.
-      await tester.tap(find.text('Pick up right where you stopped'));
+      await tapResume(tester);
       await tester.pumpAndSettle();
       expect(find.textContaining('star it to keep it close'), findsNothing);
     });
@@ -302,9 +314,9 @@ void main() {
       await tester.tap(find.byIcon(Icons.star_border_rounded)); // star it
       await tester.pump();
 
-      await tester.tap(find.text('Pick up right where you stopped'));
+      await tapResume(tester);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Pick up right where you stopped'));
+      await tapResume(tester);
       await tester.pumpAndSettle();
       expect(find.textContaining('star it to keep it close'), findsNothing);
     });
