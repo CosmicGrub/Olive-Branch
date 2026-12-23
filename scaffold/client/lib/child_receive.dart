@@ -193,6 +193,10 @@ class ReceiptQueue {
   /// A receipt older than this, or tried this many times, is let go: it is a courtesy to the sender, not a record.
   static const Duration maxAge = Duration(days: 30);
 
+  /// The longest one receipt may take. The inbox is asked for behind the waiting receipts, and they share one lock, so a
+  /// server that accepts the connection and never answers must not hold her messages back. Not answered = tried later.
+  static const Duration sendTimeout = Duration(seconds: 8);
+
   Future<T> _locked<T>(Future<T> Function() body) {
     final Completer<T> done = Completer<T>();
     _tail = _tail.then((_) async {
@@ -236,7 +240,7 @@ class ReceiptQueue {
     try {
       await _locked(() async {
         try {
-          await send(messageId);
+          await send(messageId).timeout(sendTimeout);
           // Heard: a queued duplicate of the same receipt is no longer needed.
           final List<OutboxItem> items = await _load();
           final List<OutboxItem> kept = items.where((OutboxItem i) => i.id != _itemId(messageId)).toList();
@@ -293,7 +297,7 @@ class ReceiptQueue {
           if (failedAt != null && now.difference(failedAt).inMilliseconds < backoffMs(item.attempts)) continue;
           final String id = _messageIdOf(item)!;
           try {
-            await send(id);
+            await send(id).timeout(sendTimeout);
             items = sent(items, item.id);
             changed = true;
           } on ApiException catch (e) {

@@ -55,6 +55,40 @@ PlayContext ctxFor(String seat, {int seed = 1}) => PlayContext(
     mode: PlayMode.pair, localSeatId: seat, authoritySeatId: 'b', seatIds: const <String>['a', 'b'], rng: Random(seed));
 
 void main() {
+  group('several children in the room', () {
+    test('the grown-up plays with the device that has the seat, whichever was seen first', () async {
+      final DeviceKey adultKey = await newKey(), kidA = await newKey(), kidB = await newKey();
+      final Device adult = makeDevice(role: 'dad', credentials: PlayCredentials(own: adultKey, peerKeys: <Uint8List>[kidA.publicKey, kidB.publicKey], adult: true));
+      final Device a = makeDevice(role: 'ivy', credentials: PlayCredentials(own: kidA, peerKeys: <Uint8List>[adultKey.publicKey], adult: false));
+      final Device b = makeDevice(role: 'ivy', credentials: PlayCredentials(own: kidB, peerKeys: <Uint8List>[adultKey.publicKey], adult: false));
+      for (final Device d in <Device>[adult, a, b]) {
+        addTearDown(d.controller.dispose);
+        await d.controller.start();
+      }
+      adult.discovery.see(a.discovery, seat: 2); // A is seen first
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      b.discovery.see(adult.discovery); // but B is the one that asks for the seat
+      adult.discovery.see(b.discovery, seat: 2);
+      await until(() => adult.controller.awaitingGrownUp, what: 'the confirmation card');
+      adult.controller.admission!.confirm();
+      await until(() => adult.controller.phase == PairingPhase.found && b.controller.phase == PairingPhase.found, what: 'both found');
+      expect(adult.controller.peer!.id, b.discovery.token);
+    });
+
+    test("the child's screen has the same word and picture as the grown-up's card, until the first turn", () async {
+      final Family f = await Family.make();
+      final Device adult = makeDevice(role: 'dad', credentials: f.adultCredentials());
+      final Device child = makeDevice(role: 'ivy', credentials: f.childCredentials());
+      addTearDown(adult.controller.dispose);
+      addTearDown(child.controller.dispose);
+      await introduce(adult, child);
+      await until(() => adult.controller.awaitingGrownUp && child.controller.matchToShow != null, what: 'the card and the line');
+      expect(child.controller.matchToShow!.word, adult.controller.admission!.sas!.word);
+      expect(child.controller.matchToShow!.picture, adult.controller.admission!.sas!.picture);
+      expect(adult.controller.matchToShow, isNull);
+    });
+  });
+
   group('who may play', () {
     test('a device that was never paired cannot play: a calm line, nothing opened, nothing advertised', () async {
       for (final String role in <String>['ivy', 'dad']) {
@@ -189,7 +223,7 @@ void main() {
       expect(adult.controller.peer, isNull);
       expect(adult.controller.awaitingGrownUp, isFalse);
       // The child's device finds the grown-up's again: a fresh hello asks again.
-      child.discovery.lose('Player 1');
+      child.discovery.lose(adult.discovery);
       child.discovery.see(adult.discovery, seat: 1);
       await until(() => adult.controller.awaitingGrownUp, what: 'the card again');
     });

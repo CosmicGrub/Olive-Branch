@@ -369,6 +369,7 @@ class AppUpdater extends ChangeNotifier {
         return;
       }
       _verdict = d;
+      _docBytes = doc; // a download sweeps the folder, and the copy is written again from this
       // Cheap look only (the start of the app never waits on hashing a big file): the finished name only ever exists
       // after a full check, and install() checks the whole file again before anything is handed to Android.
       final ApkEntry file = d.apk!;
@@ -514,7 +515,14 @@ class AppUpdater extends ChangeNotifier {
 
   Future<void> _checkManifests(UpdatePhase before) async {
     final List<UpdateRefusal> refusals = <UpdateRefusal>[];
+    final String asked = channel;
     final List<UpdateVerdict> vs = await _fetchVerdicts(refusals);
+    if (channel != asked) {
+      // An adult chose another channel while the sources were answering: these answers are about the old one.
+      await _staging?.sweep();
+      _set(UpdatePhase.idle);
+      return;
+    }
     final int now = _clock().millisecondsSinceEpoch;
     if (vs.isEmpty) {
       // Offline outranks everything (nothing was said); otherwise the first thing that was wrong. A check that fails
@@ -623,7 +631,8 @@ class AppUpdater extends ChangeNotifier {
           _playBelowMinimum = _verdict!.belowMinimum;
         }
       }
-      _set(info.available ? UpdatePhase.available : UpdatePhase.upToDate);
+      // Already downloaded in an earlier run: what is left is the restart.
+      _set(info.downloaded ? UpdatePhase.ready : (info.available ? UpdatePhase.available : UpdatePhase.upToDate));
     } catch (_) {
       await _save(_state.copyWith(lastAttemptMs: now, lastResult: 'offline'));
       _set(UpdatePhase.idle, failure: UpdateRefusalCode.offline);
@@ -666,6 +675,7 @@ class AppUpdater extends ChangeNotifier {
 
   Future<void> _download({required bool enforceWifi}) async {
     final ApkEntry file = apk!;
+    final UpdateVerdict? offered = _verdict;
     final UpdateStaging staging = _staging!;
     _busy = true;
     final UpdateCancel cancel = _cancel = UpdateCancel();
@@ -703,6 +713,7 @@ class AppUpdater extends ChangeNotifier {
           _guardCheck(_env!, enforceWifi: enforceWifi, file: file, haveBytes: _progress?.doneBytes ?? 0);
         },
       );
+      if (!identical(_verdict, offered)) throw const UpdateRefusal(UpdateRefusalCode.cancelled);
       _progress = DownloadProgress(file.size, file.size);
       await _writeCopy();
       await _save(_state.copyWith(queuedVersionCode: null));
@@ -727,6 +738,11 @@ class AppUpdater extends ChangeNotifier {
   }
 
   Future<void> _onDownloadRefusal(UpdateRefusal r, bool enforceWifi) async {
+    if (_verdict == null) {
+      await _staging?.sweep();
+      _set(UpdatePhase.idle);
+      return;
+    }
     switch (r.code) {
       case UpdateRefusalCode.cancelled:
         _set(UpdatePhase.available);
@@ -953,9 +969,26 @@ class AppUpdater extends ChangeNotifier {
     return null;
   }
 
+  /// What was offered was offered on another channel: it is not downloaded or installed any more. The next check decides
+  /// again. A download that is running stops, and finds nothing to go back to.
+  Future<void> _dropOffer() async {
+    _verdict = null;
+    _docBytes = null;
+    _progress = null;
+    _cancel?.cancel();
+    await _save(_state.copyWith(queuedVersionCode: null));
+    if (_busy) return; // the running check or download sees the change itself
+    await _staging?.sweep();
+    _set(UpdatePhase.idle);
+  }
+
   Future<void> setChannel(String? c) async {
     final String? v = (c == null || c.isEmpty || c == _config.channel) ? null : c;
+    final String before = channel;
     await _save(_state.copyWith(channel: v));
+    if (channel != before && _flavor == UpdateFlavor.direct && !usesGithub && _phase != UpdatePhase.installing) {
+      await _dropOffer();
+    }
     notifyListeners();
   }
 
@@ -994,6 +1027,7 @@ class AppUpdater extends ChangeNotifier {
       if (d.status != UpdateStatus.updateAvailable) return const UpdateRefusal(UpdateRefusalCode.rollback, 'not newer');
       final UpdateDownloader dl = UpdateDownloader(transport: _transport, staging: _staging, sleep: _sleep);
       await dl.stageFromStream(d.apk!, apkBytes);
+      _docBytes = v.document;
       await _manifestCopy.writeAsBytes(v.document, flush: true);
       await _save(_state.copyWith(
         highestSeenSequence: d.manifest.sequence,

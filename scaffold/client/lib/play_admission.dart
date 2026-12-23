@@ -158,6 +158,9 @@ class PlayAdmission extends ChangeNotifier {
   PlayState get state => _state;
   bool get admitted => _state == PlayState.admitted;
 
+  /// The paired device in this lobby's one seat, or null while it is free.
+  Uint8List? get seatedKey => _peerKey;
+
   /// Opens a lobby: a fresh lobby key, accepted for [kLobbyWindow]. Reopening rotates the key and drops any session.
   Future<void> openWindow({Duration ttl = kLobbyWindow}) async {
     final SimpleKeyPair kp = await X25519().newKeyPair();
@@ -253,12 +256,15 @@ class PlayAdmission extends ChangeNotifier {
   /// address, a bad or flipped frame, a counter that does not strictly rise (replay, reorder), a different session.
   Future<Uint8List?> openTurn(List<int> frame, String? remote) async {
     try {
-      if (_state != PlayState.admitted || _keyIn == null || _sid == null) return null;
+      final Uint8List? key = _keyIn, sid = _sid;
+      if (_state != PlayState.admitted || key == null || sid == null) return null;
       if (remote == null || remote != _remote) return null;
       final int? seq = frameSeq(frame);
       if (seq == null || seq <= _lastSeq) return null;
-      final OpenedFrame? f = await openFrame(_keyIn!, _sid!, frame);
+      final OpenedFrame? f = await openFrame(key, sid, frame);
       if (f == null) return null;
+      // Looked at again after the wait: a copy of this frame may have got through meanwhile, or the session changed.
+      if (!identical(key, _keyIn) || _state != PlayState.admitted || f.seq <= _lastSeq) return null;
       _lastSeq = f.seq;
       return f.payload;
     } catch (_) {

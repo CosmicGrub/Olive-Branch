@@ -254,13 +254,14 @@ export function receive(s: PlaySession, env: Envelope, senderSeat: string): Verd
 
   if (env.t === 'req_state') return { accept: true, control: true };
 
-  if (env.t === 'state') {
+  // A state is the whole truth and a goodbye is the last word: neither needs what came before it.
+  if (env.t === 'state' || env.t === 'bye') {
     if (env.n <= s.lastPeerN) return no(env.n === s.lastPeerN ? 'duplicate' : 'stale');
     s.lastPeerN = env.n;
     return { accept: true, control: false };
   }
 
-  // move, rematch, rematch_ok, bye: strictly in order.
+  // move, rematch, rematch_ok: strictly in order.
   if (env.n === s.lastPeerN + 1) { s.lastPeerN = env.n; return { accept: true, control: false }; }
   if (env.n <= s.lastPeerN) return no(env.n === s.lastPeerN ? 'duplicate' : 'stale');
   return no('gap', true);
