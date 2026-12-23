@@ -306,6 +306,13 @@ class TabletUpdateReceiver extends ChangeNotifier {
         _part = File('${_dir!.path}${Platform.pathSeparator}u${_docSha!.substring(0, 16)}.part');
         await _openAndResumeFromDisk(u.apk);
         _retries = 0;
+        if (_received >= u.apk.size) {
+          // The whole file already sat on disk, verified chunk by chunk: the process must have died between the
+          // last write and the rename into place. There is nothing left to ask for; finish what was already there
+          // instead of sitting in "downloading" forever ([_requestWindow] would just return having nothing to do).
+          await _finalize();
+          return;
+        }
         _set(ReceivePhase.downloading);
         await _requestWindow();
       });
