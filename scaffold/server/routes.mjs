@@ -784,13 +784,14 @@ export function registerRoutes(api, pool, storage = defaultMediaStorage, opts = 
   // ===========================================================================
 
   // Does this principal hold a LIVE, unrestricted guardian edge to this child?
+  // An observer-only guardian (§17.3) may look but not hand out access.
   // (The same check every guardian-only identity route in this file runs
   // inline; one helper here so the new routes cannot drift apart.)
   const holdsLiveGuardianEdge = async (userId, childId) => {
     const now = new Date();
     const edges = await edgesFor(pool, userId);
     return edges.some((e) =>
-      e.childId === childId && e.role === 'guardian' && !e.restricted &&
+      e.childId === childId && e.role === 'guardian' && !e.restricted && !e.observerOnly &&
       !e.closedAt && (!e.expiresAt || new Date(e.expiresAt) > now));
   };
   const isDbInputError = (e) => /^(22|23)/.test(String(e?.code ?? ''));
@@ -1094,8 +1095,8 @@ export function registerRoutes(api, pool, storage = defaultMediaStorage, opts = 
       const edges = await edgesFor(pool, c.principal.userId);
       // An observer-only guardian reads and never writes (§17.3).
       const isLiveGuardian = edges.some((e) =>
-        e.childId === c.childId && e.role === 'guardian' && !e.restricted &&
-        !e.observerOnly && !e.closedAt && (!e.expiresAt || new Date(e.expiresAt) > now));
+        e.childId === c.childId && e.role === 'guardian' && !e.restricted && !e.observerOnly &&
+        !e.closedAt && (!e.expiresAt || new Date(e.expiresAt) > now));
       if (!isLiveGuardian) return { status: 403, body: { error: 'not_a_guardian_of_child' } };
 
       const pin = c.body?.pin;

@@ -323,7 +323,7 @@ export async function runRematerializeSweep(pool, opts = {}) {
 // --------------------------------------------------------------- deliver ----
 export const DEFAULT_DELIVER_BATCH = 200;
 // The push step: how many children are notified at once, and how long the whole step may take.
-export const PUSH_CONCURRENCY = 4;
+export const PUSH_CONCURRENCY = 8;
 export const PUSH_BUDGET_MS = 20_000;
 const INTENDED_SILENCE = new Set(['gated_quiet_hours', 'no_push_capability']);
 
@@ -350,7 +350,9 @@ const INTENDED_SILENCE = new Set(['gated_quiet_hours', 'no_push_capability']);
  *      time; child-safety P1-P11), and notify.mjs applies sendGuard() and the
  *      asleep/school gate on top, so a sleeping child's lock screen never
  *      lights. The app stays offline-first: it still learns of a message by
- *      polling its inbox, push only shortens the wait. No push provider is
+ *      polling its inbox, push only shortens the wait. With `opts.deferPush`
+ *      the pushes are returned as `out.toPush` instead of sent, so
+ *      runDeliverPass() can send them outside the job lock. No push provider is
  *      configured by default (FCM needs the owner's Firebase project), in which
  *      case notify reports a per-device config result and nothing is sent.
  *
@@ -442,6 +444,17 @@ export async function pushDelivered(pool, out, { notify, concurrency = PUSH_CONC
   clearTimeout(timer);
   count.pushFailed = todo.length - count.pushed - count.noDevice - count.silent;
   return Object.assign(out, count);
+}
+
+/**
+ * The sweep as a host runs it: the database steps under the `deliver` lock, the pushes after the lock
+ * is given back. The network is not under our control, and while the lock is held no other worker can
+ * deliver anything to any child. Same return shape as withJobLock().
+ */
+export async function runDeliverPass(pool, opts = {}, sweep = runDeliverSweep) {
+  const out = await withJobLock(pool, 'deliver', () => sweep(pool, { ...opts, deferPush: true }));
+  if (out.locked) await pushDelivered(pool, out.result, { notify: opts.notify });
+  return out;
 }
 
 // ------------------------------------------------------- end-stale-calls ---
@@ -834,12 +847,12 @@ export async function runNamedJob(pool, databaseUrl, jobName, storage = defaultM
   // tick would bury every other line in `docker logs`. Failures still log.
   if (!opts.quiet) logLine({ event: 'start', job: jobName, at: startedAt.toISO() });
 
-  const notify = opts.notify ?? notifyDevices;
   let lockResult;
   try {
-    lockResult = await withJobLock(pool, jobName, async () => {
+    // deliver takes its own lock: its pushes are sent after the lock is released.
+    if (jobName === 'deliver') lockResult = await runDeliverPass(pool, { notify: opts.notify ?? notifyDevices });
+    else lockResult = await withJobLock(pool, jobName, async () => {
       if (jobName === 'rematerialize') return runRematerializeSweep(pool, {});
-      if (jobName === 'deliver') return runDeliverSweep(pool, { notify, deferPush: true });
       if (jobName === 'end-stale-calls') return runEndStaleCallsJob(pool, {});
       if (jobName === 'reap-media') return runMediaReapSweep(pool, storage, {});
       if (jobName === 'sweep-orphan-media') return runOrphanMediaSweep(pool, storage, {});
@@ -850,7 +863,6 @@ export async function runNamedJob(pool, databaseUrl, jobName, storage = defaultM
       if (jobName === 'health-alert') return runHealthAlertSubprocess(databaseUrl);
       throw new Error(`unknown job: ${jobName}`);
     });
-    if (jobName === 'deliver' && lockResult.locked) await pushDelivered(pool, lockResult.result, { notify });
   } catch (e) {
     const durationMs = DateTime.utc().diff(startedAt).as('milliseconds').toFixed(0);
     errLine({ event: 'end', job: jobName, status: 'failed', duration_ms: durationMs,

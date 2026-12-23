@@ -782,24 +782,21 @@ void main() {
     });
   });
 
-  test('the session the service installed still works after its screen (and the service) is gone', () async {
-    // No client is passed, as in the app: the service makes and closes its own.
-    final HttpServer srv = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-    addTearDown(() => srv.close(force: true));
-    srv.listen((HttpRequest r) async {
-      await r.drain<void>();
+  test('leaving the account page does not cut off the session it installed for the whole app', () async {
+    final HttpServer web = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => web.close(force: true));
+    web.listen((HttpRequest r) async {
       r.response.headers.contentType = ContentType.json;
-      r.response.write(jsonEncode(<String, Object?>{'sessionToken': 'fresh', 'children': <Object?>[]}));
+      r.response.write(jsonEncode(<String, Object?>{'sessionToken': 'fresh', 'children': <Object?>[], 'hasPin': true}));
       await r.response.close();
     });
     final DeviceIdentityStore ids = DeviceIdentityStore(storage: MemSecure());
-    await ids.save(const DeviceIdentity(
-        sessionToken: 'old', deviceId: 'd1', role: 'guardian', targetId: 'g1', deviceCredential: 'cred'));
-    final FamilyAccountService s = FamilyAccountService(baseUrl: 'http://127.0.0.1:${srv.port}', identityStore: ids);
-    await s.snapshot();
-    final AuthSession session = AuthSession.current!;
-    expect(await session.refresh(), 'fresh');
-    s.dispose();
-    expect(await session.refresh(), 'fresh', reason: 'the app-wide session has its own transport');
+    await ids.save(const DeviceIdentity(sessionToken: '', deviceId: 'd', role: 'guardian', targetId: 'g', deviceCredential: 'c'));
+    // The service makes its own connection here, as the real page does.
+    final FamilyAccountService page = FamilyAccountService(baseUrl: 'http://127.0.0.1:${web.port}', identityStore: ids);
+    await page.snapshot();
+    final AuthSession app = AuthSession.current!;
+    page.dispose();
+    expect(await app.refresh(), 'fresh');
   });
 }

@@ -8,6 +8,7 @@ import 'package:olive_client/device_keys.dart';
 import 'package:olive_client/local_pin.dart';
 import 'package:olive_client/local_services.dart';
 import 'package:olive_client/pairing_protocol.dart';
+import 'package:olive_client/paired_tablet_gate.dart';
 import 'package:olive_client/pairing_records.dart';
 
 void main() {
@@ -96,7 +97,7 @@ void main() {
     final ChildPairing p = ChildPairing(cert: cert, adultKey: ak.publicKey, adultName: 'Mom', childName: 'Ivy', unlockVerifier: verifier);
     await repo.save(p);
 
-    final PairedGate gate = PairedGate(pairing: p, repo: repo, pin: LocalPinService(pins));
+    final PairedTabletGate gate = PairedTabletGate(pairing: p, records: repo, pin: LocalPinService(pins));
     expect(gate.phoneOnly, isFalse);
     expect(await gate.verifyPin('4829'), isTrue, reason: 'and the verifier is now held in memory');
     expect(await gate.verifyPin('0000'), isFalse);

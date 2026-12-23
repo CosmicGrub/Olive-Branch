@@ -311,7 +311,7 @@ export interface RosterEntry { id: string; name: string; role: string; }
  * "here is the record, and here is exactly where it does not verify" than by
  * nothing), a roster mapping every id to a name, and the other court-relevant
  * records: custody order history, the expense ledger with its append-only
- * history, exchange logs and doses. Care notes are never part of it (§12.5).
+ * history, exchange logs and doses. Care notes are not evidence and are left out.
  */
 export interface CertifiedBundle {
   v: 2;
@@ -329,6 +329,8 @@ export interface CertifiedBundle {
   exchangeArrivals: unknown[];
   exchangeRunningLate: unknown[];
   doses: unknown[];
+  /** Only in bundles exported before care notes were removed; kept so those still verify. */
+  careNotes?: unknown[];
 }
 
 /** SHA-256 over the canonical form: reproducible by anyone from the file. */

@@ -604,6 +604,10 @@ const chain = await seedFamily();
   check('G v2 bundle', 'the care note exists but is NOT in the bundle, under any name (§12.5: never in the court log)',
     `${(await admin.query(`SELECT count(*)::int AS n FROM care_note WHERE child_id = $1`, [IVY])).rows[0].n}|${'careNotes' in (b ?? {})}|${JSON.stringify(b).includes('slept well')}`,
     '1|false|false');
+  check('G v2 bundle', 'care notes are left out: a note is not evidence', JSON.stringify(b).includes('slept well') || 'careNotes' in b, false);
+  const olderBundle = { ...b, careNotes: [{ note: 'slept well' }] };
+  check('G v2 bundle', 'a bundle exported earlier, with care notes, still verifies',
+    verifyCertifiedBundle(olderBundle, bundleHashOf(olderBundle)).ok, true);
   check('G v2 bundle', 'the legacy top-level fields still equal the bundle (existing clients keep working)',
     JSON.stringify(r.chain) === JSON.stringify(b?.chain) && r.attestation === b?.attestation, true);
 

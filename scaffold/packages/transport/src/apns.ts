@@ -129,7 +129,8 @@ export interface Http2StreamLike {
   on(event: 'end', cb: () => void): void;
   on(event: 'error', cb: (err: Error) => void): void;
   end(body: string): void;
-  close?(code?: number): void;
+  /** Real node:http2 streams have it; cancels a request that ran out of time. */
+  close?(): void;
 }
 export interface Http2SessionLike {
   request(headers: Record<string, string>): Http2StreamLike;
@@ -141,8 +142,8 @@ export interface Http2Like {
   connect(authority: string): Http2SessionLike;
 }
 
-/** Longest one send may take, connecting included; see fcm.ts's FCM_TIMEOUT_MS for why there is one. */
-export const APNS_TIMEOUT_MS = 10_000;
+/** Apple not answering (a black-holed connection emits no error at all) must not hold a send for ever. */
+export const APNS_REQUEST_TIMEOUT_MS = 10_000;
 
 export interface ApnsSendOk { ok: true; apnsId: string | null }
 
@@ -194,7 +195,7 @@ export function openApnsSession(opts: { host?: string; http2Impl?: Http2Like } =
 /**
  * Sends one push via APNs HTTP/2. THROWS on any failure — config
  * (apns_config_missing/invalid), transport (apns_connect_failed/
- * apns_stream_failed/apns_timeout) and API-level (apns_send_failed) alike, all as
+ * apns_stream_failed) and API-level (apns_send_failed) alike, all as
  * `Error & { code: string }`, same convention as fcm.ts's sendFcm().
  *
  * `err.deviceGone === true` marks Apple's own definitive dead-token signals
@@ -211,7 +212,8 @@ export function openApnsSession(opts: { host?: string; http2Impl?: Http2Like } =
  */
 export function sendApns(
   payload: PushPayload,
-  opts: { host?: string; http2Impl?: Http2Like; now?: number; session?: Http2SessionLike; timeoutMs?: number } = {},
+  opts: { host?: string; http2Impl?: Http2Like; now?: number; session?: Http2SessionLike;
+    timeoutMs?: number } = {},
 ): Promise<ApnsSendOk> {
   const creds = readCreds();
   const topic = readTopic();
@@ -220,6 +222,8 @@ export function sendApns(
   const apnsTopic = payload.apns?.topicSuffix ? `${topic}${payload.apns.topicSuffix}` : topic;
   const body = JSON.stringify(toApnsRequestBody(payload));
   const ownsSession = !opts.session;
+
+  const timeoutMs = opts.timeoutMs ?? APNS_REQUEST_TIMEOUT_MS;
 
   let timer: ReturnType<typeof setTimeout> | undefined;
   return new Promise<ApnsSendOk>((resolve, reject) => {
@@ -267,14 +271,11 @@ export function sendApns(
       'content-type': 'application/json',
     });
 
-    const timeoutMs = opts.timeoutMs ?? APNS_TIMEOUT_MS;
     timer = setTimeout(() => {
-      reject(apnsError('apns_timeout', `APNs did not answer within ${timeoutMs} ms`));
-      // An owned session is torn down, not close()d: close() waits for the stream that is stuck. In a shared
-      // one only this stream is cancelled (8 = CANCEL); its opener still closes the session.
-      if (!ownsSession) req.close?.(8);
-      else if (session.destroy) session.destroy();
-      else session.close();
+      reject(apnsError('apns_timeout', `APNs did not answer within ${timeoutMs} ms.`));
+      try { req.close?.(); } catch { /* already gone */ }
+      // close() waits for a connection that is not answering; an owned one is dropped outright.
+      if (ownsSession) (session.destroy ?? session.close).call(session);
     }, timeoutMs);
 
     let status = 0;

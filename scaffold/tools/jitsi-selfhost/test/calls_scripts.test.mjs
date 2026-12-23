@@ -80,10 +80,12 @@ ok(readFileSync(join(stackDir, '.env'), 'utf8').includes(`JWT_APP_SECRET=${sec}`
 ok(readFileSync(join(stackDir, '.env'), 'utf8') === envAfter, 'a second run changes nothing in .env');
 
 // ---- a stack that got its JWT block before the moderator rule existed --------------------------
-const oldStack = `${baseEnv}XMPP_MUC_MODULES=my_module\nENABLE_AUTH=1\nAUTH_TYPE=jwt\nENABLE_GUESTS=0\nJWT_APP_ID=olive-calls\nJWT_APP_SECRET=${sec}\n`;
+const oldStack = `${baseEnv}XMPP_MUC_MODULES=my_module\nENABLE_AUTO_OWNER=1\nENABLE_AUTH=1\nAUTH_TYPE=jwt\nENABLE_GUESTS=0\nJWT_APP_ID=olive-calls\nJWT_APP_SECRET=${sec}\n`;
 writeFileSync(join(stackDir, '.env'), oldStack);
+clearLog();
 r = run('calls-on.sh', ['--timeout', '3'], { FAKE_RUNNING: '1', FAKE_RUNNING_ANY: '1' });
 ok(r.status === 2 && /--recreate/.test(r.stderr) && readFileSync(join(stackDir, '.env'), 'utf8') === oldStack, 'running without the moderator rule: refused, .env untouched');
+ok(!/ up -d/.test(logText()), '... and nothing is started');
 r = run('calls-on.sh', ['--timeout', '3', '--recreate'], { FAKE_RUNNING: '1', FAKE_RUNNING_ANY: '1' });
 const upgraded = readFileSync(join(stackDir, '.env'), 'utf8');
 ok(r.status === 0 && roles(upgraded) === 'my_module,token_affiliation 0 0', `--recreate adds the rule and keeps the owner's own modules (got "${roles(upgraded)}")`);

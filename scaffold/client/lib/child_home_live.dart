@@ -78,7 +78,7 @@ import 'activity_overrides.dart';
 import 'auth_session.dart';
 import 'calendar_day_logic.dart' show DayPartLite;
 import 'call_screen.dart';
-import 'child_call_desk.dart';
+import 'child_calls.dart';
 import 'child_home.dart';
 import 'child_receive.dart' show drainOpenedReceipts;
 import 'child_home_bands_ui.dart' show LocalMidnightWatch;
@@ -107,7 +107,6 @@ class LiveChildHomeScreen extends StatefulWidget {
     this.pushService,
     this.incomingCallChannel,
     this.navigatorKey,
-    this.callDesk,
     this.familyService,
     this.clock,
     this.growthRepository,
@@ -149,10 +148,6 @@ class LiveChildHomeScreen extends StatefulWidget {
   /// the same behavior every build without this param already had.
   final GlobalKey<NavigatorState>? navigatorKey;
 
-  /// The knock and the push listener, owned by the app root so they keep working while the kiosk shows the PIN pad
-  /// instead of this screen (child_call_desk.dart). This screen lends it her name and a session and never disposes it.
-  /// Null = this screen makes its own, which lives as long as the screen does.
-  final ChildCallDesk? callDesk;
   /// Age bands and family structure (suites J and K), local-first: the structure a guardian built
   /// and released on THIS device. Null = the shared in-process [localFamilyService]. Nothing here
   /// touches the network; syncing between devices comes later.
@@ -241,8 +236,8 @@ class _LiveChildHomeScreenState extends State<LiveChildHomeScreen> {
   String? _sessionToken;
   late final WearSyncChannel _wearSync = widget.wearSync ?? WearSyncChannel();
   PushChannel? _pushChannel;
-  ChildCallDesk? _ownDesk;
-  ChildCallDesk? _desk;
+  ChildCalls? _calls;
+  bool _ownsCalls = false;
   // Her derived home (age band, My people, birthday line) from the local family structure.
   // Null (never loaded, or the local read failed) renders the home exactly as before.
   FamilyChildSnapshot? _family;
@@ -308,8 +303,8 @@ class _LiveChildHomeScreenState extends State<LiveChildHomeScreen> {
   void initState() {
     super.initState();
     // Registered before `_load()` resolves on purpose -- see file header.
-    // A desk owned by the app root listens itself, so the watch also works while the PIN pad replaces this screen.
-    if (widget.callDesk == null) _wearSync.listenForCallDad(_handleWatchCallDad);
+    // A host above the kiosk listens itself, so the watch also works while the PIN pad replaces this screen.
+    if (ChildCallsHost.maybeOf(context) == null) _wearSync.listenForCallDad(_handleWatchCallDad);
     _attachCalls();
     _load();
   }
@@ -317,7 +312,7 @@ class _LiveChildHomeScreenState extends State<LiveChildHomeScreen> {
   @override
   void dispose() {
     _pushChannel?.dispose();
-    _ownDesk?.dispose();
+    if (_ownsCalls) _calls?.dispose();
     super.dispose();
   }
 
@@ -469,11 +464,12 @@ class _LiveChildHomeScreenState extends State<LiveChildHomeScreen> {
         );
         _overrides = overridesJson == null ? null : decodeActivityOverrides(overridesJson);
         _sessionToken = api.sessionToken;
-        _desk?.childName = _childName;
-        _desk?.callerName = _presence?.name;
         _family = family;
         _state = _LoadState.ready;
       });
+      // What a knock says from now on (it outlives this screen).
+      _calls?.childName = _childName;
+      _calls?.callerName = _presence?.name;
       unawaited(_growth.observe(_homeAge()));
       // Offline-first: remember what a no-signal start-up needs (her name, her
       // age, the grown-up's hide/pace choices) so the next one is never blank.
@@ -585,18 +581,22 @@ class _LiveChildHomeScreenState extends State<LiveChildHomeScreen> {
       builder: (_) => CallScreen(who: 'ivy', displayName: _childName)));
   }
 
-  // The knock (child_call_desk.dart): a connected device (not a locally paired tablet), no injected test channel, and a
-  // navigator to knock on. Attached before the server load, never behind it.
+  // The knock and the push behind it belong to ChildCallsHost, above the kiosk shell (child_calls.dart), so a call still
+  // reaches her while this screen is not on the glass. Without a host (a test, an entry with no kiosk) this screen keeps
+  // them itself, from the moment it opens and NOT behind the server load. Never on a locally paired tablet, and not
+  // with an injected test channel.
   void _attachCalls() {
     if (widget.localOnly || widget.pushChannel != null) return;
-    final GlobalKey<NavigatorState>? navKey = widget.navigatorKey;
-    if (widget.callDesk == null && navKey != null) {
-      _ownDesk = ChildCallDesk(
-          baseUrl: widget.baseUrl, childId: widget.childId, navigatorKey: navKey, httpClient: widget.httpClient,
-          incomingCallChannel: widget.incomingCallChannel, pushService: widget.pushService);
+    final ChildCalls? above = ChildCallsHost.maybeOf(context);
+    if (above != null) {
+      _calls = above;
+      return;
     }
-    _desk = widget.callDesk ?? _ownDesk;
-    _desk?.attach();
+    _ownsCalls = true;
+    _calls = ChildCalls(
+      baseUrl: widget.baseUrl, childId: widget.childId, navigatorKey: widget.navigatorKey,
+      httpClient: widget.httpClient, pushService: widget.pushService, incomingCallChannel: widget.incomingCallChannel,
+    )..attach();
   }
 
   // Push and calls for a CONNECTED child device (§11, §7.18). Runs after this screen has a real session, and is
@@ -619,7 +619,7 @@ class _LiveChildHomeScreenState extends State<LiveChildHomeScreen> {
       }
       return;
     }
-    await _desk?.startPush(token);
+    await _calls?.startPush(token);
   }
 
   /// The no-signal home. See the file header: pictures only, never raw text.

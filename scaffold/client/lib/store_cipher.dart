@@ -64,33 +64,10 @@ class StoreCipherKeyring {
   StoreCipherKeyring(this._secure);
   final SecureKeyValueStore _secure;
 
-  /// The key in use, once read or made. Null until then, and again after [erase].
-  Future<AesGcmStoreCipher>? _key;
-  Future<void> _erasing = Future<void>.value();
-
   static const String keyName = 'olive_local_store_key_v1';
 
-  /// The install's cipher. Creates and stores a key on first use. After [erase] the same cipher makes and stores a
-  /// NEW key the next time it seals something, so nothing is ever sealed under a key that is no longer kept.
+  /// The install's cipher. Creates and stores a key on first use.
   Future<StoreCipher> cipher() async {
-    await _current();
-    return _KeyringCipher(this);
-  }
-
-  Future<AesGcmStoreCipher> _current() {
-    final Future<AesGcmStoreCipher>? have = _key;
-    if (have != null) return have;
-    final Future<AesGcmStoreCipher> made = _readOrMake();
-    _key = made;
-    // A key that could not be read or kept is not remembered: the next use tries again.
-    made.then<void>((_) {}, onError: (Object _) {
-      if (identical(_key, made)) _key = null;
-    });
-    return made;
-  }
-
-  Future<AesGcmStoreCipher> _readOrMake() async {
-    await _erasing;
     final String? stored = await _secure.read(keyName);
     if (stored != null) {
       try {
@@ -106,22 +83,38 @@ class StoreCipherKeyring {
     return AesGcmStoreCipher(fresh);
   }
 
+  Future<StoreCipher>? _inUse;
+
+  /// The key everything is sealed with right now, made (once) if there is none.
+  Future<StoreCipher> _key() {
+    final Future<StoreCipher> k = _inUse ??= cipher();
+    return k.catchError((Object e) {
+      if (identical(_inUse, k)) _inUse = null; // a keystore that failed is asked again next time
+      throw e;
+    });
+  }
+
+  /// A cipher for a store that outlives [erase]: after it, the next thing written makes and KEEPS a new key. A store
+  /// holding on to the erased key would go on sealing with a key that exists nowhere, and everything written after a
+  /// wipe would be unreadable at the next start. Reads the key once now, so a keystore that does not work is found here.
+  Future<StoreCipher> live() async {
+    await _key();
+    return _LiveCipher(this);
+  }
+
   /// Forgets the key. Everything sealed under it becomes unreadable.
-  Future<void> erase() {
-    _key = null;
-    final Future<void> gone = _secure.delete(keyName);
-    _erasing = gone.then<void>((_) {}, onError: (Object _) {});
-    return gone;
+  Future<void> erase() async {
+    _inUse = null;
+    await _secure.delete(keyName);
+    _inUse = null; // and one asked for while it was being deleted, which may have read the old key
   }
 }
 
-/// The keyring's current key, looked up at each use.
-class _KeyringCipher implements StoreCipher {
-  _KeyringCipher(this._ring);
+class _LiveCipher implements StoreCipher {
+  _LiveCipher(this._ring);
   final StoreCipherKeyring _ring;
-
   @override
-  Future<Uint8List> seal(Uint8List plain, List<int> aad) async => (await _ring._current()).seal(plain, aad);
+  Future<Uint8List> seal(Uint8List plain, List<int> aad) async => (await _ring._key()).seal(plain, aad);
   @override
-  Future<Uint8List> open(Uint8List box, List<int> aad) async => (await _ring._current()).open(box, aad);
+  Future<Uint8List> open(Uint8List box, List<int> aad) async => (await _ring._key()).open(box, aad);
 }

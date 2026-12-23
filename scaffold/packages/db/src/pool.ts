@@ -5736,8 +5736,10 @@ export async function claimGuardianInvite(
     if (row.claimant_user_id && row.claimant_user_id !== userId) {
       return { ok: false, reason: 'already_claimed' };
     }
+    // A sitter whose time ran out may be invited back; every other past edge stays final.
     const member = await q(
-      `SELECT 1 FROM guardianship WHERE child_id = $1 AND user_id = $2`, [row.child_id, userId]);
+      `SELECT 1 FROM guardianship WHERE child_id = $1 AND user_id = $2 AND NOT (${LAPSED_SITTER_EDGE})`,
+      [row.child_id, userId]);
     if (member.length) return { ok: false, reason: 'already_a_member' };
     const updated = await q(
       `UPDATE guardian_invite
@@ -5764,6 +5766,9 @@ export type ConfirmInviteError =
 export const MAX_PARENT_EDGES_PER_CHILD = 4;
 export const MAX_CARER_EDGES_PER_CHILD = 8;
 const PARENT_ROLES: readonly string[] = ['guardian', 'step_parent', 'foster_parent'];
+/** SQL condition: a sitter edge that simply ran out, not one that was closed or restricted. */
+const LAPSED_SITTER_EDGE = `guardianship.role = 'sitter' AND guardianship.closed_at IS NULL
+  AND NOT guardianship.restricted AND guardianship.expires_at <= now()`;
 export const isParentRole = (role: string): boolean => PARENT_ROLES.includes(role);
 
 /**
@@ -5802,7 +5807,7 @@ const sitterEnd = (now: Date, hours: number): string => new Date(now.getTime() +
  * other caller is indistinguishable from "no such invite"), only for an
  * invite someone has actually presented (claimed), and only while the inviter
  * still holds a live guardian edge to the child themself. The edge carries
- * exactly the invite's role and scope. Edge insert and invite consumption are
+ * exactly the invite's role and scope, and a sitter's ends by itself. Edge insert and invite consumption are
  * one transaction: there is no state with one and not the other.
  */
 export async function confirmGuardianInvite(
@@ -5850,10 +5855,10 @@ export async function confirmGuardianInvite(
     const inserted = await q(
       `INSERT INTO guardianship (child_id, user_id, role, scope, valid, expires_at)
        VALUES ($1, $2, $3, $4::jsonb, tstzrange(now() - interval '1 minute', NULL), $5::timestamptz)
-       ON CONFLICT (child_id, user_id) DO UPDATE SET expires_at = EXCLUDED.expires_at
-         WHERE guardianship.role = 'sitter' AND EXCLUDED.role = 'sitter'
-           AND guardianship.closed_at IS NULL AND guardianship.restricted = false
-           AND guardianship.expires_at <= now()
+       ON CONFLICT (child_id, user_id) DO UPDATE
+         SET role = EXCLUDED.role, scope = EXCLUDED.scope, valid = EXCLUDED.valid,
+             expires_at = EXCLUDED.expires_at
+         WHERE ${LAPSED_SITTER_EDGE}
        RETURNING id`,
       [row.child_id, row.claimant_user_id, row.role, JSON.stringify(row.scope ?? {}), accessEndsAt]);
     if (!inserted.length) return { ok: false, reason: 'edge_exists' };

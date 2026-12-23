@@ -20,6 +20,8 @@
 //    entry (and a release is a new entry);
 //  - a story is guardian-authored text, bounded by validateStory (F7); this file has
 //    no way to generate one.
+import 'dart:convert';
+
 import 'family_structure_logic.dart';
 import 'local_services.dart';
 import 'local_store.dart';
@@ -306,47 +308,37 @@ class FamilyService {
     return true;
   }
 
-  /// When [op] can reach her at the earliest. A person or home is written whole, so a change that reaches her brings every
-  /// detail along, including ones a guardian is still holding back: a new label on a held person would show her the
-  /// person. So a change to something with details still pending waits as long as they do. [undoing] is the change an undo
-  /// takes back; it and changes already taken back hold nothing up.
-  static Timing earliestTiming(List<FamilyRecord> records, Map<String, Object?> op, Timing asked, String today, {String? undoing}) {
-    final String? person = _personOf(op), home = _homeOf(op);
-    if ((op['op'] != 'put_person' && op['op'] != 'put_home') || asked.kind == 'hold') return asked;
-    final Set<String?> takenBack = <String?>{undoing, for (final FamilyRecord r in records) r.undoes};
-    final List<HistoryEntry> entries = <HistoryEntry>[for (final FamilyRecord r in records) r.entry];
-    Timing out = asked;
-    for (final HistoryEntry e in pendingChanges(entries, today)) {
-      if (takenBack.contains(e.id)) continue;
-      final bool same = person != null
-          ? _personOf(e.op!) == person || (e.op!['op'] == 'remove_home' && _livedIn(entries, e, person))
-          : _homeOf(e.op!) == home;
-      if (!same) continue;
-      final Timing t = e.timing!;
-      if (t.kind == 'hold') return Timing.hold;
-      if (out.kind == 'now' || t.on!.compareTo(out.on!) > 0) out = t;
-    }
-    return out;
+  /// What [op] is about, as one key: the same person, home, rhythm or area. Null for the settings, which are never held.
+  static String? _about(Map<String, Object?> op) => switch (op['op']) {
+        'put_person' => 'person:${(op['person']! as Map<String, Object?>)['id']}',
+        'remove_person' => 'person:${op['personId']}',
+        'put_home' => 'home:${(op['home']! as Map<String, Object?>)['id']}',
+        'remove_home' => 'home:${op['homeId']}',
+        'set_rhythm' => 'rhythm',
+        'set_area_band' => 'area:${op['area']}',
+        _ => null,
+      };
+
+  /// How the thing [about] names stands in [s], as text that can be compared. 'null' when it is not there.
+  static String _standing(FamilyStructure s, String about) {
+    final int i = about.indexOf(':');
+    final String id = i < 0 ? '' : about.substring(i + 1);
+    final Object? v = switch (i < 0 ? about : about.substring(0, i)) {
+      'person' => s.people.where((Person p) => p.id == id).firstOrNull?.toJson(),
+      'home' => s.homes.where((Home h) => h.id == id).firstOrNull?.toJson(),
+      'rhythm' => s.rhythm.toJson(),
+      _ => s.areaBands[id],
+    };
+    return jsonEncode(v);
   }
 
-  static String? _personOf(Map<String, Object?> op) => switch (op['op']) {
-        'put_person' => (op['person']! as Map<Object?, Object?>)['id'] as String?,
-        'remove_person' => op['personId'] as String?,
-        _ => null,
-      };
-
-  static String? _homeOf(Map<String, Object?> op) => switch (op['op']) {
-        'put_home' => (op['home']! as Map<Object?, Object?>)['id'] as String?,
-        'remove_home' => op['homeId'] as String?,
-        _ => null,
-      };
-
-  /// [person] lived in the home that [removal] takes away (removing it moves them out).
-  static bool _livedIn(List<HistoryEntry> entries, HistoryEntry removal, String person) {
-    final FamilyStructure before = foldIntended(const FamilyStructure(), <HistoryEntry>[
-      for (final HistoryEntry e in entries) if (e.seq < removal.seq) e,
-    ]);
-    return before.people.any((Person p) => p.id == person && p.homeId == removal.op!['homeId']);
+  /// Whether what [op] is about (or the home it puts a person in) stands differently for her than for the guardians.
+  static bool _untold(FamilyStructure hers, FamilyStructure intended, Map<String, Object?> op) {
+    final String? about = _about(op);
+    if (about == null) return false;
+    if (_standing(hers, about) != _standing(intended, about)) return true;
+    final Object? home = op['op'] == 'put_person' ? (op['person']! as Map<String, Object?>)['homeId'] : null;
+    return home != null && _standing(hers, 'home:$home') == 'null';
   }
 
   Future<FamilyWrite> _append(FamilyPrincipal? principal, String actorName, int yearsOld, bool ageKnown, Rhythm? order,
@@ -362,7 +354,14 @@ class FamilyService {
       if (!sv.ok) return FamilyWrite.no(sv.reason!);
     }
     final Map<String, Object?> full = withBefore(intended, (op! as Map).cast<String, Object?>());
-    final Timing timing = earliestTiming(s.records, full, v.timing!, t, undoing: undoes);
+    final Timing timing = v.timing!;
+    // A change replaces the WHOLE person, home or rhythm it is about, as the guardian sees it. If that still holds
+    // something she has not been told, a change that reaches her would carry it along. An undo is let through: it is how
+    // a guardian takes the untold thing away ([undo] picks a timing that tells her nothing).
+    if (undoes == null && timing.kind != 'hold') {
+      final FamilyStructure hers = _withOrder(foldReleased(_base(s), _entries(s), timing.kind == 'date' ? timing.on! : t), order);
+      if (_untold(hers, intended, op as Map<String, Object?>)) return const FamilyWrite.no('tell_first');
+    }
     final String id = 'c${s.nextSeq}';
     final FamilyRecord rec = FamilyRecord(
       entry: HistoryEntry.change(id: id, seq: s.nextSeq, op: full, timing: timing),
@@ -398,6 +397,15 @@ class FamilyService {
     if (s.records.any((FamilyRecord r) => r.entry.entry == 'release' && r.entry.ref == changeId)) {
       return const FamilyWrite.no('already_released');
     }
+    // This change was made on top of any earlier one to the same thing, so telling her this tells her that too.
+    final Set<String> known = releasedIds(_entries(s), t);
+    final Set<String?> undone = <String?>{for (final FamilyRecord r in s.records) r.undoes};
+    final String? about = _about(ch.op!);
+    if (about != null && !undone.contains(changeId) &&
+        s.records.any((FamilyRecord r) => r.entry.entry == 'change' && r.entry.seq < ch!.seq &&
+            !known.contains(r.entry.id) && !undone.contains(r.entry.id) && r.undoes == null && _about(r.entry.op!) == about)) {
+      return const FamilyWrite.no('tell_first');
+    }
     final String id = 'c${s.nextSeq}';
     s = s.copyWith(records: <FamilyRecord>[
       ...s.records,
@@ -422,8 +430,13 @@ class FamilyService {
     final FamilyStructure intended = _withOrder(foldIntended(_base(s), _entries(s)), order);
     final Map<String, Object?> inv = invertOp(ch.op!, intended);
     final bool reached = releasedIds(_entries(s), t).contains(changeId);
-    // Undoing something that never reached her must not announce anything to her: now.
-    final Map<String, Object?> tm = timing ?? (reached ? defaultTiming(inv).toJson() : Timing.now.toJson());
+    // Undoing something that never reached her must not announce anything to her: now, when that leaves things as she
+    // knows them. If putting it back still leaves another untold change in the same place, it is held like that one.
+    final FamilyStructure hers = _withOrder(foldReleased(_base(s), _entries(s), t), order);
+    final String? about = _about(inv);
+    final bool quiet = about == null || _standing(applyOp(hers, inv), about) == _standing(hers, about);
+    final Map<String, Object?> tm =
+        timing ?? (reached ? defaultTiming(inv) : quiet ? Timing.now : Timing.hold).toJson();
     return _append(principal, actorName, yearsOld, ageKnown, order, inv, tm, null, changeId);
   }
 

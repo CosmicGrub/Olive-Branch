@@ -451,7 +451,7 @@ void main() {
       expect(game2.board.columns[0], [Side.a]);
     });
 
-    test('the restarted dealer speaks first and the guest never noticed it was gone: her next move still lands', () async {
+    test('a guest that hears the restarted dealer before it has said anything is still counted from where it is', () async {
       final store = _RecordingStore();
       final t = TwoDevices<Connect4PlayGame>(connect4Spec, storeForDealer: store);
       addTearDown(t.dispose);
@@ -462,8 +462,7 @@ void main() {
       await pumpEventQueue();
       t.dealerGame.tapColumn(3);
       await pumpEventQueue();
-
-      // Killed and relaunched without the guest ever seeing it go away, so the guest says nothing first.
+      // The dealer's app restarts while the link stays up: the guest sees no one leave, and says nothing by itself.
       t.dealer.dispose();
       final game2 = Connect4PlayGame(PlayContext(mode: PlayMode.pair, localSeatId: 'b', authoritySeatId: 'b', seatIds: const ['a', 'b']));
       final dealer2 = PlaySessionController(spec: connect4Spec, game: game2, transport: t.dealerT, store: store,
@@ -472,12 +471,11 @@ void main() {
       dealer2.start();
       expect(await dealer2.resumeSavedGame(), isTrue);
       await pumpEventQueue();
-      expect(t.guest.session.sid, '0909090909090909');
       t.guestGame.tapColumn(0);
       await pumpEventQueue();
-      expect(dealer2.rejected, isNot(contains('gap')));
       expect(game2.board.columns[0], [Side.a]);
       expect(t.guestGame.awaiting, isFalse);
+      expect(dealer2.rejected, isEmpty);
     });
 
     test('a snapshot never carries an outcome, a winner or a score, and a finished game is cleared, not saved', () async {
@@ -740,6 +738,71 @@ void main() {
       await t.start();
       expect(t.dealer.mayRunBots, isTrue);
       expect(t.guest.mayRunBots, isFalse);
+    });
+  });
+
+  group('a message that is lost while both devices are still there', () {
+    late List<ManualTimer> timers;
+    TwoDevices<Connect4PlayGame> two() {
+      timers = <ManualTimer>[];
+      final t = TwoDevices<Connect4PlayGame>(connect4Spec, timerFactory: (d, cb) {
+        final m = ManualTimer(d, cb);
+        timers.add(m);
+        return m;
+      });
+      addTearDown(t.dispose);
+      return t;
+    }
+
+    test('the lost move is sent again by itself', () async {
+      final t = two();
+      await t.start();
+      t.dealerGame.tapColumn(3);
+      await pumpEventQueue();
+      t.guestT.dropNext = 1;
+      t.guestGame.tapColumn(2);
+      await pumpEventQueue();
+      expect(t.guestGame.awaiting, isTrue);
+      timers.lastWhere((ManualTimer m) => m.isActive).fire();
+      await pumpEventQueue();
+      expect(t.dealerGame.board.columns[2], [Side.a]);
+      expect(t.guestGame.awaiting, isFalse);
+      expect(t.guest.session.unacked, isEmpty);
+    });
+
+    test('when only the answer was lost the move is not played twice, and the board arrives', () async {
+      final t = two();
+      await t.start();
+      t.dealerGame.tapColumn(3);
+      await pumpEventQueue();
+      t.dealerT.dropNext = 1;
+      t.guestGame.tapColumn(2);
+      await pumpEventQueue();
+      expect(t.guestGame.awaiting, isTrue);
+      timers.lastWhere((ManualTimer m) => m.isActive).fire();
+      await pumpEventQueue();
+      expect(t.dealerGame.board.columns[2], [Side.a]);
+      expect(t.guestGame.board.columns[2], [Side.a]);
+      expect(t.guestGame.awaiting, isFalse);
+    });
+
+    test('it gives up after a few tries, each one later than the last, instead of sending for ever', () async {
+      final t = two();
+      await t.start();
+      t.dealerGame.tapColumn(3);
+      await pumpEventQueue();
+      timers.clear();
+      t.guestT.dropNext = 1000;
+      t.guestGame.tapColumn(2);
+      await pumpEventQueue();
+      final waits = <int>[];
+      for (int i = 0; i < 20 && timers.any((ManualTimer m) => m.isActive); i++) {
+        final m = timers.lastWhere((ManualTimer m) => m.isActive);
+        waits.add(m.duration.inSeconds);
+        m.fire();
+        await pumpEventQueue();
+      }
+      expect(waits, [2, 4, 8, 16, 32]);
     });
   });
 }

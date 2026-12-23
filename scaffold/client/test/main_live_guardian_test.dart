@@ -12,10 +12,28 @@
 //     handling).
 import 'dart:io';
 
+import 'package:flutter/widgets.dart' show Key;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:olive_client/auth_session.dart';
+import 'package:olive_client/device_identity.dart';
+import 'package:olive_client/family_account_logic.dart' show AccountStep;
+import 'package:olive_client/family_account_screens.dart';
+import 'package:olive_client/family_account_service.dart';
+import 'package:olive_client/guardian_boot.dart';
 import 'package:olive_client/guardian_home_live.dart';
-import 'package:olive_client/main_live_guardian.dart';
 import 'package:olive_client/theme.dart';
+
+import 'support/account_rig.dart' show MemSecure;
+
+class _ServiceWithChildren extends FamilyAccountService {
+  _ServiceWithChildren() : super(baseUrl: 'https://olive.test', client: MockClient((_) async => http.Response('{}', 500)), identityStore: DeviceIdentityStore(storage: MemSecure()));
+  @override
+  Future<AccountSnapshot> snapshot() async => const AccountSnapshot(
+      signedIn: true, serverReached: true, step: AccountStep.family,
+      children: <AccountChild>[AccountChild(id: 'c', name: 'Ivy', role: 'primary', birthDate: '2020-01-01')]);
+}
 
 void main() {
   group('A — OliveLiveGuardian widget threads the resolved boot identity through', () {
@@ -160,6 +178,50 @@ void main() {
         'next boot proceeds to GuardianHome normally" implemented literally as a fresh '
         'boot, not a local setState flip', () {
       expect(src, contains('onComplete: () => bootLiveGuardian('));
+    });
+  });
+
+  testWidgets('a session that ended while the app was starting never gets the connected home drawn over the code screen', (tester) async {
+    int ended = 0;
+    final AuthSession session = AuthSession.device(
+        baseUrl: 'http://api.test',
+        identity: const DeviceIdentity(sessionToken: 'x', deviceId: 'd', role: 'guardian', targetId: 'g-1', deviceCredential: 'c'),
+        store: DeviceIdentityStore(storage: MemSecure()),
+        client: MockClient((http.Request _) async => http.Response('{"error":"device_revoked"}', 401)),
+        onSignedOut: () => ended++);
+    await tester.runAsync(() => bootLiveGuardian(guardianId: 'g-1', session: session));
+    await tester.pump();
+    expect(session.hasEnded, isTrue);
+    expect(ended, 1);
+    expect(find.byType(OliveLiveGuardian), findsNothing);
+    expect(find.byType(OliveLocalGuardian), findsNothing);
+    AuthSession.use(null);
+  });
+
+  group('a connected phone with no child to show', () {
+    testWidgets('an account nobody was added to carries on where setting up stopped, and moves on once a child is there', (tester) async {
+      final service = _ServiceWithChildren();
+      int again = 0;
+      await tester.pumpWidget(GuardianNoChildApp(notAdded: true, service: service, onAgain: () => again++));
+      await tester.pumpAndSettle();
+      expect(find.byType(FamilyAccountScreen), findsOneWidget);
+      expect(find.byType(LiveGuardianHomeScreen), findsNothing);
+      expect(again, 1, reason: 'the account turned out to have a child');
+    });
+
+    testWidgets('a phone that does not know the child and cannot ask says so, and can ask again', (tester) async {
+      int again = 0;
+      await tester.pumpWidget(GuardianNoChildApp(notAdded: false, onAgain: () => again++));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('guardianNoChildOffline')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('guardianNoChildAgain')));
+      expect(again, 1);
+    });
+
+    test('the boot never falls back to a made-up child', () {
+      final String src = File('lib/guardian_boot.dart').readAsStringSync();
+      expect(src, contains('buildChildId: kHasChildIdDartDefine ? kLiveChildId : null'));
+      expect(src, contains('if (childId == null && entry == GuardianEntry.home) {'));
     });
   });
 }

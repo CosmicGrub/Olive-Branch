@@ -174,7 +174,7 @@ class JitsiCallProvider implements CallProvider {
       videoMutedChanged: (muted) => _set(_state.copyWith(cameraEnabled: !muted)),
     );
 
-    KioskChannel? handedOff;
+    KioskChannel? unpinned;
     try {
       // §16.2 #6 / §5.20: the SDK opens the call in its own singleTask
       // Activity, which kiosk lock-task pinning refuses to launch as a second
@@ -188,7 +188,7 @@ class JitsiCallProvider implements CallProvider {
         lockMode = 'none'; // no native kiosk handler on this platform
       }
       if (lockMode != 'none') {
-        handedOff = kiosk;
+        unpinned = kiosk; // set first: a handoff that fails half way may already have let go of the pin
         await kiosk.beginCallHandoff();
       }
       final r = await _sdk.join(buildJitsiOptions(grant, options), listener);
@@ -196,28 +196,33 @@ class JitsiCallProvider implements CallProvider {
         throw CallUnavailableException(CallUnavailableReason.unreachable, r.message);
       }
     } on CallUnavailableException {
-      await _takeBackLock(handedOff);
+      await _repin(unpinned);
       rethrow;
     } on PlatformException catch (e) {
       debugPrint('[olive.call] jitsi join did not start: ${e.code}');
-      await _takeBackLock(handedOff);
+      await _repin(unpinned);
       throw CallUnavailableException(CallUnavailableReason.unreachable, e.code);
     } catch (e) {
       debugPrint('[olive.call] jitsi join did not start: $e');
-      await _takeBackLock(handedOff);
+      await _repin(unpinned);
       throw CallUnavailableException(CallUnavailableReason.unreachable, '$e');
     }
   }
 
-  /// The call never opened, so there is no call screen that will give the lock back when it closes: end the handoff
-  /// (stop also forgets that one was expected, KioskBridge.kt) and lock the tablet again. Null: it was not locked.
-  Future<void> _takeBackLock(KioskChannel? kiosk) async {
+  /// The pin was handed to a call that never opened, so no call Activity will ever close and give it back: take it
+  /// back here. [KioskChannel.stop] first, because that is what clears the native "a call is out" flag; without it the
+  /// app would go on re-pinning itself after a grown-up had let the device go.
+  Future<void> _repin(KioskChannel? kiosk) async {
     if (kiosk == null) return;
     try {
       await kiosk.stop();
+    } catch (e) {
+      debugPrint('[olive.call] could not clear the call handoff: $e');
+    }
+    try {
       await kiosk.start();
     } catch (e) {
-      debugPrint('[olive.call] could not lock the tablet again after a call that did not start: $e');
+      debugPrint('[olive.call] could not lock the device again after a call that did not start: $e');
     }
   }
 

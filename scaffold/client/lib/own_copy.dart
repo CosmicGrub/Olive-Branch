@@ -64,9 +64,9 @@ Future<Map<String, Object?>> buildOwnCopy(
       for (final String k in await ns.list()) {
         doc[k] = await ns.get(k);
       }
-      // A damaged file does not throw: the store sets it aside and the area just looks empty.
-      if (ns.recovery != RecoveryKind.none) unread.add(a);
       if (doc.isNotEmpty) areas[a] = doc;
+      // The store never throws on a damaged file: it sets it aside and starts the area empty. Her copy must say so.
+      if (ns.recovery != RecoveryKind.none) unread.add(a);
     } catch (_) {
       unread.add(a);
     }
@@ -86,17 +86,32 @@ class OwnCopyResult {
   const OwnCopyResult({required this.path, required this.verified, required this.hash, this.unread = const <String>[]});
   final String path;
 
-  /// The areas that could not be read, so are not in the file.
-  final List<String> unread;
-
-  /// Everything of hers on this device is in the file and the file was checked. Only this may stand in for the app's
-  /// own copy (HandoverRecord.copyMade), which goes after the 30 days.
-  bool get complete => verified && unread.isEmpty;
-
   /// The file was read back and its hash equals the hash of what was written.
   final bool verified;
   final String hash;
+
+  /// The areas of [kOwnCopyAreas] this device holds but could not read, so they are NOT in the file.
+  final List<String> unread;
+
+  /// Everything of hers on this device is in the file, and the file is good. Only then may anything that counts on her
+  /// having her copy (the 30 days after which ours is removed) begin.
+  bool get complete => verified && unread.isEmpty;
 }
+
+/// An area in her words, for saying which parts are missing.
+String ownCopyAreaWords(String area) => switch (area) {
+      'journal' => 'your journal',
+      'lists' => 'your lists',
+      'pictures' => 'your pictures',
+      'stories' => 'your stories',
+      'jokes' => 'your jokes',
+      'lessons' => 'what you taught',
+      'collections' => 'your collections',
+      'memorybox' => 'your memory box',
+      'teen' => 'your calendar and free times',
+      'nicknames' => 'what you call your grown-ups',
+      _ => 'something of yours',
+    };
 
 /// Makes the copy and saves it. Throws on a real I/O failure: the caller says so plainly and records nothing.
 Future<OwnCopyResult> saveOwnCopy(

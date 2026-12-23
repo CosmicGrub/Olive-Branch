@@ -109,7 +109,7 @@ const SECRET_PATTERNS = [
   ['bearer-token', /\bBearer\s+(?!\$|\{|<|token\b|xxx|your|test|abc|dev)[A-Za-z0-9._~+/-]{24,}=*/],
 ];
 // name = "value" / name: "value" where the value looks like a real credential.
-const ASSIGN_RE = /\b([A-Za-z0-9_.-]{0,40}(?:password|passwd|passphrase|secret|token|api[_-]?key|apikey|private[_-]?key|credential|store_?pass)[A-Za-z0-9_.-]{0,40})\b["']?\s{0,4}[:=]\s{0,4}["']([^"'\s]{12,200})["']/gi;
+const ASSIGN_RE = /\b([A-Za-z0-9_.-]{0,40}(?:password|passwd|passphrase|secret|token|api[_-]?key|apikey|private[_-]?key|credential|store_?pass)[A-Za-z0-9_.-]{0,40})\b["']?\s{0,4}[:=]\s{0,4}["']([^"'\s]{12,200})["']/i;
 const PLACEHOLDER_VALUE = /^(?:\$|\{\{|<|%|\$\{|process\.env|env\[|change[-_]?me|your[-_]|example|dummy|sample|placeholder|test|fake|mock|redacted|xxx|\*{3,}|\.{3,}|none|null|undefined|secret$|password|devsecret|devkey|abcdef|12345)/i;
 function entropy(s) {
   const f = new Map(); for (const ch of s) f.set(ch, (f.get(ch) ?? 0) + 1);
@@ -229,8 +229,8 @@ function secretHits(s) {
     if (entropy(pw) < 2.8) continue;
     hits.push(['secret', `url-credentials: ${m[0]}`]);
   }
-  // Every assignment on the line: a placeholder in the first must not hide a real value in the second.
-  for (const a of s.matchAll(ASSIGN_RE)) {
+  const a = ASSIGN_RE.exec(s);
+  if (a) {
     const v = a[2];
     const wordy = /^[a-z0-9]+(?:[-_.][a-z0-9]+)+$/i.test(v) && !/[A-Z].*[a-z].*[0-9]|[0-9].*[A-Za-z].*[0-9].*[A-Za-z]/.test(v) && v.length < 40;
     if (!PLACEHOLDER_VALUE.test(v) && !/[${}<>]/.test(v) && !/^(?:https?:\/\/|\/)/.test(v) && !wordy
@@ -370,33 +370,40 @@ const unquote = (p) => {
   return s;
 };
 /**
- * The destination path named by a `diff --git a/P b/P` header, or null. Renames are off in this CLI, so both
- * halves name the same path; that is what makes a path with spaces unambiguous.
+ * The path in a `diff --git` header, for files that have no `+++` line. Null when the two
+ * sides differ (a rename), which the `rename to` line names instead.
  */
-function gitHeaderPath(raw) {
-  const rest = raw.slice('diff --git '.length).replace(/\r$/, '');
-  const quoted = / ("(?:[^"\\]|\\.)*")$/.exec(rest);
-  if (quoted) return unquote(quoted[1]).replace(/^b\//, '');
-  const mid = (rest.length - 1) / 2, left = rest.slice(0, mid), right = rest.slice(mid + 1);
-  if (Number.isInteger(mid) && rest[mid] === ' ') {
-    if (left === right) return right; // diff.noprefix
-    if (left[1] === '/' && right[1] === '/' && left.slice(2) === right.slice(2)) return right.slice(2);
-  }
-  const i = rest.lastIndexOf(' b/'); // a rename in a diff from --stdin
-  return i >= 0 ? rest.slice(i + 3) : null;
+function headerPath(rest) {
+  const quoted = /^("a\/(?:[^"\\]|\\.)*") ("b\/(?:[^"\\]|\\.)*")$/.exec(rest);
+  if (quoted) return unquote(quoted[2]).replace(/^b\//, '');
+  const half = (rest.length - 1) / 2;
+  const from = rest.slice(0, half), to = rest.slice(half + 1);
+  return from.startsWith('a/') && to.startsWith('b/') && from.slice(2) === to.slice(2) ? to.slice(2) : null;
 }
 /** Parse a unified diff into [{file, line, text}] added lines + [{file}] touched paths. */
 export function parseAddedLines(diff) {
   const added = [], paths = [];
-  let file = null, ln = 0;
-  // The path from the `diff --git` header, kept until a `+++` line names it: a binary patch and an empty new
-  // file have no `+++` line at all, and the sensitive-file rule must still see them.
-  let pending = null;
-  const flush = () => { if (pending !== null) paths.push(pending); pending = null; };
+  let file = null, ln = 0, oldLeft = 0, newLeft = 0, header = null;
   for (const raw of String(diff).split('\n')) {
-    if (raw.startsWith('diff --git ')) { flush(); file = null; pending = gitHeaderPath(raw); continue; }
+    if (raw.startsWith('diff --git ')) {
+      // Binary, empty and mode-only files have no '+++' line, so this header is the only place they are named.
+      file = null; oldLeft = newLeft = 0; header = headerPath(raw.slice('diff --git '.length));
+      if (header !== null) paths.push(header);
+      continue;
+    }
+    // Inside a hunk every line is content, even one that looks like a header ("++ x" added is "+++ x").
+    if (file !== null && (oldLeft > 0 || newLeft > 0)) {
+      if (raw.startsWith('+')) { added.push({ file, line: ln, text: raw.slice(1) }); ln++; newLeft--; }
+      else if (raw.startsWith('-')) oldLeft--;
+      else if (!raw.startsWith('\\')) { ln++; oldLeft--; newLeft--; }
+      continue;
+    }
+    if (raw.startsWith('deleted file')) {
+      if (header !== null) { paths.pop(); header = null; }
+      continue;
+    }
+    if (raw.startsWith('rename to ')) { paths.push(unquote(raw.slice('rename to '.length))); continue; }
     if (raw.startsWith('+++ ')) {
-      pending = null;
       const p = unquote(raw.slice(4));
       if (p === '/dev/null') { file = null; continue; }
       file = p.replace(/^b\//, '');
@@ -404,24 +411,21 @@ export function parseAddedLines(diff) {
       continue;
     }
     if (raw.startsWith('--- ') || raw.startsWith('index ') || raw.startsWith('new file') ||
-        raw.startsWith('deleted file') || raw.startsWith('similarity') || raw.startsWith('rename ') ||
+        raw.startsWith('similarity') || raw.startsWith('rename ') ||
         raw.startsWith('old mode') || raw.startsWith('new mode') || raw.startsWith('Binary files')) {
-      if (raw.startsWith('deleted file')) pending = null;
       if (raw.startsWith('Binary files') && file === null) {
-        pending = null;
         const m = /^Binary files .* and (.+) differ$/.exec(raw);
         if (m && m[1] !== '/dev/null') paths.push(unquote(m[1]).replace(/^b\//, ''));
       }
       continue;
     }
-    const h = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(raw);
-    if (h) { ln = Number(h[1]); continue; }
+    const h = /^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(raw);
+    if (h) { oldLeft = Number(h[1] ?? 1); ln = Number(h[2]); newLeft = Number(h[3] ?? 1); continue; }
     if (file === null) continue;
     if (raw.startsWith('+')) { added.push({ file, line: ln, text: raw.slice(1) }); ln++; }
     else if (raw.startsWith(' ')) ln++;
     // '-' lines and '\ No newline' do not advance the new-file line counter
   }
-  flush();
   return { added, paths };
 }
 

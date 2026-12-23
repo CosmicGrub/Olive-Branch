@@ -35,24 +35,30 @@ export type FetchLike = (url: string, init: {
   method: string; headers: Record<string, string>; body: string; signal?: AbortSignal;
 }) => Promise<FetchResponseLike>;
 
-/** Longest one request to Google may take, connection and body together. Node's fetch has no deadline of its
- * own, and the delivery worker waits for its pushes: a provider that never answers must not hold it. */
-export const FCM_TIMEOUT_MS = 10_000;
-
-async function withDeadline<T>(what: string, ms: number, run: (signal: AbortSignal) => Promise<T>): Promise<T> {
-  const signal = AbortSignal.timeout(ms);
-  try {
-    return await run(signal);
-  } catch (e: any) {
-    if (!signal.aborted || String(e?.code).startsWith('fcm_')) throw e;
-    throw fcmError('fcm_timeout', `${what} did not finish within ${ms} ms`);
-  }
-}
+/** A Google endpoint that never answers must not hold up a send (or whoever awaits it) for ever. */
+export const FCM_REQUEST_TIMEOUT_MS = 10_000;
 
 const b64url = (buf: Buffer) => buf.toString('base64url');
 
 const fcmError = (code: string, message: string, extra?: Record<string, unknown>) =>
   Object.assign(new Error(message), { code, ...extra });
+
+/** Runs one request, body read included, under a deadline: a stalled body hangs as surely as a stalled header. */
+async function withDeadline<T>(timeoutMs: number, run: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const ctl = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      reject(fcmError('fcm_timeout', `FCM did not answer within ${timeoutMs} ms.`));
+      ctl.abort();
+    }, timeoutMs);
+  });
+  try {
+    return await Promise.race([run(ctl.signal), late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 // ------------------------------------------------------------ credentials --
 export interface FcmServiceAccount {
@@ -212,8 +218,7 @@ async function mintAccessToken(
     return inFlightMint.promise;
   }
 
-  const promise = withDeadline('FCM OAuth token request', timeoutMs,
-    (signal) => doMintAccessToken(sa, fetchImpl, nowMs, cacheKey, signal));
+  const promise = withDeadline(timeoutMs, (signal) => doMintAccessToken(sa, fetchImpl, nowMs, cacheKey, signal));
   inFlightMint = { key: cacheKey, promise };
   try {
     return await promise;
@@ -314,7 +319,8 @@ export interface FcmSendOk { ok: true; name: string }
 /**
  * Sends one push via FCM v1. THROWS on any failure — config errors
  * (fcm_config_missing / fcm_config_invalid), OAuth errors (fcm_oauth_failed),
- * a provider that does not answer in time (fcm_timeout), and API-level send errors (fcm_send_failed) alike, all as
+ * a request that got no answer in time (fcm_timeout),
+ * and API-level send errors (fcm_send_failed) alike, all as
  * `Error & { code: string }` so a caller (packages/transport/src/notify.ts)
  * can catch per-device without one device's failure aborting the rest.
  *
@@ -332,33 +338,30 @@ export async function sendFcm(
   }
   const now = opts.now ?? Date.now();
   const sa = readServiceAccount();
-  const timeoutMs = opts.timeoutMs ?? FCM_TIMEOUT_MS;
+  const timeoutMs = opts.timeoutMs ?? FCM_REQUEST_TIMEOUT_MS;
   const accessToken = await mintAccessToken(sa, fetchImpl, now, timeoutMs);
-  return withDeadline('FCM send', timeoutMs, (signal) => postMessage(payload, sa, accessToken, fetchImpl, signal));
-}
 
-async function postMessage(
-  payload: PushPayload, sa: FcmServiceAccount, accessToken: string, fetchImpl: FetchLike, signal: AbortSignal,
-): Promise<FcmSendOk> {
   const url = `${fcmApiBase()}/v1/projects/${encodeURIComponent(sa.project_id)}/messages:send`;
-  const res = await fetchImpl(url, {
-    method: 'POST',
-    headers: { authorization: `Bearer ${accessToken}`, 'content-type': 'application/json' },
-    body: JSON.stringify(toFcmRequestBody(payload)),
-    signal,
-  });
-  if (!res.ok) {
-    let reason = 'UNKNOWN';
-    try {
-      const body = await res.json();
-      reason = body?.error?.details?.find((d: any) => d.errorCode)?.errorCode
-        ?? body?.error?.status ?? 'UNKNOWN';
-    } catch { /* body wasn't JSON; fall through with UNKNOWN */ }
-    throw fcmError('fcm_send_failed', `FCM send failed: ${res.status} ${reason}`, {
-      status: res.status, reason,
-      deviceGone: reason === 'UNREGISTERED' || res.status === 404,
+  return withDeadline(timeoutMs, async (signal) => {
+    const res = await fetchImpl(url, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${accessToken}`, 'content-type': 'application/json' },
+      body: JSON.stringify(toFcmRequestBody(payload)),
+      signal,
     });
-  }
-  const json = await res.json();
-  return { ok: true, name: json?.name ?? '' };
+    if (!res.ok) {
+      let reason = 'UNKNOWN';
+      try {
+        const body = await res.json();
+        reason = body?.error?.details?.find((d: any) => d.errorCode)?.errorCode
+          ?? body?.error?.status ?? 'UNKNOWN';
+      } catch { /* body wasn't JSON; fall through with UNKNOWN */ }
+      throw fcmError('fcm_send_failed', `FCM send failed: ${res.status} ${reason}`, {
+        status: res.status, reason,
+        deviceGone: reason === 'UNREGISTERED' || res.status === 404,
+      });
+    }
+    const json = await res.json();
+    return { ok: true, name: json?.name ?? '' };
+  });
 }

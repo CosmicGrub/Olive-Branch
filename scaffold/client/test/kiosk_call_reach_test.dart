@@ -15,7 +15,7 @@ import 'package:http/testing.dart';
 import 'package:olive_client/adult_gate.dart';
 import 'package:olive_client/call_presence.dart';
 import 'package:olive_client/call_screen.dart';
-import 'package:olive_client/child_call_desk.dart';
+import 'package:olive_client/child_calls.dart';
 import 'package:olive_client/child_home_live.dart';
 import 'package:olive_client/incoming_call_channel.dart';
 import 'package:olive_client/kiosk_channel.dart';
@@ -46,13 +46,11 @@ void main() {
   const MethodChannel phone = MethodChannel('test/kiosk_call_phone');
   late List<String> phoneCalls;
   late StreamController<RemoteMessage> messages;
-  late int desks;
 
   setUp(() {
     CallPresence.reset();
     phoneCalls = <String>[];
     messages = StreamController<RemoteMessage>.broadcast();
-    desks = 0;
     watch = _Watch();
     final m = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     m.setMockStreamHandler(KioskChannel.eventChannel, _NoStream());
@@ -76,12 +74,7 @@ void main() {
         return http.Response('{}', 404);
       });
 
-  ChildCallDesk desk(String childId, GlobalKey<NavigatorState> nav) {
-    desks++;
-    return ChildCallDesk(
-      baseUrl: 'http://api.test',
-      childId: childId,
-      navigatorKey: nav,
+  ChildCallParts parts() => ChildCallParts(
       httpClient: server(),
       incomingCallChannel: IncomingCallChannel(channel: phone),
       wearSync: watch,
@@ -99,12 +92,11 @@ void main() {
                 onMessage: messages.stream)),
       ),
     );
-  }
 
   Future<void> start(WidgetTester t, {String childId = 'child-a', bool localHome = false}) async {
     await http.runWithClient(() async {
       await t.pumpWidget(OliveLive(
-          childId: childId, session: null, localHome: localHome, localName: localHome ? 'Ivy' : null, makeCallDesk: desk));
+          childId: childId, session: null, localHome: localHome, localName: localHome ? 'Ivy' : null, callParts: parts()));
       await t.pump(const Duration(milliseconds: 100));
       await t.pump(const Duration(milliseconds: 100));
     }, server);
@@ -156,16 +148,15 @@ void main() {
     await start(t);
     await putDown(t);
     expect(phoneCalls.where((c) => c == IncomingCallChannel.mAttach), hasLength(1));
-    expect(desks, 1);
     await start(t, childId: 'child-b');
-    expect(desks, 2);
+    expect(phoneCalls.where((c) => c == IncomingCallChannel.mAttach), hasLength(2));
+    expect(watch.tapped, isNotNull);
     await t.pumpWidget(const SizedBox());
     expect(messages.hasListener, isFalse);
   });
 
   testWidgets('a locally paired tablet has no session, so it listens for nothing', (t) async {
     await start(t, localHome: true);
-    expect(desks, 0);
     expect(phoneCalls, isEmpty);
   });
 

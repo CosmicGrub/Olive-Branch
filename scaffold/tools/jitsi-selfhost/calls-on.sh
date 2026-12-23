@@ -94,7 +94,8 @@ fi
 # auto-owner on it promotes whoever joins first. Prosody still requires the token.
 MUC_MODULES="$(envval XMPP_MUC_MODULES | tr -d '"\r')"
 case ",$MUC_MODULES," in *,token_affiliation,*) HAS_AFFILIATION=1 ;; *) HAS_AFFILIATION=0 ;; esac
-if [ "$HAS_AFFILIATION" != 1 ] || [ "$(envval JICOFO_ENABLE_AUTH)" != 0 ] || [ "$(envval ENABLE_AUTO_OWNER)" != 0 ]; then
+is_off() { case "$(envval "$1" | tr -d '"\r')" in 0|false) return 0 ;; *) return 1 ;; esac; }
+if [ "$HAS_AFFILIATION" != 1 ] || ! is_off JICOFO_ENABLE_AUTH || ! is_off ENABLE_AUTO_OWNER; then
   [ "$JWT_ADDED" = 1 ] || refuse_if_running "the moderator rule"
   [ "$HAS_AFFILIATION" = 1 ] || MUC_MODULES="${MUC_MODULES:+$MUC_MODULES,}token_affiliation"
   {

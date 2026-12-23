@@ -52,9 +52,9 @@ import 'expenses_screen.dart';
 import 'form_factors.dart' as ff;
 import 'guardian_local_scope.dart';
 import 'guardian_more.dart';
+import 'local_services.dart';
 import 'guardian_state_line.dart';
 import 'handover_notes.dart';
-import 'local_services.dart';
 import 'meds_care.dart';
 import 'message_banking.dart';
 import 'morning_briefing.dart';
@@ -499,7 +499,11 @@ List<_TileSpec> _kGuardianTiles({
         childAge: GuardianLocalScope.maybeOf(context)?.family?.age ?? 9,
         ageKnown: GuardianLocalScope.maybeOf(context)?.family?.age != null,
         baseUrl: baseUrl, guardianId: guardianId,
-        // No child id given: the child this phone's own records are about, never a made-up one.
+        // GuardianMoreScreen.childId is non-nullable (it also keys the
+        // family-agreement fetch, which needs SOME concrete child even
+        // pre-live-session). With no connected child it is the child this
+        // DEVICE is showing: the one the tiles on this screen already use,
+        // so what is written in More is the same as what is written here.
         childId: childId ?? LocalServices.current.childId,
         availabilityHttpClient: availabilityHttpClient)))),
 ];

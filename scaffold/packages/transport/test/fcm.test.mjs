@@ -16,7 +16,6 @@
  * record() helper — this package's own convention, matched as found).
  */
 import { generateKeyPairSync, createVerify } from 'node:crypto';
-import { createServer } from 'node:http';
 import {
   sendFcm, toFcmRequestBody, _resetFcmTokenCacheForTests,
 } from '../src/fcm.mjs';
@@ -260,27 +259,35 @@ const MSG_PAYLOAD = {
     Boolean(serverErr?.deviceGone), 'false');
 }
 
-// E · a provider that accepts the connection and never answers must not hold the caller (a real socket)
+// ===========================================================================
+// F · DEADLINE — an endpoint that never answers must not hold the caller
+// ===========================================================================
 {
-  process.env.FCM_SERVICE_ACCOUNT_JSON = JSON.stringify(SERVICE_ACCOUNT);
-  const hole = createServer(() => { /* never answers */ });
-  await new Promise((r) => hole.listen(0, '127.0.0.1', r));
-  const at = `http://127.0.0.1:${hole.address().port}/`;
-  const outcome = async (fetchImpl) => {
-    _resetFcmTokenCacheForTests();
-    let to;
-    const res = await Promise.race([
-      sendFcm(MSG_PAYLOAD, { fetchImpl, now: 1, timeoutMs: 150 }).then(() => 'sent', (e) => e.code),
-      new Promise((r) => { to = setTimeout(() => r('still waiting'), 3000); }),
-    ]);
-    clearTimeout(to);
-    return res;
+  const send = async (fetchImpl) => {
+    try { await sendFcm(MSG_PAYLOAD, { fetchImpl, now: 1, timeoutMs: 40 }); return null; } catch (e) { return e; }
   };
-  check('E deadline', 'a silent OAuth endpoint ends in fcm_timeout', await outcome((_u, init) => fetch(at, init)), 'fcm_timeout');
-  check('E deadline', 'a silent send endpoint ends in fcm_timeout', await outcome((u, init) => (u.includes('oauth2')
-    ? Promise.resolve({ ok: true, status: 200, json: async () => ({ access_token: 'tok', expires_in: 3600 }), text: async () => '' })
-    : fetch(at, init))), 'fcm_timeout');
-  hole.closeAllConnections(); hole.close();
+  const never = () => new Promise(() => {});
+  const token = { ok: true, status: 200, json: async () => ({ access_token: 't', expires_in: 3600 }), text: async () => '' };
+
+  _resetFcmTokenCacheForTests();
+  let signal = null;
+  const e1 = await send((_url, init) => { signal = init.signal; return never(); });
+  check('F deadline', 'a silent OAuth endpoint fails with fcm_timeout', e1?.code, 'fcm_timeout');
+  check('F deadline', 'and the request is aborted, not left open', signal?.aborted, 'true');
+
+  _resetFcmTokenCacheForTests();
+  const e2 = await send(async (url) => (url.includes('oauth2') ? token : never()));
+  check('F deadline', 'a silent send endpoint fails with fcm_timeout', e2?.code, 'fcm_timeout');
+  check('F deadline', 'a timeout says nothing about the device token', Boolean(e2?.deviceGone), 'false');
+
+  _resetFcmTokenCacheForTests();
+  const e3 = await send(async (url) => (url.includes('oauth2') ? token : { ok: true, status: 200, json: never, text: never }));
+  check('F deadline', 'headers followed by a stalled body also fail with fcm_timeout', e3?.code, 'fcm_timeout');
+
+  _resetFcmTokenCacheForTests();
+  await send(never);
+  const e4 = await send(async (url) => (url.includes('oauth2') ? token : { ok: true, status: 200, json: async () => ({ name: 'm' }) }));
+  check('F deadline', 'the next send after a timed-out token request works', e4, 'null');
 }
 
 delete process.env.FCM_SERVICE_ACCOUNT_JSON;

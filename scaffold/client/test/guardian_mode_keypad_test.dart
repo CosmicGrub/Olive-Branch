@@ -240,7 +240,7 @@ void main() {
       await t.tap(find.byKey(const Key('accessLarger')));
       await t.pumpAndSettle();
       expect(access.value.largerTargets, !before);
-      await t.tap(find.byKey(const Key('accessBack')));
+      await t.pageBack();
       await t.pumpAndSettle();
       expect(find.text('Guardian mode'), findsOneWidget);
       await open();

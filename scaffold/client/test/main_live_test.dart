@@ -301,6 +301,17 @@ void main() {
       expect(screen, contains('PIN is kept safely on your account'));
     });
   });
+
+  test('nothing is drawn for a session that ended while the app was starting: every step that waits checks first', () {
+    final String src = File('lib/main_live.dart').readAsStringSync();
+    final String gate = src.substring(src.indexOf('Future<void> _bootWithOnboardingGate('), src.indexOf('/// The one live entry point'));
+    final String boot = src.substring(src.indexOf('Future<void> _bootLiveApp('), src.indexOf('/// Resolves a usable session token'));
+    final int check = boot.indexOf('if (session.hasEnded) return;');
+    expect(check, greaterThan(boot.indexOf('await _fetchInitialTheme')));
+    expect(check, lessThan(boot.indexOf('runApp(OliveLive(')));
+    expect('if (session.hasEnded) return;'.allMatches(gate).length, 2);
+    expect(gate.lastIndexOf('if (session.hasEnded) return;'), lessThan(gate.indexOf('runApp(_OnboardingBootApp(')));
+  });
 }
 
 /// Mirrors kiosk_shell_test.dart's own identical helper — the event channel

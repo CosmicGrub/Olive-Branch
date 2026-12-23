@@ -41,10 +41,15 @@ class _FakeKiosk extends KioskChannel {
   @override
   Future<void> beginCallHandoff() async { handoffs++; log.add('handoff'); }
   final List<String> log = [];
+  bool startThrows = false;
   @override
   Future<void> stop() async { log.add('stop'); }
   @override
-  Future<String> start() async { log.add('start'); return lock; }
+  Future<String> start() async {
+    log.add('start');
+    if (startThrows) throw PlatformException(code: 'no');
+    return lock;
+  }
 }
 
 const _grant = CallGrant.jitsi(jwt: 'a.b.c', room: 'oroom', serverURL: 'https://192.168.1.50:8443', displayName: 'Dad');
@@ -130,24 +135,6 @@ void main() {
     await expectLater(make().join(_grant, _opts), throwsA(isA<CallUnavailableException>()));
   });
 
-  test('a call that does not open gives the lock back: the tablet is locked again, however the SDK failed', () async {
-    for (final bool throws in [false, true]) {
-      platform..joinOk = false..joinThrows = throws;
-      final locked = _FakeKiosk('pinned');
-      await expectLater(JitsiCallProvider(sdk: JitsiMeet(), kiosk: locked, release: true).join(_grant, _opts),
-          throwsA(isA<CallUnavailableException>()));
-      expect(locked.log, ['handoff', 'stop', 'start'], reason: 'stop forgets the expected call, start locks');
-      final free = _FakeKiosk('none');
-      await expectLater(JitsiCallProvider(sdk: JitsiMeet(), kiosk: free, release: true).join(_grant, _opts),
-          throwsA(isA<CallUnavailableException>()));
-      expect(free.log, isEmpty, reason: 'a device that was not locked is never locked by a failed call');
-    }
-    platform..joinOk = true..joinThrows = false;
-    final opened = _FakeKiosk('pinned');
-    await JitsiCallProvider(sdk: JitsiMeet(), kiosk: opened, release: true).join(_grant, _opts);
-    expect(opened.log, ['handoff']);
-  });
-
   test('kiosk handoff happens only on a locked device', () async {
     final locked = _FakeKiosk('pinned');
     await JitsiCallProvider(sdk: JitsiMeet(), kiosk: locked, release: true).join(_grant, _opts);
@@ -183,5 +170,30 @@ void main() {
     expect(platform.calls, containsAll(['audioMuted:true', 'videoMuted:true', 'hangUp']));
     expect(p.state.micEnabled, false);
     expect(p.state.cameraEnabled, false);
+  });
+
+  test('a call that never opened gives the pin back; one that opened, and an unlocked device, do not touch it', () async {
+    for (final bool throws in <bool>[false, true]) {
+      platform.joinOk = false; platform.joinThrows = throws;
+      final locked = _FakeKiosk('locked');
+      await expectLater(JitsiCallProvider(sdk: JitsiMeet(), kiosk: locked, release: true).join(_grant, _opts),
+          throwsA(isA<CallUnavailableException>()));
+      expect(locked.log, ['handoff', 'stop', 'start'], reason: 'stop clears the handoff flag, start pins again');
+    }
+    final free = _FakeKiosk('none');
+    await expectLater(JitsiCallProvider(sdk: JitsiMeet(), kiosk: free, release: true).join(_grant, _opts),
+        throwsA(isA<CallUnavailableException>()));
+    expect(free.log, isEmpty);
+    platform.joinOk = true; platform.joinThrows = false;
+    final ok = _FakeKiosk('locked');
+    await JitsiCallProvider(sdk: JitsiMeet(), kiosk: ok, release: true).join(_grant, _opts);
+    expect(ok.log, ['handoff']);
+  });
+
+  test('a device that will not lock again still reports the call as unavailable, not the lock failure', () async {
+    platform.joinOk = false;
+    final locked = _FakeKiosk('locked')..startThrows = true;
+    await expectLater(JitsiCallProvider(sdk: JitsiMeet(), kiosk: locked, release: true).join(_grant, _opts),
+        throwsA(isA<CallUnavailableException>()));
   });
 }

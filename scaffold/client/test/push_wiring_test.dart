@@ -14,6 +14,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:olive_client/call_presence.dart';
+import 'package:olive_client/child_calls.dart';
 import 'package:olive_client/child_home_live.dart';
 import 'package:olive_client/incoming_call_channel.dart';
 import 'package:olive_client/push_channel.dart';
@@ -301,5 +302,43 @@ void main() {
     await t.pumpWidget(const MaterialApp(home: SizedBox()));
     await t.pumpAndSettle();
     expect(w.messages.hasListener, isFalse);
+  });
+
+  group('calls are listened for above the kiosk', () {
+    Widget shell(_World w, PushService push, {required bool home}) => MaterialApp(
+          navigatorKey: w.nav,
+          home: ChildCallsHost(
+            baseUrl: 'http://api.test', childId: 'child-a', navigatorKey: w.nav,
+            parts: ChildCallParts(
+                httpClient: w.server, pushService: push, incomingCallChannel: IncomingCallChannel(channel: w.phone)),
+            child: home
+                ? LiveChildHomeScreen(baseUrl: 'http://api.test', childId: 'child-a', httpClient: w.server, navigatorKey: w.nav)
+                : const Scaffold(body: Text('the PIN gate')),
+          ),
+        );
+
+    testWidgets('a ring knocks while her home is not on the screen, before and after it was', (t) async {
+      final w = _World(t)..pendingRing = <String, Object?>{'ref': _session};
+      final PushService push = w.service();
+      await t.pumpWidget(shell(w, push, home: false));
+      await t.pumpAndSettle();
+      expect(find.text('your grown-up would like to talk.'), findsOneWidget, reason: 'the ring that opened a locked tablet');
+      await t.tap(find.text('Not now'));
+      await t.pump(const Duration(seconds: 3));
+      await t.pumpAndSettle();
+
+      await t.pumpWidget(shell(w, push, home: true));
+      await t.pumpAndSettle();
+      expect(find.text('Hi, Ivy'), findsOneWidget);
+      expect(w.requests.where((r) => r == 'POST /v1/me/device-tokens').length, 1, reason: 'push starts with her session');
+      expect(w.phoneCalls.where((c) => c == IncomingCallChannel.mAttach).length, 1, reason: 'one listener, not two');
+
+      // Five wrong codes: the kiosk takes her home away. A push still knocks.
+      await t.pumpWidget(shell(w, push, home: false));
+      await t.pumpAndSettle();
+      w.push(<String, dynamic>{'kind': 'call_incoming', 'ref': '4f2c1a9e-7d4b-4c1e-9a55-0b1c2d3e4f51', 'callHandle': 'r'});
+      await t.pumpAndSettle();
+      expect(find.text('your grown-up would like to talk.'), findsOneWidget);
+    });
   });
 }

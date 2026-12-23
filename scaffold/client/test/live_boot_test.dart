@@ -22,7 +22,6 @@ import 'package:olive_client/live_common.dart';
 import 'package:olive_client/local_family.dart';
 import 'package:olive_client/local_repositories.dart';
 import 'package:olive_client/local_services.dart';
-import 'package:olive_client/local_store.dart';
 import 'package:olive_client/main_live.dart';
 import 'package:olive_client/onboarding_draft.dart';
 import 'package:olive_client/onboarding_flow.dart';
@@ -157,36 +156,5 @@ void main() {
       expect(c.onAccount, isNotNull, reason: 'the way back to adding the child');
       await t.pumpWidget(const SizedBox());
     });
-  });
-
-  testWidgets('another account on a phone that already belongs to one does not open its child records', (WidgetTester t) async {
-    const String other = 'eeeeeeee-0000-4000-8000-000000000005';
-    for (final (String who, bool sees) in <(String, bool)>[(_guardian, true), (other, false), (_guardian, true)]) {
-      await boot(t, () => bootLiveGuardian(guardianId: who, session: _offline('guardian', who)));
-      expect(t.takeException(), anyOf(isNull, isAssertionError)); // see above: the first frame's clock
-      await t.runAsync(() async {
-        final LocalNamespace family = LocalServices.current.area('family');
-        if (await LocalServices.current.area('account').get('test') == null) {
-          await LocalServices.current.area('account').put('test', true);
-          await family.put('snapshot', <String, Object?>{'of': _guardian});
-        }
-        expect(await family.get('snapshot'), sees ? isNotNull : isNull, reason: who);
-        // The More hub asks by the id it carries.
-        expect(await LocalServices.current.area('emergencycard', ownerId: kLiveChildId).list(), isEmpty);
-        expect(LocalServices.current.scopeChild(kLiveChildId), LocalServices.current.scopeChild());
-      });
-      await t.pumpWidget(const SizedBox());
-    }
-  });
-
-  test('an account waits for a child only when it was made here and has none', () async {
-    final MemoryAccountRecordStore r = MemoryAccountRecordStore();
-    Future<bool> waits({bool names = false}) => accountWaitsForChild(buildNamesChild: names, record: r);
-    expect(await waits(), isFalse, reason: 'a phone paired with a code has no record');
-    await r.save(AccountRecord(stage: AccountStage.signedUp, at: DateTime.utc(2026)));
-    expect(await waits(), isTrue);
-    expect(await waits(names: true), isFalse);
-    await r.save(AccountRecord(stage: AccountStage.childAdded, childId: _child, at: DateTime.utc(2026)));
-    expect(await waits(), isFalse);
   });
 }

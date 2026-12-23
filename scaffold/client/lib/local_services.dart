@@ -24,10 +24,12 @@
 //    the preview before boot), so a screen built without any setup works and
 //    simply does not survive a restart; `main*.dart` installs the real,
 //    directory-backed one with [LocalServices.boot].
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:path_provider/path_provider.dart';
 
+import 'child_data_merge.dart';
 import 'device_identity.dart';
 import 'local_store.dart';
 import 'sha256.dart';
@@ -331,8 +333,7 @@ const List<LocalDataEntry> localDataCatalogue = <LocalDataEntry>[
   LocalDataEntry(
       area: 'account', scope: LocalScope.device, encrypted: true, maxBytes: 4 * 1024,
       what: 'Whether this phone has an optional Olive account, how far setting it up got, and which child was added '
-          'to it (an id, never her name), and which account was the first to connect here (an id), so another account on '
-          'the same phone does not open its records. Never a PIN, an invite code or a sign-in key: those are not kept here '
+          'to it (an id, never her name). Never a PIN, an invite code or a sign-in key: those are not kept here '
           '(the sign-in key lives only in the phone\'s secure storage). Sealed on the device. Nothing here is '
           'needed to use Olive on this phone, and a device wipe removes it.'),
   LocalDataEntry(
@@ -373,7 +374,6 @@ class LocalServices {
     this.isLive = false,
     this.demoSeeds = true,
     this.keyring,
-    this.standInChildId,
   }) {
     scopeChild(childId); // fails fast on an illegal live scope
   }
@@ -416,15 +416,6 @@ class LocalServices {
   /// Held only to drop the encryption key on a wipe.
   final StoreCipherKeyring? keyring;
 
-  /// The id a grown-up's shell carries when it does not know the child's own (guardian_child_scope.dart). Asked for by
-  /// that id, records come from [childId]: the stand-in is the same for every account, so it must never be an owner.
-  final String? standInChildId;
-
-  /// The same open store, with [childId] as the child it is about.
-  LocalServices lookingAt(String childId, {String? standIn}) => LocalServices(
-      store: store, childId: childId, guardianId: guardianId, isLive: isLive, demoSeeds: demoSeeds, keyring: keyring,
-      standInChildId: standIn);
-
   static LocalServices _current = LocalServices.memory();
   static LocalServices get current => _current;
   static void install(LocalServices services) => _current = services;
@@ -447,7 +438,7 @@ class LocalServices {
         rootOverride ?? Directory('${docs.path}${Platform.pathSeparator}olive_store');
     final StoreCipherKeyring keyring = StoreCipherKeyring(secure);
     final LocalServices s = LocalServices(
-      store: LocalStore(backend: DirectoryStoreBackend(root), cipher: await keyring.cipher()),
+      store: LocalStore(backend: DirectoryStoreBackend(root), cipher: await keyring.live()),
       childId: childId,
       guardianId: guardianId,
       isLive: isLive,
@@ -458,11 +449,61 @@ class LocalServices {
     return s;
   }
 
+  /// The same store on the same device, showing another child. The guardian shell uses it once it knows which child it
+  /// is looking at, so a screen that names no child and one that names this child read and write the same place.
+  LocalServices showing(String childId) => LocalServices(
+      store: store, childId: childId, guardianId: guardianId, isLive: isLive, demoSeeds: demoSeeds, keyring: keyring);
+
+  /// Moves what an earlier build kept under the shared placeholders in [from] to the child [to], once. Those
+  /// placeholders were the same for every account that ever used the phone, so nothing may stay in them for the next
+  /// one to find. Where [to] already has something in an area, or an earlier placeholder gave it something, the two are
+  /// joined (child_data_merge.dart); what cannot be joined is set aside whole under its own name, sealed on this
+  /// device like the rest, never thrown away.
+  /// Best effort: an area that cannot be read or written stays where it is and is tried again on the next start.
+  Future<void> adoptChildData({required String to, required List<String> from}) async {
+    final Set<String> held = (await store.namespaces()).toSet();
+    for (final String old in from) {
+      if (scopeId(old) == scopeId(to)) continue;
+      for (final LocalDataEntry e in localDataCatalogue) {
+        // The welcome answers of a device that is still to be connected are hers, not a grown-up's phone's.
+        if (e.scope != LocalScope.child || e.area == 'onboarding') continue;
+        if (!held.contains(namespaceName(e, ownerId: old))) continue;
+        try {
+          final LocalNamespace source = area(e.area, ownerId: old);
+          final Map<String, Object?> data = await source.everything();
+          if (source.recovery != RecoveryKind.none) continue; // damaged: not ours to clear away
+          if (data.isNotEmpty) {
+            final LocalNamespace target = area(e.area, ownerId: to);
+            final Map<String, Object?> there = await target.everything();
+            if (there.isEmpty) {
+              await target.replaceWith(data);
+            } else if (jsonEncode(there) != jsonEncode(data)) {
+              final ChildDataMerge m = mergeChildData(e.area, there, data, now: DateTime.now());
+              final Map<String, Object?>? aside = m.aside;
+              if (aside != null) {
+                final LocalNamespace kept =
+                    area(e.area, ownerId: '${_keptPrefix(to)}${sha256Hex(old).substring(0, 10)}');
+                final Map<String, Object?> already = await kept.everything();
+                // Something else was set aside here before: leave the source where it is.
+                if (already.isNotEmpty && jsonEncode(already) != jsonEncode(aside)) continue;
+                await kept.replaceWith(aside);
+              }
+              await target.replaceWith(m.doc);
+            }
+          }
+          await source.clear();
+        } on Exception {
+          continue;
+        }
+      }
+    }
+  }
+
   /// The scope id for [id] (default: this device's child). Throws a
   /// [StateError] in a live build for the preview literal 'demo-child', so a
   /// live screen can never write into the demo scope.
   String scopeChild([String? id]) {
-    final String raw = id == null || id == standInChildId ? childId : id;
+    final String raw = id ?? childId;
     if (isLive && raw == 'demo-child') {
       throw StateError('a live build must not scope data to the literal "demo-child"');
     }
@@ -486,8 +527,13 @@ class LocalServices {
         maxBytes: e.maxBytes));
   }
 
-  /// Everything this device holds for one child profile.
-  Future<void> forgetChild(String id) => store.deleteWithPrefix('child.${scopeChild(id)}.');
+  /// Everything this device holds for one child profile, with what [adoptChildData] set aside for her.
+  Future<void> forgetChild(String id) async {
+    await store.deleteWithPrefix('child.${scopeChild(id)}.');
+    await store.deleteWithPrefix('child.${_keptPrefix(id)}');
+  }
+
+  String _keptPrefix(String childId) => 'kept-${sha256Hex(scopeChild(childId)).substring(0, 16)}-';
 
   /// The device wipe: every document, every quarantined copy, and the
   /// encryption key. Pairing credentials in secure storage are NOT touched;
