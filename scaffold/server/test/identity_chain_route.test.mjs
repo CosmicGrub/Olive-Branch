@@ -430,6 +430,8 @@ let NANA;
   const oConf = await call('POST', `/v1/guardian-invites/${obs}/confirm`, A.tok, { pin: '4821' });
   check('C observer', 'an inviter who is observer-only cannot confirm -> 403', `${oConf.status} ${oConf.body?.error}`, '403 inviter_not_guardian');
   check('C observer', '...and no edge was created', (await admin.query(`SELECT count(*)::int n FROM guardianship WHERE user_id = $1`, [oBoot.body.userId])).rows[0].n, 0);
+  const oPair = await call('POST', `/v1/children/${CHILD_A2}/device-pairing-codes`, A.tok, { pin: '4821' });
+  check('C observer', 'an observer-only guardian cannot pair a child device -> 403', `${oPair.status} ${oPair.body?.error}`, '403 not_a_guardian_of_child');
   await setObserver(false);
   check('C observer', 'the same invite confirms once the inviter is a full guardian again',
     (await call('POST', `/v1/guardian-invites/${obs}/confirm`, A.tok, { pin: '4821' })).status, 200);

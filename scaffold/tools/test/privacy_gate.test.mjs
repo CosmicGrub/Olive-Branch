@@ -232,6 +232,9 @@ const URLCRED = j('postgres://', 'admin', ':', 'Zq8vK2mP9xLw', '@', 'db.internal
     named('diff --git a/x.txt b/.env', 'similarity index 100%', 'rename from x.txt', 'rename to .env'), '.env:sensitive-file');
   check(g, 'deleting an empty sensitive file is not a hit',
     named('diff --git a/.env b/.env', 'deleted file mode 100644', 'index e69de29..0000000'), '');
+  check(g, 'an added line that looks like a diff header is content, and what follows it is still scanned',
+    named('diff --git a/a.txt b/a.txt', '--- a/a.txt', '+++ b/a.txt', '@@ -1 +1,2 @@', '--- old text', '+++ /dev/null', `+${MAIL}`,
+      'diff --git a/b.txt b/b.txt', '--- /dev/null', '+++ b/b.txt', '@@ -0,0 +1 @@', `+${MAIL}`), 'a.txt:email,b.txt:email');
   check(g, 'scanText treats every line as added and numbers them',
     scanText(`ok\n${MAIL}\n`, 'msg', { identities: [] }).findings.map((f) => `${f.file}:${f.line}`).join(), 'msg:2');
   check(g, 'empty diff is clean, not an error', scanDiff('', { identities: [] }).findings.length, 0);

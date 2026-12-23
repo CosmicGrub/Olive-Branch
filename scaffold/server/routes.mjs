@@ -1064,7 +1064,7 @@ export function registerRoutes(api, pool, storage = defaultMediaStorage, opts = 
       const now = new Date();
       const edges = await edgesFor(pool, c.principal.userId);
       const isLiveGuardian = edges.some((e) =>
-        e.childId === c.childId && e.role === 'guardian' && !e.restricted &&
+        e.childId === c.childId && e.role === 'guardian' && !e.restricted && !e.observerOnly &&
         !e.closedAt && (!e.expiresAt || new Date(e.expiresAt) > now));
       if (!isLiveGuardian) return { status: 403, body: { error: 'not_a_guardian_of_child' } };
 

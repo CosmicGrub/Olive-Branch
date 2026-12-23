@@ -381,10 +381,19 @@ function headerPath(head) {
 export function parseAddedLines(diff) {
   const added = [], paths = [];
   let file = null, ln = 0;
+  let oldLeft = 0, newLeft = 0; // lines the current hunk still owes: inside it, a line that looks like a header is content
   let header = null; // the current "diff --git" path, until another line names or deletes the file
   const flush = () => { if (header !== null) paths.push(header.replace(/^b\//, '')); header = null; };
   for (const raw of String(diff).split('\n')) {
-    if (raw.startsWith('diff --git ')) { flush(); file = null; header = headerPath(raw.slice(11)); continue; }
+    if ((oldLeft > 0 || newLeft > 0) && /^[ +-]/.test(raw)) {
+      if (raw[0] !== '-') {
+        if (raw[0] === '+' && file !== null) added.push({ file, line: ln, text: raw.slice(1) });
+        ln++; newLeft--;
+      }
+      if (raw[0] !== '+') oldLeft--;
+      continue;
+    }
+    if (raw.startsWith('diff --git ')) { flush(); oldLeft = newLeft = 0; file = null; header = headerPath(raw.slice(11)); continue; }
     if (raw.startsWith('+++ ')) {
       header = null;
       const p = unquote(raw.slice(4));
@@ -405,8 +414,8 @@ export function parseAddedLines(diff) {
       }
       continue;
     }
-    const h = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(raw);
-    if (h) { ln = Number(h[1]); continue; }
+    const h = /^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(raw);
+    if (h) { oldLeft = Number(h[1] ?? 1); ln = Number(h[2]); newLeft = Number(h[3] ?? 1); continue; }
     if (file === null) continue;
     if (raw.startsWith('+')) { added.push({ file, line: ln, text: raw.slice(1) }); ln++; }
     else if (raw.startsWith(' ')) ln++;
