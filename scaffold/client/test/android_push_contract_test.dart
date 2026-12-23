@@ -183,6 +183,16 @@ void main() {
     });
   });
 
+  group('a hang-up that arrives before its ring', () {
+    test('is remembered by the receiver, and postRing asks before it records or notifies', () {
+      expect(receiver.indexOf('rememberCancelled('), greaterThanOrEqualTo(0));
+      expect(receiver.indexOf('rememberCancelled('), lessThan(receiver.indexOf('when (kind)')));
+      final p = notifications.substring(notifications.indexOf('fun postRing('));
+      expect(p.indexOf('wasCancelled('), greaterThanOrEqualTo(0));
+      expect(p.indexOf('wasCancelled('), lessThan(p.indexOf('recordPosted(')));
+    });
+  });
+
   group('the receiver reads only what a content-free push carries', () {
     test('only `kind` and `ref`', () {
       expect(kotlinConst(notifications, 'EXTRA_KIND'), 'kind');

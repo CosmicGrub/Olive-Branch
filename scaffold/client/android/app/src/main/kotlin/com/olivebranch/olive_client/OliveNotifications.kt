@@ -86,6 +86,28 @@ object OliveNotifications {
         ringPrefs(context).edit().remove(canonicalRef(ref)).commit()
     }
 
+    // CANCELLED CALLS. The two pushes of one call can arrive out of order, and with the app closed there is no Dart to
+    // remember that the caller already hung up. The receiver writes the ref here and postRing reads it, so a late ring
+    // for an ended call stays silent. A session id is never rung again after it ends; old entries fall out by age.
+    private const val CANCELLED_PREFS = "olive_cancelled_rings"
+
+    /** Longer than any late push for a call is worth ringing for. */
+    const val CANCELLED_KEEP_MS = 10 * 60_000L
+
+    fun rememberCancelled(context: Context, ref: String, at: Long) {
+        val prefs = context.getSharedPreferences(CANCELLED_PREFS, Context.MODE_PRIVATE)
+        val edit = prefs.edit()
+        for ((key, value) in prefs.all) {
+            if (value !is Long || at - value > CANCELLED_KEEP_MS || value > at) edit.remove(key)
+        }
+        edit.putLong(canonicalRef(ref), at).commit()
+    }
+
+    fun wasCancelled(context: Context, ref: String, now: Long): Boolean {
+        val at = context.getSharedPreferences(CANCELLED_PREFS, Context.MODE_PRIVATE).getLong(canonicalRef(ref), 0L)
+        return at in 1L..now && now - at <= CANCELLED_KEEP_MS
+    }
+
     fun ensureChannels(context: Context) {
         val nm = context.getSystemService(NotificationManager::class.java) ?: return
         val calls = NotificationChannel(
@@ -130,6 +152,7 @@ object OliveNotifications {
         if (!nm.areNotificationsEnabled()) return
         ensureChannels(context)
         val postedAt = System.currentTimeMillis()
+        if (wasCancelled(context, ref, postedAt)) return
         recordPosted(context, ref, postedAt)
         val open = Intent(context, MainActivity::class.java).apply {
             action = IncomingCallBridge.ACTION_RING
