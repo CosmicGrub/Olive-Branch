@@ -129,6 +129,27 @@ void main() {
     expect(find.byKey(const Key('sync-same')), findsOneWidget);
   });
 
+  testWidgets('a card changed since the page was drawn is not overwritten: the page says so and shows it', (WidgetTester t) async {
+    await boot();
+    await momCard.save(_mom, card(), expectedVersion: 0);
+    await show(t, e: m, p: _mom, s: momCard, c: momClip, name: 'Mom');
+    await tap(t, const Key('sync-share-mine'));
+    await tap(t, const Key('sync-copy'));
+    await dadCard.save(_dad, card(allergy: 'dust', doctor: 'Dr B'), expectedVersion: 0);
+    await show(t, e: d, p: _dad, s: dadCard, c: dadClip, name: 'Dad');
+    await tap(t, const Key('sync-paste'));
+    await t.enterText(find.byKey(const Key('sync-paste-field')), momClip.text!);
+    await tap(t, const Key('sync-paste-add'));
+    // Written elsewhere on this phone while the page is open.
+    final EmergencyCardDoc now = await dadCard.read(_dad);
+    await dadCard.save(_dad, card(allergy: 'bees', doctor: 'Dr C'), expectedVersion: now.version);
+    await tap(t, const Key('sync-use-here'));
+    expect(t.widget<Text>(find.byKey(const Key('sync-status'))).data, syncRefusalText('stale_version'));
+    expect((await dadCard.read(_dad)).card!.allergies, <String>['bees']);
+    await tap(t, const Key('sync-use-here'));
+    expect((await dadCard.read(_dad)).card!.allergies, <String>['penicillin'], reason: 'looked at again, it can be replaced');
+  });
+
   testWidgets('two different cards: both are shown, nothing is changed, and keeping one settles it', (WidgetTester t) async {
     await boot();
     await momCard.save(_mom, card(), expectedVersion: 0);
@@ -181,7 +202,7 @@ void main() {
     // The second update arrives in a pasted text that holds nothing else.
     final SyncEngine relay = rig.engine(rig.mom, clock: clock);
     await t.runAsync(() => relay.ingest(<Uint8List>[y.wire], state: rig.state));
-    final String text = (await t.runAsync(() => exportBundle(relay, force: true)))!.text;
+    final String text = (await t.runAsync(() => exportBundle(relay)))!.text;
     await tap(t, const Key('sync-paste'));
     await t.enterText(find.byKey(const Key('sync-paste-field')), text);
     await tap(t, const Key('sync-paste-add'));

@@ -136,7 +136,9 @@ class _FamilySyncScreenState extends State<FamilySyncScreen> {
       });
 
   Future<void> _useHere(EmergencyVersion v) => _run(() async {
-        final EmergencyCardDoc d = await widget.cardService.read(widget.principal);
+        // The version on screen, not a fresh read: a card changed since then is refused as stale, and shown.
+        final EmergencyCardDoc? d = _doc;
+        if (d == null) return syncRefusalText('stale_version');
         final EcResult r = await EmergencySync.useHere(widget.cardService, widget.principal, v, expectedVersion: d.version);
         return r.ok ? 'The shared card is now the card on this phone.' : syncRefusalText(r.reason);
       });
@@ -149,8 +151,9 @@ class _FamilySyncScreenState extends State<FamilySyncScreen> {
 
   Future<void> _copy() => _run(() async {
         final SyncBundleOut out = await exportBundle(widget.engine);
-        if (out.count == 0 && out.text.isEmpty) return 'There is nothing new for the other phone.';
+        if (out.text.isEmpty) return syncRefusalText('no_key');
         await widget.clipboard.write(out.text);
+        if (out.count == 0) return 'Copied. There is nothing new in it, but it tells the other phone what this one has.';
         return out.more
             ? 'Copied part of the updates. Paste it on the other phone, then copy again for the rest.'
             : 'Copied. Paste it on the other phone.';
