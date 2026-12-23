@@ -23,6 +23,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'access_screen.dart';
+import 'access_settings.dart' show AccessController;
 import 'alerts_card.dart';
 import 'call_presence.dart' show KioskSurfaceSignal;
 import 'keypad_prefs.dart';
@@ -68,7 +69,11 @@ class GuardianEscalationScreen extends StatelessWidget {
     this.childName = 'your child',
     this.proof = const EscalationProof(pin: true),
     this.keypadPrefs,
+    this.access,
   });
+
+  /// The accessibility settings of THIS device. Null = the app's shared ones.
+  final AccessController? access;
 
   /// How this grown-up got in (see [EscalationProof]).
   final EscalationProof proof;
@@ -125,7 +130,7 @@ class GuardianEscalationScreen extends StatelessWidget {
             subtitle: const Text('Text size, read aloud, motion, spacing, bigger targets, captions'),
             trailing: const Icon(Icons.chevron_right),
             onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
-                builder: (_) => _WhileGuardianMode(until: until, child: AccessScreen(childName: childName)))),
+                builder: (_) => _WhileGuardianMode(until: until, child: AccessScreen(childName: childName, controller: access)))),
           ),
           const SizedBox(height: 32),
           SizedBox(height: 52, child: FilledButton.icon(

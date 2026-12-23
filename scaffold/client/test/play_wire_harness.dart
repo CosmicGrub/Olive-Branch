@@ -34,7 +34,7 @@ class FakeDiscovery implements PeerDiscovery {
   void see(FakeDiscovery other, {int seat = 1}) => _p.add(LocalPeer(
       host: '127.0.0.1', port: other.port, role: 'seat$seat', name: 'Player $seat', token: other.token));
 
-  void lose(String name) => _l.add(name);
+  void lose(FakeDiscovery other) => _l.add(other.token!);
 }
 
 Future<DeviceKey> newKey() => DeviceKey.loadOrCreate(MemoryDeviceKeyRepository());

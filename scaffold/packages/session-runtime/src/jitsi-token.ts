@@ -30,7 +30,7 @@ import type { MintedToken } from './rooms.ts';
 
 export interface JitsiConfig {
   appId: string;
-  /** Raw secret bytes (hex-decoded) or the utf8 string; never logged. */
+  /** The stack's JWT_APP_SECRET as written (Prosody uses the string itself as the key); never logged. */
   appSecret: Buffer | string;
   /** XMPP domain of the stack (docker-jitsi-meet default "meet.jitsi"). */
   xmppDomain: string;

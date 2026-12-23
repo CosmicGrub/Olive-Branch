@@ -11,6 +11,7 @@ import 'package:olive_client/connect_child_screen.dart';
 import 'package:olive_client/device_keys.dart';
 import 'package:olive_client/lan_pairing_transport.dart';
 import 'package:olive_client/local_pin.dart';
+import 'package:olive_client/pairing_picture.dart';
 import 'package:olive_client/pairing_protocol.dart';
 import 'package:olive_client/pairing_records.dart';
 
@@ -122,6 +123,62 @@ void main() {
     expect(r.ok, isTrue);
     expect(find.byKey(const Key('connectDone')), findsOneWidget);
     expect((await kids.load()).single.deviceName, 'Tablet');
+  });
+
+  testWidgets('adult screen: the window uses the PIN that was checked, a new window starts without the last picture, and running out while sending is not "connected"', (t) async {
+    final LocalPinService pin = LocalPinService(MemoryLocalPinRepository(), iterations: 1);
+    await t.runAsync(() => pin.setPin('4829'));
+    final List<AdultWindow> opened = <AdultWindow>[];
+    await t.pumpWidget(MaterialApp(
+        home: ConnectChildScreen(
+      pin: pin,
+      deviceKeys: MemoryDeviceKeyRepository(),
+      kids: MemoryPairedKidsRepository(),
+      pictures: MemoryPairingPictureRepository(),
+      adultName: 'Mom',
+      childName: 'Ivy',
+      makeUnlockVerifier: _cheap,
+      startHost: (AdultWindow w) async {
+        opened.add(w);
+        return _FakeHost();
+      },
+    )));
+    await t.enterText(find.byKey(const Key('connectPinField')), '4829');
+    await _act(t, () async {
+      await t.tap(find.byKey(const Key('connectOpen')));
+      t.widget<TextField>(find.byKey(const Key('connectPinField'))).controller!.text = '48291'; // typed on during the check
+    });
+    await _settle(t);
+    await _act(t, () => t.tap(find.byKey(const Key('connectShowPicture'))));
+    await _settle(t);
+    expect(find.byKey(const Key('connectPictureQr')), findsOneWidget);
+
+    opened.single.close();
+    await t.pump();
+    await t.enterText(find.byKey(const Key('connectPinField')), '4829');
+    await _act(t, () async {
+      await t.tap(find.byKey(const Key('connectOpen')));
+      t.widget<TextField>(find.byKey(const Key('connectPinField'))).controller!.text = '48291';
+    });
+    await _settle(t);
+    expect(find.byKey(const Key('connectPictureQr')), findsNothing, reason: 'that picture is not bound to this window');
+
+    final DeviceKey ck = await t.runAsync(() => DeviceKey.loadOrCreate(MemoryDeviceKeyRepository())) as DeviceKey;
+    unawaited(ChildPairingClient(
+            childKey: ck, transport: LoopbackPairingTransport(opened.last), deviceName: 'Tablet', pollEvery: const Duration(milliseconds: 20))
+        .pair(sid: opened.last.sid, password: '4829'));
+    await _settle(t);
+    expect(find.byKey(const Key('connectMatchStep')), findsOneWidget, reason: 'the checked PIN opens it');
+    await t.tap(find.byKey(Key('connectMatch_${opened.last.matchChoices!.correct}')));
+    await t.pump();
+    await t.runAsync(() async {
+      await opened.last.approve();
+      opened.last.close(); // its ten minutes ended before the tablet asked again
+    });
+    await t.pump();
+    expect(find.byKey(const Key('connectDone')), findsNothing);
+    expect(find.textContaining('It is not connected'), findsOneWidget);
+    await _settle(t);
   });
 
   testWidgets('child screen: only a card until the grown-up taps; no keypad, digits or error words', (t) async {

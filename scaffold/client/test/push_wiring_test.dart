@@ -308,8 +308,9 @@ void main() {
     Widget shell(_World w, PushService push, {required bool home}) => MaterialApp(
           navigatorKey: w.nav,
           home: ChildCallsHost(
-            baseUrl: 'http://api.test', childId: 'child-a', navigatorKey: w.nav, httpClient: w.server,
-            pushService: push, incomingCallChannel: IncomingCallChannel(channel: w.phone),
+            baseUrl: 'http://api.test', childId: 'child-a', navigatorKey: w.nav,
+            parts: ChildCallParts(
+                httpClient: w.server, pushService: push, incomingCallChannel: IncomingCallChannel(channel: w.phone)),
             child: home
                 ? LiveChildHomeScreen(baseUrl: 'http://api.test', childId: 'child-a', httpClient: w.server, navigatorKey: w.nav)
                 : const Scaffold(body: Text('the PIN gate')),

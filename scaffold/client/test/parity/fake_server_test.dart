@@ -83,6 +83,18 @@ void main() {
     expect((await post(k, '/v1/device-pairing/redeem', <String, dynamic>{'code': '999999', 'role': 'child'})).statusCode, 404);
   });
 
+  testWidgets('wrong PINs far apart still count together, as on the real server: the fifth one locks', (WidgetTester tester) async {
+    final FakeServer s = FakeServer(VirtualClock(tester));
+    final http.Client g = s.clientFor('g');
+    final List<Object?> errors = <Object?>[];
+    for (int i = 0; i < 5; i++) {
+      errors.add(j(await post(g, '/v1/children/child-1/device-pairing-codes', <String, dynamic>{'pin': '0000'}))['error']);
+      if (i < 4) await tester.pump(const Duration(minutes: 20));
+    }
+    expect(errors, <String>['pin_incorrect', 'pin_incorrect', 'pin_incorrect', 'pin_incorrect', 'pin_locked']);
+    expect(s.pinLockMinutesLeft, 15);
+  });
+
   testWidgets('a child device can never make a pairing code', (WidgetTester tester) async {
     final FakeServer s = FakeServer(VirtualClock(tester));
     final http.Response r = await post(s.clientFor('k'), '/v1/children/child-1/device-pairing-codes', <String, dynamic>{'pin': '2468'});

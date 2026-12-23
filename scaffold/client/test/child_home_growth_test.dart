@@ -129,6 +129,19 @@ void main() {
       expect(b.shownAge, 10);
     });
 
+    test('a saved page is announced once it is read back, though her age has not changed since', () async {
+      final MemoryGrowthRepository repo = MemoryGrowthRepository();
+      final ChildGrowth a = ChildGrowth(repository: repo);
+      await a.observe(7);
+      await a.observe(8);
+      final ChildGrowth b = ChildGrowth(repository: repo);
+      int told = 0;
+      b.addListener(() => told++);
+      await b.observe(8);
+      expect(b.pageReady, isNotNull);
+      expect(told, 1);
+    });
+
     test('showFor opens the page for her current age on demand (the prototype\'s kid.birthday force)', () async {
       final ChildGrowth g = ChildGrowth();
       await g.showFor(9);

@@ -146,6 +146,18 @@ void main() {
       expect(File(r.path).readAsStringSync(), contains('Dentist'));
     });
 
+    test('a damaged area is named, and the copy does not count as complete', () async {
+      final MemoryStoreBackend disk = MemoryStoreBackend()..plant('child.ivy.journal', utf8.encode('{damaged'));
+      final LocalServices hurt = LocalServices.memory(childId: 'ivy', backend: disk);
+      await hurt.area('teen').put('x', 1);
+      final OwnCopyResult r = await saveOwnCopy(hurt, childName: 'Ivy', now: t0, documentsDirectory: () async => dir);
+      expect(r.verified, isTrue, reason: 'the file itself was written and read back');
+      expect(r.unread, <String>['journal']);
+      expect(r.complete, isFalse);
+      expect((jsonDecode(File(r.path).readAsStringSync()) as Map<String, Object?>)['couldNotRead'], <String>['journal']);
+      expect((await saveOwnCopy(services, childName: 'Ivy', now: t0, documentsDirectory: () async => dir)).complete, isTrue);
+    });
+
     test('readable areas are not reported as unread', () async {
       await services.area('journal').put('e.1', <String, Object?>{'id': '1'});
       final Map<String, Object?> copy = await buildOwnCopy(services, childName: 'Ivy', now: t0, childId: 'ivy');

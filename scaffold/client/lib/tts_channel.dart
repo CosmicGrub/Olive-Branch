@@ -16,22 +16,46 @@
 // One call in flight at a time, by construction: speak() always stop()s
 // first. A screen tapping "read aloud" twice in a row should restart from
 // the new text, never queue two readings back to back.
+import 'package:flutter/foundation.dart' show VoidCallback;
 import 'package:flutter_tts/flutter_tts.dart';
 
-import 'read_aloud.dart' show ReadAloudEngine;
+import 'read_aloud.dart' show ReadAloudEngine, ReadAloudFinishes, ReadAloudVolume;
 
-class TtsChannel implements ReadAloudEngine {
+class TtsChannel implements ReadAloudEngine, ReadAloudFinishes, ReadAloudVolume {
   TtsChannel({FlutterTts? engine}) : _engine = engine ?? FlutterTts();
   final FlutterTts _engine;
 
+  /// False from the moment a reading is stopped or replaced until the new one is handed over, so a late "finished"
+  /// from the old one is not taken for the new one's.
+  bool _reading = false;
+  VoidCallback? _onFinished;
+
+  @override
+  set onFinished(VoidCallback? f) => _onFinished = f;
+
+  void _done() {
+    if (!_reading) return;
+    _reading = false;
+    _onFinished?.call();
+  }
+
   @override
   Future<void> speak(String text) async {
+    _reading = false;
     await _engine.stop();
+    _engine.setCompletionHandler(_done);
+    _reading = true;
     await _engine.speak(text);
   }
 
   @override
-  Future<void> stop() => _engine.stop();
+  Future<void> stop() {
+    _reading = false;
+    return _engine.stop();
+  }
+
+  @override
+  Future<void> setVolume(double volume) => _engine.setVolume(volume);
 }
 
 /// Builds a real `Future<void> Function(String)` for a screen's own `speak`

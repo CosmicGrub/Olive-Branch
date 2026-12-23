@@ -690,6 +690,16 @@ void main() {
       expect(await p.identities.load(), isNull);
     });
 
+    test('someone who is not her guardian still sees the page: her invites are not asked for', () async {
+      final Phone p = await signedUp('Sam');
+      await withChild(p);
+      server.roles.updateAll((_, _) => 'sitter');
+      final AccountSnapshot s = await p.act((s) => s.snapshot());
+      expect(s.serverReached, isTrue);
+      expect(s.children.single.role, 'sitter');
+      expect(s.invites, isEmpty);
+    });
+
     test('offline, the page shows what the phone remembers and says it could not ask', () async {
       final Phone p = await signedUp('Sam');
       await withChild(p);

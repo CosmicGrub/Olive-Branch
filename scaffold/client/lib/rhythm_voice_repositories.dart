@@ -270,9 +270,18 @@ class RhythmVoiceService {
     return _run(body);
   }
 
+  /// Every write here is "read the document, change it, save it", and the store only locks each half. Two quick taps
+  /// must not both start from the same document, or the second save undoes the first: one write at a time.
+  Future<void> _tail = Future<void>.value();
+  Future<T> _inTurn<T>(Future<T> Function() body) {
+    final Future<T> mine = _tail.then((_) => body());
+    _tail = mine.then<void>((_) {}, onError: (Object _) {});
+    return mine;
+  }
+
   Future<RvResult> _run(Future<void> Function() body) async {
     try {
-      await body();
+      await _inTurn(body);
       return const RvResult.ok();
     } on RvRefused catch (e) {
       return RvResult.no(e.reason);
@@ -427,6 +436,10 @@ class RhythmVoiceService {
   /// refused here too: this is the grown-up's window, nothing else.
   Future<List<Worry>> worriesShownToGrownUp(FamilyPrincipal? p) async {
     if (!_isGuardian(p)) throw const RvRefused('guardian_only');
+    return _inTurn(() => _openGrownUpWindow());
+  }
+
+  Future<List<Worry>> _openGrownUpWindow() async {
     final List<Worry> box = await worries.load();
     final List<Worry> shown = shownToGrownUp(box);
     // Remember (privately, for her) that a grown-up's window opened on these, so

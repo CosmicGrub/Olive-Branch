@@ -257,12 +257,21 @@ export async function dayFlow(ctx, fam) {
   await S(ctx, fam, 'R4', 'Security events feed', 'GET', `/v1/children/${kid.id}/security-events`, { token: g1.token });
 }
 
-/** Last steps of a family's day: export, device revoke, deletion. */
+/** Last steps of a family's day: the two exports. */
 export async function wrapUp(ctx, fam) {
   const s = st(ctx, fam), g1 = s.g[0], g2 = s.g[1] ?? null, kid = fam.kids[0];
   await untilVirtual(ctx, 21.2); vclock(ctx, '21:12');
   await S(ctx, fam, 'Z1', 'Certified export (PIN step-up)', 'GET', `/v1/children/${kid.id}/export?kind=certified`, { token: g1.token, headers: { 'x-guardian-pin': g1.pin } });
   await S(ctx, fam, 'Z2', 'Raw export (PIN step-up)', 'GET', `/v1/children/${kid.id}/export`, { token: g1.token, headers: { 'x-guardian-pin': g1.pin } });
+  s.health = s.bad ? 'warn' : 'ok'; s.step = 'day complete';
+}
+
+/**
+ * Device revoke and account deletion. Run after the probes and the load phases: those use the child's session, and a
+ * revoked one is refused before any isolation check, which would make every probe pass without testing anything.
+ */
+export async function closeDown(ctx, fam) {
+  const s = st(ctx, fam), g1 = s.g[0], g2 = s.g[1] ?? null;
   const dev = s.devices[0];
   if (dev) {
     await S(ctx, fam, 'Z3', 'Revoke the child device', 'POST', `/v1/children/${dev.childId}/paired-devices/${dev.deviceId}/revoke`, { token: g1.token, body: { pin: g1.pin } }, { expect: [200, 204] });

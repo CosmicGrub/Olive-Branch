@@ -9,6 +9,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:olive_client/access_settings.dart' show sharedAccess;
+import 'package:olive_client/child_home.dart';
 import 'package:olive_client/child_home_live.dart';
 import 'package:olive_client/local_repositories.dart';
 import 'package:olive_client/local_services.dart';
@@ -139,6 +141,26 @@ void main() {
     await t.pumpAndSettle();
     expect(_ivyGreeting, findsOneWidget);
     expect(find.byKey(const Key('childOfflineIcon')), findsNothing);
+  });
+
+  testWidgets('offline, read-aloud follows the age this device remembers', (t) async {
+    await ProfileCacheRepository(LocalServices.current.area('profile', ownerId: 'child-a')).rememberHome(displayName: 'Ivy', yearsOld: 9);
+    final int? before = sharedAccess.ageYears;
+    addTearDown(() => sharedAccess.ageYears = before);
+    sharedAccess.ageYears = null;
+    await t.pumpWidget(_home(_server(up: false)));
+    await t.pumpAndSettle();
+    expect(sharedAccess.ageYears, 9);
+  });
+
+  testWidgets('My day is told the time where she is, not where this device thinks it is', (t) async {
+    final DateTime here = DateTime(2026, 11, 9, 22, 5);
+    await t.pumpWidget(MaterialApp(home: LiveChildHomeScreen(
+        baseUrl: 'http://api.test', childId: 'child-a', httpClient: _server(up: true), wearSync: _NoWear(),
+        pushChannel: _NoPush(), clock: () => here)));
+    await t.pumpAndSettle();
+    expect(t.widget<ChildHome>(find.byType(ChildHome)).nowHhmm!(), '16:15', reason: '/now said 4:15 PM');
+    await t.pumpWidget(const SizedBox());
   });
 }
 

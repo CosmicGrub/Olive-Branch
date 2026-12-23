@@ -25,7 +25,7 @@ import 'access_settings.dart';
 import 'compass_logic.dart';
 import 'family_structure_logic.dart' show FamilyPrincipal, Home, Person, canEditStructure;
 import 'family_structure_store.dart' show localFamilyService;
-import 'growing_care_logic.dart' show careSuiteKeys, growingSuiteKeys;
+import 'growing_care_logic.dart' show CareRefused, careSuiteKeys, growingSuiteKeys;
 import 'growing_care_store.dart';
 import 'local_services.dart';
 import 'local_store.dart';
@@ -137,8 +137,12 @@ Map<String, SuitePort> suitePortsFor(
         final switches = await growingCare.switches.load();
         return keys.any(switches.on);
       }, (bool on) async {
-        for (final String k in keys) {
-          await growingCare.switches.setSuite(k, on);
+        try {
+          for (final String k in keys) {
+            await growingCare.switches.setSuite(k, on);
+          }
+        } on CareRefused catch (e) {
+          throw CompassRefused(e.reason);
         }
       });
   return <String, SuitePort>{
@@ -168,7 +172,7 @@ class CompassResult {
 }
 
 class CompassService {
-  CompassService({required this.childId, required this.repo, required this.access, this.ports = const <String, SuitePort>{}});
+  CompassService({required this.childId, required this.repo, required this.access, this.ports = const <String, SuitePort>{}, this.onAccessSaved});
 
   factory CompassService.memory({
     String childId = 'demo-child', AccessRepository? access, Map<String, SuitePort> ports = const <String, SuitePort>{},
@@ -180,12 +184,20 @@ class CompassService {
   factory CompassService.local(LocalServices services, {String? childId, Map<String, SuitePort> ports = const <String, SuitePort>{}}) =>
       CompassService(
           childId: childId ?? services.childId, repo: LocalStoreCompassRepository(services.area('compass', ownerId: childId)),
-          access: LocalStoreAccessRepository(services.area('access', ownerId: childId)), ports: ports);
+          access: LocalStoreAccessRepository(services.area('access', ownerId: childId)), ports: ports,
+          onAccessSaved: () async {
+            // The running app reads [sharedAccess], which follows the child this device is showing.
+            final LocalServices now = LocalServices.current;
+            if (identical(now.area('access'), services.area('access', ownerId: childId))) await sharedAccess.load();
+          });
 
   final String childId;
   final CompassRepository repo;
   final AccessRepository access;
   final Map<String, SuitePort> ports;
+
+  /// Called once a profile has changed the kept accessibility settings, so the running app takes them up at once.
+  final Future<void> Function()? onAccessSaved;
 
   bool _ok(FamilyPrincipal? p) => canEditStructure(p);
 
@@ -254,7 +266,10 @@ class CompassService {
     if (def == null) return const CompassResult.no('unknown_profile');
     return _run(() async {
       final CompassDoc d = await repo.load();
-      if (on) await access.save(applyProfileTo(await access.load(), def));
+      if (on) {
+        await access.save(applyProfileTo(await access.load(), def));
+        await onAccessSaved?.call();
+      }
       final Set<String> next = <String>{...d.profiles};
       on ? next.add(id) : next.remove(id);
       await repo.save(d.copyWith(profiles: next));
@@ -273,8 +288,8 @@ class CompassRefused implements Exception {
 /// What the family builder already holds, as Compass answer ids (a quiet hint
 /// beside the question, never ticked for her). Reads only counts: how many homes
 /// she sleeps in and whether anyone is marked away. A guardian-only read.
-Future<List<String>> builderHintsFor(FamilyPrincipal principal, int yearsOld) async {
-  final o = await localFamilyService.overview(principal, yearsOld: yearsOld);
+Future<List<String>> builderHintsFor(FamilyPrincipal principal, int yearsOld, {bool ageKnown = true}) async {
+  final o = await localFamilyService.overview(principal, yearsOld: yearsOld, ageKnown: ageKnown);
   return builderHints(
       sleepingHomes: o.intended.homes.where((Home h) => h.childSleeps).length,
       someoneAway: o.intended.people.any((Person p) => p.isAwayFlag));

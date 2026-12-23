@@ -137,7 +137,10 @@ class PlaySessionController extends ChangeNotifier implements PlayLink {
 
   // ------------------------------------------------------------- presence --
   void _onPresence(PeerPresence p) {
-    if (_endedForGood) return;
+    if (_endedForGood) {
+      if (p == PeerPresence.present) unawaited(_sendOwedBye());
+      return;
+    }
     if (p == PeerPresence.away) {
       _notice = PlayNoticeKind.away;
       _resendTimer?.cancel(); // finding each other again resends what was kept
@@ -193,17 +196,20 @@ class PlaySessionController extends ChangeNotifier implements PlayLink {
     if (!sent || (spec.authorityModel && !ctx.isAuthority)) _armResend(fresh: true);
   }
 
+  bool get _somethingOwed => session.unacked.isNotEmpty || _stateOwed;
+
   void _armResend({required bool fresh}) {
     if (fresh) _resends = 0;
     _resendTimer?.cancel();
-    if (_disposed || _endedForGood || session.unacked.isEmpty || _resends >= _maxResends) return;
+    if (_disposed || _endedForGood || !_somethingOwed || _resends >= _maxResends) return;
     _resendTimer = _makeTimer(resendAfter * (1 << _resends), () async {
-      if (_disposed || _endedForGood || session.unacked.isEmpty) return;
+      if (_disposed || _endedForGood || !_somethingOwed) return;
       if (transport.currentPresence != PeerPresence.present) return;
       _resends++;
       await _resendRetained();
       // It may have arrived and only the answer was lost: the dealer drops the second copy, so ask where things stand.
       if (!ctx.isAuthority) await _requestState();
+      if (_stateOwed) await _sendState(again: true);
       _armResend(fresh: false);
     });
   }
@@ -226,7 +232,11 @@ class PlaySessionController extends ChangeNotifier implements PlayLink {
     await _persist();
   }
 
-  Future<void> _sendState() async {
+  /// The last state did not get through. A state is not kept (the next one replaces it), so nothing else would send it
+  /// again while the other device stays in reach and has nothing to ask.
+  bool _stateOwed = false;
+
+  Future<void> _sendState({bool again = false}) async {
     final Map<String, dynamic>? payload = game.stateFor(transport.peerSeat);
     if (payload == null) return;
     // The hidden-information rule (E6): a state sent to the other device never carries what this one must keep.
@@ -235,7 +245,8 @@ class PlaySessionController extends ChangeNotifier implements PlayLink {
       debugPrint('play_session: refusing to send a state that carries hidden or forbidden keys');
       return;
     }
-    await _sendEnv(session.stamp(PlayKind.state, spec.id, p: payload, d: stateDigest(game.publicDigestInput())));
+    _stateOwed = !await _sendEnv(session.stamp(PlayKind.state, spec.id, p: payload, d: stateDigest(game.publicDigestInput())));
+    if (_stateOwed && !again) _armResend(fresh: true);
   }
 
   Future<void> _requestState() async {
@@ -272,7 +283,11 @@ class PlaySessionController extends ChangeNotifier implements PlayLink {
       _reject('wrong_game');
       return;
     }
-    if (_endedForGood) return;
+    if (_endedForGood) {
+      // It is still playing a game that finished here: it never heard the goodbye.
+      unawaited(_sendOwedBye());
+      return;
+    }
     final PlayVerdict v = session.receive(env, inbound.senderSeat);
     if (!v.accept) {
       _reject(v.reason ?? 'refused');
@@ -449,8 +464,20 @@ class PlaySessionController extends ChangeNotifier implements PlayLink {
   /// The grown-up chose "Finish for now": tell the other device and clear the save.
   Future<void> finishForNow() async {
     if (_endedForGood) return;
-    await _sendEnv(session.stamp(PlayKind.bye, spec.id));
+    final PlayEnvelope bye = session.stamp(PlayKind.bye, spec.id);
+    if (!await _sendEnv(bye)) _owedBye = bye;
     _endForGood();
+  }
+
+  /// A goodbye that did not get through. It is said as soon as the other device is heard of again, so its game (and the
+  /// dealer's save) ends too instead of waiting for a move that never comes.
+  PlayEnvelope? _owedBye;
+
+  Future<void> _sendOwedBye() async {
+    final PlayEnvelope? bye = _owedBye;
+    if (bye == null || _disposed) return;
+    _owedBye = null;
+    if (!await _sendEnv(bye)) _owedBye = bye;
   }
 
   void _endForGood() {

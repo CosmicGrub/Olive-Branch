@@ -4,6 +4,8 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:olive_client/access_screen.dart';
+import 'package:olive_client/access_settings.dart';
 import 'package:olive_client/guardian_escalation_screen.dart';
 import 'package:olive_client/keypad_prefs.dart';
 import 'package:olive_client/kiosk_channel.dart';
@@ -207,6 +209,50 @@ void main() {
       await t.pumpAndSettle();
       expect(t.widget<SwitchListTile>(find.byKey(const Key('scrambleKeypadSwitch'))).value, isTrue);
       expect(await repo.loadScramble(), isTrue);
+    });
+
+    testWidgets('accessibility: only behind the PIN on her tablet, changes this device, and goes when Guardian mode goes', (t) async {
+      final AccessController access = AccessController(repository: MemoryAccessRepository());
+      final bool before = access.value.largerTargets;
+      await t.pumpWidget(MaterialApp(
+          home: KioskShell(
+        verifyPin: (_) async => true,
+        verifyBiometric: () async => true,
+        access: access,
+        child: const Text('child home'),
+      )));
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('escalationAccess')), findsNothing, reason: 'nothing on her own screen');
+      await openKeypad(t);
+      expect(find.byKey(const Key('escalationAccess')), findsNothing, reason: 'nor before the code');
+      await typeOnKeypad(t, '4829');
+      await t.tap(find.byKey(const Key('pinGateConfirm')));
+      await t.pumpAndSettle();
+      Future<void> open() async {
+        await t.ensureVisible(find.byKey(const Key('escalationAccess')));
+        await t.tap(find.byKey(const Key('escalationAccess')));
+        await t.pumpAndSettle();
+        expect(find.byType(AccessScreen), findsOneWidget);
+      }
+
+      await open();
+      await t.scrollUntilVisible(find.byKey(const Key('accessLarger')), 200, scrollable: find.byType(Scrollable).first);
+      await t.tap(find.byKey(const Key('accessLarger')));
+      await t.pumpAndSettle();
+      expect(access.value.largerTargets, !before);
+      await t.pageBack();
+      await t.pumpAndSettle();
+      expect(find.text('Guardian mode'), findsOneWidget);
+      await open();
+      await t.binding.handlePopRoute(); // the system back button goes one step back, not out of the shell
+      await t.pumpAndSettle();
+      expect(find.text('Guardian mode'), findsOneWidget);
+      await open();
+      for (final AppLifecycleState s in <AppLifecycleState>[AppLifecycleState.inactive, AppLifecycleState.resumed]) {
+        t.binding.handleAppLifecycleStateChanged(s);
+      }
+      await t.pumpAndSettle();
+      expect(find.byType(AccessScreen), findsNothing, reason: 'putting the tablet down closes the settings too');
     });
 
     testWidgets('the switch with a store that cannot be written: plain words, still off', (t) async {

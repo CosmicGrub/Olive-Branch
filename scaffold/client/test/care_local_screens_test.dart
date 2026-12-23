@@ -226,7 +226,26 @@ void main() {
     });
   });
 
+  testWidgets('the overlap screen is told when her home zone is not this phone\'s', (t) async {
+    await show(t, CareHubScreen(service: svc(Clock(DateTime(2026, 11, 13, 9))), principal: mom, homeZone: 'America/New_York'));
+    await tap(t, 'careRowOverlap');
+    expect(t.widget<OverlapScreen>(find.byType(OverlapScreen)).sameZone, isFalse);
+  });
+
   group('expenses', () {
+    testWidgets('two quick taps on Propose it record one expense', (t) async {
+      final CareService s = svc(Clock(DateTime(2026, 11, 13, 9)));
+      await show(t, LocalExpensesScreen(service: s, principal: mom));
+      await type(t, 'expenseTitle', 'School shoes');
+      await type(t, 'expenseAmount', '48.00');
+      await t.ensureVisible(find.byKey(const Key('proposeExpense')));
+      final VoidCallback press = t.widget<ButtonStyleButton>(find.byKey(const Key('proposeExpense'))).onPressed!;
+      press();
+      press();
+      await t.pumpAndSettle();
+      expect((await s.read(mom)).expenses, hasLength(1));
+    });
+
     testWidgets('a sole guardian proposes, accepts their own (marked), then marks it reimbursed', (t) async {
       final Clock c = Clock(DateTime(2026, 11, 13, 10));
       final CareService s = svc(c);

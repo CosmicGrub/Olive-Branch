@@ -65,6 +65,8 @@ export async function cleanup(admin, { userIds, childIds }) {
   await admin.query('BEGIN');
   try {
     await admin.query(`SET LOCAL session_replication_role = replica`);   // no triggers / FK actions: exact, order-free delete
+    // paired_device.target_id is a child or a user but has no foreign key, so the sweep below cannot find it.
+    await admin.query(`DELETE FROM paired_device WHERE target_id = ANY($1::uuid[])`, [[...childIds, ...userIds]]);
     for (let pass = 0; pass < 2; pass++) {
       for (const f of fks) {
         const ids = f.ref === 'child' || f.ref === 'public.child' ? childIds : userIds;

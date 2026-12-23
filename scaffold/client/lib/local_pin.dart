@@ -268,7 +268,23 @@ class LocalPinService {
     return _cache;
   }
 
+  /// The phone's data was cleared: read the record again next time instead of trusting the copy held here.
+  void forget() {
+    _cache = null;
+    _loaded = false;
+  }
+
   Future<bool> isSet() async => (await _record()) != null;
+
+  /// [isSet] for a caller that must not mistake "could not be read" for "no PIN": throws whatever the store threw, and
+  /// remembers nothing from a failed read, so asking again reads again.
+  Future<bool> isSetOrThrow() async {
+    if (!_loaded) {
+      _cache = await _repo.load();
+      _loaded = true;
+    }
+    return _cache != null;
+  }
 
   Future<List<int>> _derive(String pin, List<int> salt, int rounds) {
     if (rounds < kLocalPinOffThreadRounds) return localPinDerive(pin, salt, rounds);

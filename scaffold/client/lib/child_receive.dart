@@ -193,6 +193,10 @@ class ReceiptQueue {
   /// A receipt older than this, or tried this many times, is let go: it is a courtesy to the sender, not a record.
   static const Duration maxAge = Duration(days: 30);
 
+  /// The longest one receipt may take. The inbox is asked for behind the waiting receipts, and they share one lock, so a
+  /// server that accepts the connection and never answers must not hold her messages back. Not answered = tried later.
+  static const Duration sendTimeout = Duration(seconds: 8);
+
   Future<T> _locked<T>(Future<T> Function() body) {
     final Completer<T> done = Completer<T>();
     _tail = _tail.then((_) async {
@@ -230,30 +234,36 @@ class ReceiptQueue {
     }
   }
 
-  /// She opened [messageId]: tell the server now; if that cannot be done, keep it for later. Never throws.
+  /// She opened [messageId]: keep it, tell the server, and let go of it once the server has answered for good. Kept
+  /// FIRST, so an app closed while the request is still out loses nothing. Never throws.
   Future<void> record(String messageId, OpenedSender send) async {
     if (!isPlainId(messageId)) return;
     try {
       await _locked(() async {
         try {
-          await send(messageId);
-          // Heard: a queued duplicate of the same receipt is no longer needed.
-          final List<OutboxItem> items = await _load();
-          final List<OutboxItem> kept = items.where((OutboxItem i) => i.id != _itemId(messageId)).toList();
-          if (kept.length != items.length) await _save(kept);
-        } on ApiException catch (e) {
-          if (_isFinalAnswer(e)) return;
-          await _enqueue(messageId, 'server');
-        } catch (_) {
-          await _enqueue(messageId, 'network');
+          await _enqueue(messageId);
+        } catch (e) {
+          // A store that cannot be written must not stop the server being told.
+          debugPrint('[olive.receipts] could not keep a receipt: $e');
         }
+        try {
+          await send(messageId).timeout(sendTimeout);
+        } on ApiException catch (e) {
+          if (!_isFinalAnswer(e)) return _markFailed(messageId, 'server');
+        } catch (_) {
+          return _markFailed(messageId, 'network');
+        }
+        // Heard, or refused for good: nothing is left to say.
+        final List<OutboxItem> items = await _load();
+        final List<OutboxItem> kept = items.where((OutboxItem i) => i.id != _itemId(messageId)).toList();
+        if (kept.length != items.length) await _save(kept);
       });
     } catch (e) {
       debugPrint('[olive.receipts] could not keep a receipt: $e');
     }
   }
 
-  Future<void> _enqueue(String messageId, String why) async {
+  Future<void> _enqueue(String messageId) async {
     final List<OutboxItem> items = await _load();
     if (items.any((OutboxItem i) => i.id == _itemId(messageId))) return;
     final EnqueueResult r = enqueue(
@@ -262,11 +272,17 @@ class ReceiptQueue {
             id: _itemId(messageId),
             kind: OutboxKind.receipt,
             createdAt: _now().toUtc(),
-            payload: <String, Object?>{'messageId': messageId},
-            attempts: 1,
-            lastError: why));
-    _lastFailedAt[_itemId(messageId)] = _now();
+            payload: <String, Object?>{'messageId': messageId}));
     await _save(r.outbox);
+  }
+
+  /// The first try failed: it counts as one attempt. A receipt already waiting keeps its own count.
+  Future<void> _markFailed(String messageId, String why) async {
+    final List<OutboxItem> items = await _load();
+    final int at = items.indexWhere((OutboxItem i) => i.id == _itemId(messageId));
+    if (at < 0 || items[at].attempts > 0) return;
+    _lastFailedAt[_itemId(messageId)] = _now();
+    await _save(recordFailure(items, _itemId(messageId), why));
   }
 
   /// Tries every waiting receipt once, oldest first. Stops at the first answer that says "not now" so a server that is
@@ -293,7 +309,7 @@ class ReceiptQueue {
           if (failedAt != null && now.difference(failedAt).inMilliseconds < backoffMs(item.attempts)) continue;
           final String id = _messageIdOf(item)!;
           try {
-            await send(id);
+            await send(id).timeout(sendTimeout);
             items = sent(items, item.id);
             changed = true;
           } on ApiException catch (e) {

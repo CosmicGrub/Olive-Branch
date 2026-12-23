@@ -256,6 +256,13 @@ void main() {
       expect(t.toLowerCase(), contains('the app adds no medical advice'));
     });
 
+    test('medicines written only on the emergency card are on the sheet, with where they came from', () {
+      const LocalEmergencyCard c = LocalEmergencyCard(medicines: <EcMedicine>[EcMedicine(name: 'Epinephrine', dose: '0.15 mg')]);
+      final String t = cpDoctorSheetText(childName: 'Mia', doc: doc, card: c, now: now);
+      expect(t, contains('Medicine on the card: Epinephrine, 0.15 mg'));
+      expect(t, isNot(contains('(none written)')));
+    });
+
     test('health history and moods appear only when asked AND the PIN was given', () {
       const CpSheetOptions all = CpSheetOptions(everyday: true, helps: true, health: true, moods: true);
       final String locked = cpDoctorSheetText(childName: 'Mia', doc: doc, options: all, now: now);

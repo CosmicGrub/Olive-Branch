@@ -211,8 +211,21 @@ object UpdateBridge {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_REQUIRED)
         }
-        val id = installer.createSession(params)
-        val session = installer.openSession(id)
+        // Either call can throw (no room, too many sessions, a device policy). That is a refusal, not an unanswered call.
+        val id = try {
+            installer.createSession(params)
+        } catch (e: Exception) {
+            return "refused"
+        }
+        val session = try {
+            installer.openSession(id)
+        } catch (e: Exception) {
+            try {
+                installer.abandonSession(id)
+            } catch (ignored: Exception) {
+            }
+            return "refused"
+        }
         try {
             val md = MessageDigest.getInstance("SHA-256")
             var copied = 0L

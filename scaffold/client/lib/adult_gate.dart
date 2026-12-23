@@ -161,8 +161,13 @@ class _AdultGateState extends State<AdultGate> {
     if (_stage == AdultGateStage.phone) {
       return Stack(children: <Widget>[
         _PhonePane(
+          key: ValueKey<UnlockPurpose>(_purpose), // another purpose needs a challenge of its own
           unlock: widget.phone!,
           purpose: _purpose,
+          // A phone-only tablet never sees the page of choices, so its way to disconnect is here.
+          onDisconnect: widget.phone!.phoneOnly && _purpose == UnlockPurpose.unlock
+              ? () => setState(() => _purpose = UnlockPurpose.forget)
+              : null,
           onProved: () => widget.onPin(kPhoneProof),
         ),
         _backButton(_back),
@@ -175,7 +180,7 @@ class _AdultGateState extends State<AdultGate> {
       ]);
     }
     return AdultGateCard(
-      onGrownUp: () => setState(() => _stage = _afterTap()),
+      onGrownUp: () => setState(() { _purpose = UnlockPurpose.unlock; _stage = _afterTap(); }),
       onClose: widget.onClose,
     );
   }
@@ -287,10 +292,11 @@ Future<String?> askAdultPin(BuildContext context,
 /// Shows the tablet's one-time challenge and reads the phone's answer. A wrong or stale answer just shows a
 /// fresh challenge: nothing is said to the child.
 class _PhonePane extends StatefulWidget {
-  const _PhonePane({required this.unlock, required this.purpose, required this.onProved});
+  const _PhonePane({super.key, required this.unlock, required this.purpose, required this.onProved, this.onDisconnect});
   final PhoneUnlock unlock;
   final UnlockPurpose purpose;
   final VoidCallback onProved;
+  final VoidCallback? onDisconnect;
 
   @override
   State<_PhonePane> createState() => _PhonePaneState();
@@ -361,6 +367,14 @@ class _PhonePaneState extends State<_PhonePane> {
                     icon: const Icon(Icons.qr_code_scanner_rounded),
                     label: const Text('Scan my phone'),
                   ),
+                  if (widget.onDisconnect != null) ...<Widget>[
+                    const SizedBox(height: 12),
+                    TextButton(
+                      key: const Key('adultGateDisconnect'),
+                      onPressed: widget.onDisconnect,
+                      child: const Text('Disconnect this tablet', style: TextStyle(color: KioskLockColors.quaternaryText, fontSize: 13)),
+                    ),
+                  ],
                 ] else ...<Widget>[
                   SizedBox(
                     height: 300,

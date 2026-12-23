@@ -59,7 +59,7 @@ import 'keypad_prefs.dart';
 import 'access_shell.dart';
 import 'api_client.dart';
 import 'auth_session.dart';
-import 'child_calls.dart' show ChildCallsHost;
+import 'child_calls.dart' show ChildCallParts, ChildCallsHost;
 import 'child_home_live.dart';
 import 'contact_labels.dart';
 import 'device_identity.dart';
@@ -213,6 +213,7 @@ Future<AppTheme> _fetchInitialTheme(String childId) async {
 Future<void> _bootLiveApp({required String childId, required AuthSession session}) async {
   // Installed BEFORE anything below calls apiFor() — every live screen under
   // OliveLive reads the same process-wide session (audit G-02/G-06).
+  if (session.hasEnded) return;
   AuthSession.use(session);
   // Resolved BEFORE runApp() -- see _fetchInitialTheme()'s own doc comment.
   final initialTheme = await _fetchInitialTheme(childId);
@@ -286,15 +287,24 @@ Future<void> _openLocalStorage(String childId) async {
   }
 }
 
+void _requireInstalled(AuthSession session) {
+  if (session.hasEnded || !identical(AuthSession.current, session)) throw StateError('the session has ended');
+}
+
 /// One try at delivering the pairing-last draft: ask the server first (its own
 /// profile wins), then send the one answer the child session can write.
 Future<DraftSyncOutcome> _attemptDraftSync(
     String childId, AuthSession session, OnboardingDraftRepository repo) =>
   syncOnboardingDraft(
     repo: repo,
-    fetchHasOnboarded: () async =>
-        _fetchHasOnboarded(childId, await _resolveSessionToken(session)),
+    // Only ever through the session it was started for. A retry outlives the boot, and apiFor() uses whatever session is
+    // installed by then: after a sign-out that may be another connection's.
+    fetchHasOnboarded: () async {
+      _requireInstalled(session);
+      return _fetchHasOnboarded(childId, await _resolveSessionToken(session));
+    },
     putGender: (String? gender) async {
+      _requireInstalled(session);
       final api = await apiFor(_dartDefineBaseUrl, childId: childId);
       try {
         await api.putChildGender(childId, gender);
@@ -316,9 +326,15 @@ Future<DraftSyncOutcome> _attemptDraftSync(
 /// A fresh, concrete token is resolved once here ([_resolveSessionToken])
 /// and reused for BOTH the `hasOnboarded` check and (when the gate engages)
 /// [_OnboardingBootApp]'s own live wiring — one resolution, not two.
+///
+/// A device that is cut off DURING this boot has already been sent back to
+/// pairing ([_returnToPairing], fired once by the session): every step below
+/// stops there, because the calls above it swallow their failures and a second
+/// `runApp()` would put her home, or the tour, over the pairing screen.
 Future<void> _bootWithOnboardingGate({
   required String childId, required AuthSession session,
 }) async {
+  if (session.hasEnded) return;
   // Installed first: _fetchHasOnboarded below goes through apiFor().
   AuthSession.use(session);
   // On-device storage first: the onboarding answer below is remembered there.
@@ -329,8 +345,8 @@ Future<void> _bootWithOnboardingGate({
   // Deliver it now, through this new session; the server's own profile wins if
   // it has one. A draft being there means the tour is already done, so it
   // never runs again, and a failed delivery keeps the draft and retries.
-  final draftRepo = LocalOnboardingDraftRepository(
-      LocalServices.current.area('onboarding', ownerId: kPendingDeviceScope));
+  final draftRepo = DraftForChild(LocalOnboardingDraftRepository(
+      LocalServices.current.area('onboarding', ownerId: kPendingDeviceScope)), childId);
   await carryOverFirstRun(
     childId: childId, profile: profile, draftRepo: draftRepo,
     pendingNicknames: LocalNicknameRepository(
@@ -370,6 +386,10 @@ Future<void> _bootWithOnboardingGate({
     },
   ));
 }
+
+@visibleForTesting
+Future<void> bootChildForTest({required String childId, required AuthSession session}) =>
+    _bootWithOnboardingGate(childId: childId, session: session);
 
 /// The one live entry point (owner requirement 2026-11-08: the onboarding follows ROLES).
 /// `main()` is [runLive] on the unified target; main_live_guardian.dart calls it with
@@ -737,7 +757,11 @@ class _OnboardingBootApp extends StatelessWidget {
 class OliveLive extends StatefulWidget {
   const OliveLive({super.key, this.initialTheme = defaultAppTheme,
     required this.childId, required this.session, this.verifyPin, this.phoneUnlock,
-    this.localHome = false, this.localName, this.localAge, this.keypadPrefs});
+    this.localHome = false, this.localName, this.localAge, this.keypadPrefs,
+    @visibleForTesting this.callParts = const ChildCallParts()});
+
+  /// What the call listener above the kiosk is made of. The real parts, except in a test.
+  final ChildCallParts callParts;
 
   /// The grown-up's "Scramble the keypad" choice, kept on this tablet (keypad_prefs.dart). Null on a connected
   /// device that has nowhere to keep one: the plain keypad and no switch.
@@ -810,7 +834,7 @@ class _OliveLiveState extends State<OliveLive> {
   Widget _withCalls(Widget shell) => widget.localHome
       ? shell
       : ChildCallsHost(
-          baseUrl: _dartDefineBaseUrl, childId: widget.childId, navigatorKey: _navigatorKey, child: shell);
+          baseUrl: _dartDefineBaseUrl, childId: widget.childId, navigatorKey: _navigatorKey, parts: widget.callParts, child: shell);
 
   @override
   Widget build(BuildContext context) => AnimatedBuilder(

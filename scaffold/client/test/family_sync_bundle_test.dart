@@ -70,6 +70,24 @@ void main() {
       expect(one.count, 1, reason: 'only the new event, not the whole history');
     });
 
+    test('a history too long for one update arrives in parts: each answer says where the next part starts', () async {
+      for (int i = 0; i < kBundleMaxEvents + 5; i++) {
+        await write(m, 'n$i');
+      }
+      final SyncBundleOut first = await exportBundle(m);
+      expect(first.more, isTrue);
+      await importBundle(d, first.text, state: rig.state);
+      final SyncBundleOut answer = await exportBundle(d);
+      expect(answer.count, 0);
+      expect(answer.text, isNotEmpty, reason: 'nothing new, but the other phone must learn how far this one got');
+      await importBundle(m, answer.text, state: rig.state);
+      final SyncBundleOut rest = await exportBundle(m);
+      expect(rest.count, 5);
+      await importBundle(d, rest.text, state: rig.state);
+      expect(d.eventCount, kBundleMaxEvents + 5);
+      expect((await exportBundle(d)).text, isEmpty, reason: 'all here: nothing left to say');
+    });
+
     test('pasting the same update again changes nothing', () async {
       await write(m, 'one');
       final String text = (await exportBundle(m)).text;

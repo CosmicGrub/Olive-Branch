@@ -496,6 +496,7 @@ class OliveApi {
   static const childGuardianInvites = '/v1/children/:childId/guardian-invites';
   static const guardianInviteClaim = '/v1/guardian-invites/:inviteId/claim';
   static const guardianInviteConfirm = '/v1/guardian-invites/:inviteId/confirm';
+  static const guardianInviteRenew = '/v1/guardian-invites/:inviteId/renew';
   static const guardianInviteDecline = '/v1/guardian-invites/:inviteId/decline';
 
   // --- device pairing & provisioning (docs/superpowers/specs/2026-09-12-
@@ -512,6 +513,7 @@ class OliveApi {
   static const devicePairingRedeem = '/v1/device-pairing/redeem';
   static const childPairedDevices = '/v1/children/:childId/paired-devices';
   static const pairedDeviceRevoke = '/v1/children/:childId/paired-devices/:deviceId/revoke';
+  static const pairedDeviceKeep = '/v1/children/:childId/paired-devices/:deviceId/revoke/cancel';
 
   // --- parental controls: visibility & pacing (docs/superpowers/specs/
   // 2026-09-13-parental-controls-pacing-design.md) ---------------------------
@@ -1299,10 +1301,19 @@ class OliveApi {
   /// revoked device's OWN next request gets a distinct `device_revoked`
   /// error (see [ApiException]/the `device_revoked` handling in
   /// [OliveApi]'s callers) -- this call is the guardian-side trigger for
-  /// that, not the revoked device's own detection of it.
+  /// that, not the revoked device's own detection of it. A child's device
+  /// that another parent connected is not cut off at once: it gets a 72-hour
+  /// notice (`disconnectsAt` in the list) which that parent can turn down
+  /// with [keepPairedDevice].
   Future<void> revokePairedDevice(String childId, String deviceId) => _post(
       pairedDeviceRevoke.replaceFirst(':childId', childId).replaceFirst(':deviceId', deviceId),
       const {});
+
+  /// Turns down another parent's request to disconnect a child's device --
+  /// POST [pairedDeviceKeep]. Only the parent who connected it, and only
+  /// before the notice runs out.
+  Future<void> keepPairedDevice(String childId, String deviceId) => _post(
+      pairedDeviceKeep.replaceFirst(':childId', childId).replaceFirst(':deviceId', deviceId), const {});
 
   /// The Parental Controls screen's one-shot entry gate -- POST
   /// [verifyControlsPinPath], server/routes.mjs's real handler. Throws
@@ -2129,16 +2140,33 @@ Future<void> claimGuardianInvite(
 
 /// The inviter says "yes, that is who I meant" -- POST
 /// [OliveApi.guardianInviteConfirm], own-PIN step-up. The only call that
-/// creates the guardianship edge for an invited adult.
+/// creates the guardianship edge for an invited adult. [accessHours] is how
+/// long a sitter may see her (the server's own day when null); it means
+/// nothing for any other role.
 Future<void> confirmGuardianInvite(
   String baseUrl,
   String inviteId,
   String sessionToken,
   String pin, {
+  int? accessHours,
   http.Client? client,
 }) async {
   await _identityPost(baseUrl, OliveApi.guardianInviteConfirm.replaceFirst(':inviteId', inviteId),
-      {'pin': pin}, sessionToken: sessionToken, requireAck: true, client: client);
+      {'pin': pin, 'accessHours': ?accessHours}, sessionToken: sessionToken, requireAck: true, client: client);
+}
+
+/// The parent who let a sitter in sets a new end to their access, [accessHours]
+/// from now -- POST [OliveApi.guardianInviteRenew], own-PIN step-up.
+Future<void> renewSitterAccess(
+  String baseUrl,
+  String inviteId,
+  String sessionToken,
+  String pin, {
+  required int accessHours,
+  http.Client? client,
+}) async {
+  await _identityPost(baseUrl, OliveApi.guardianInviteRenew.replaceFirst(':inviteId', inviteId),
+      {'pin': pin, 'accessHours': accessHours}, sessionToken: sessionToken, requireAck: true, client: client);
 }
 
 /// The inviter turns away whoever presented the invite -- POST

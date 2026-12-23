@@ -46,9 +46,16 @@ abstract class LearnStore {
   Future<List<RuleItem>> myRules();
   Future<void> setMyRules(List<RuleItem> rules);
   Future<List<OtherGuardianRules>> othersRules();
+
+  /// Whether a rule added here really reaches the other guardian. The screens say so only when it does.
+  bool get sharesRules;
 }
 
 class MemoryLearnStore implements LearnStore {
+  /// Stands in for a store that does share. The app's own store is [LocalStoreLearnStore].
+  @override
+  bool get sharesRules => true;
+
   MemoryLearnStore({this.principal = const LearnPrincipal('guardian', 'g1'), List<OtherGuardianRules>? others})
       : _others = others ?? <OtherGuardianRules>[];
 
@@ -138,6 +145,10 @@ class MemoryLearnStore implements LearnStore {
 /// always empty here. The namespace is per guardian, so a second grown-up on
 /// the same device has their own sealed document.
 class LocalStoreLearnStore implements LearnStore {
+  /// Kept on this phone. Nothing carries a rule to the other guardian yet.
+  @override
+  bool get sharesRules => false;
+
   LocalStoreLearnStore(this._ns, {this.principal = const LearnPrincipal('guardian', 'local-guardian')});
 
   /// The app's store for [guardianId] (default: this device's guardian).

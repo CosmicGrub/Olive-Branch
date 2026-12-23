@@ -139,4 +139,40 @@ void main() {
     expect(await kids.load(), isEmpty);
     expect(find.byKey(const Key('connectedEmpty')), findsOneWidget);
   });
+
+  testWidgets('the FIRST picture the gate shows carries the tablet\'s proof, not only the one after a wrong scan', (t) async {
+    final DeviceKey ak = (await t.runAsync(_key))!, ck = (await t.runAsync(_key))!;
+    final PairingCert cert = (await t.runAsync(() => PairingCert.issue(ak,
+        childDeviceKey: ck.publicKey, familyId: 'fam-1', childId: 'kid', certId: 'c1', issuedAtMs: 1)))!;
+    final ChildUnlockHost host = ChildUnlockHost(childKey: ck, adultKey: ak.publicKey, cert: cert);
+    await t.pumpWidget(MaterialApp(home: AdultGate(digits: 4, onPin: (_) {}, phone: PhoneUnlock(host: host, phoneOnly: true))));
+    await t.tap(find.byKey(const Key('adultGateGrownUp')));
+    await t.pumpAndSettle();
+    await _settle(t);
+    final String shown = (t.widget(find.byKey(const Key('adultGateChallengeQr'))) as dynamic).data as String;
+    final UnlockChallenge c = UnlockChallenge.parse(shown)!;
+    expect(c.hasProof, isTrue);
+    expect(await t.runAsync(c.proofValid), isTrue);
+  });
+
+  testWidgets('a phone-only tablet can still be disconnected: the picture then asks the phone to forget it', (t) async {
+    final DeviceKey ak = (await t.runAsync(_key))!, ck = (await t.runAsync(_key))!;
+    final ChildUnlockHost host = ChildUnlockHost(childKey: ck, adultKey: ak.publicKey);
+    UnlockPurpose shown() => UnlockChallenge.parse(
+        (t.widget(find.byKey(const Key('adultGateChallengeQr'))) as dynamic).data as String)!.purpose;
+    await t.pumpWidget(MaterialApp(home: AdultGate(digits: 4, onPin: (_) {}, phone: PhoneUnlock(host: host, phoneOnly: true))));
+    await t.tap(find.byKey(const Key('adultGateGrownUp')));
+    await _settle(t);
+    expect(shown(), UnlockPurpose.unlock);
+    await t.tap(find.byKey(const Key('adultGateDisconnect')));
+    await _settle(t);
+    expect(shown(), UnlockPurpose.forget);
+    expect(find.byType(PinGate), findsNothing);
+    // Backing out and coming in again is an ordinary unlock, not a disconnect.
+    await t.tap(find.byKey(const Key('adultGateBack')));
+    await _settle(t);
+    await t.tap(find.byKey(const Key('adultGateGrownUp')));
+    await _settle(t);
+    expect(shown(), UnlockPurpose.unlock);
+  });
 }

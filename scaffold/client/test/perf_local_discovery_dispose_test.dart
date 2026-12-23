@@ -32,7 +32,7 @@ void main() {
             attributes: <String, String>{'s': '2', 'k': 'peer-token'})));
     await Future<void>.delayed(Duration.zero);
     events.add(lostEvent('Dad'));
-    expect(await lost, 'Player two');
+    expect(await lost, 'peer-token', reason: 'whose copy went, not the seat it sat in');
     await d.stop();
   });
 

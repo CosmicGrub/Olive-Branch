@@ -204,7 +204,7 @@ class FoundingResult {
   final FamilyContext context;
 
   /// Certificate ids of paired tablets that could not be carried into the ledger (a name or child id that does not
-  /// fit, or more than the family size cap). They keep working exactly as before; they are listed, not dropped quietly.
+  /// fit, an older record of a tablet connected again since, or more than the family size cap). They keep working exactly as before; they are listed, not dropped quietly.
   final List<String> skippedCertIds;
 }
 
@@ -305,11 +305,18 @@ class FamilyFounder {
     final List<LedgerEntry> entries = <LedgerEntry>[genesis];
     final List<String> skipped = <String>[];
     final List<PairedKid> ordered = List<PairedKid>.of(kids)..sort((PairedKid a, PairedKid b) => a.certId.compareTo(b.certId));
+    // A tablet connected more than once has several records and one key: the newest speaks for it. A second entry for
+    // the same key would be refused, and with it everything that follows.
+    final Map<String, PairedKid> newest = <String, PairedKid>{};
+    for (final PairedKid k in ordered) {
+      final PairedKid? have = newest[hexOf(k.childDeviceKey)];
+      if (have == null || k.issuedAtMs > have.issuedAtMs) newest[hexOf(k.childDeviceKey)] = k;
+    }
     int added = 0;
     for (final PairedKid k in ordered) {
       final String cid = _clean(k.childId, 64);
       final String dn = _clean(k.deviceName, 40);
-      if (cid.isEmpty || k.childDeviceKey.length != 32 || added >= kMaxChildDevices) {
+      if (cid.isEmpty || k.childDeviceKey.length != 32 || added >= kMaxChildDevices || !identical(newest[hexOf(k.childDeviceKey)], k)) {
         skipped.add(k.certId);
         continue;
       }

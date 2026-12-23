@@ -11,6 +11,8 @@
 // treated as empty: the store has already quarantined it, and she simply starts a fresh calendar.
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show ValueNotifier;
+
 import 'local_services.dart';
 import 'local_store.dart';
 import 'teen_logic.dart';
@@ -23,6 +25,14 @@ class TeenRepository {
       TeenRepository(LocalServices.current.area('teen', ownerId: childId));
 
   final LocalNamespace _ns;
+
+  /// Moves when her calendar or her free times change, from any screen (each screen opens its own repository).
+  static final ValueNotifier<int> changes = ValueNotifier<int>(0);
+
+  static Future<void> _then(Future<void> write) async {
+    await write;
+    changes.value++;
+  }
 
   static String _evKey(String id) => 'ev.${id.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '-')}';
 
@@ -53,14 +63,14 @@ class TeenRepository {
   }
 
   /// Throws [LocalStoreFull] (nothing written) when the area is at its limit.
-  Future<void> addEvent(TeenEvent e) => _ns.put(_evKey(e.id), e.toJson());
+  Future<void> addEvent(TeenEvent e) => _then(_ns.put(_evKey(e.id), e.toJson()));
 
-  Future<void> removeEvent(String id) => _ns.delete(_evKey(id));
+  Future<void> removeEvent(String id) => _then(_ns.delete(_evKey(id)));
 
   // ------------------------------------------------------------ free times ---
   Future<FreeTimes> freeTimes() async => FreeTimes.fromJson(await _get('free'));
 
-  Future<void> saveFreeTimes(FreeTimes f) => _ns.put('free', f.toJson());
+  Future<void> saveFreeTimes(FreeTimes f) => _then(_ns.put('free', f.toJson()));
 
   // ------------------------------------------------------------------ asks ---
   Future<AskLedger> asks() async => AskLedger.fromJson(await _get('asks'));

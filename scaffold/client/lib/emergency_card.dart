@@ -143,6 +143,10 @@ class _EmergencyCardScreenState extends State<EmergencyCardScreen> {
   List<_LiveMedLine> _medications = <_LiveMedLine>[];
   List<_LiveGuardian> _guardians = <_LiveGuardian>[];
   String? _pediatricianName, _pediatricianPractice, _pediatricianPhone;
+
+  /// A practice or a phone number is worth showing in an emergency even when no doctor was named.
+  bool get _hasDoctor => _doctorWho.isNotEmpty || _pediatricianPhone != null;
+  List<String> get _doctorWho => <String>[?_pediatricianName, ?_pediatricianPractice];
   String? _insuranceProvider, _insuranceMemberId;
   // G-11: who last changed the card. Null before any write. (The card's
   // `version` is deliberately not kept: this screen has no edit surface to
@@ -324,10 +328,11 @@ class _EmergencyCardScreenState extends State<EmergencyCardScreen> {
         g.phone == null ? g.name : '${g.name}, ${g.phone}').join('. '));
       b.write('. ');
     }
-    if (_pediatricianName != null) {
-      b.write('$_doctorTitle: $_pediatricianName');
-      if (_pediatricianPractice != null) b.write(', $_pediatricianPractice');
-      if (_pediatricianPhone != null) b.write('. Phone: $_pediatricianPhone');
+    if (_hasDoctor) {
+      b.write(<String>[
+        if (_doctorWho.isNotEmpty) '$_doctorTitle: ${_doctorWho.join(', ')}' else '$_doctorTitle:',
+        if (_pediatricianPhone != null) 'Phone: $_pediatricianPhone',
+      ].join(_doctorWho.isEmpty ? ' ' : '. '));
       b.write('. ');
     }
     if (_insuranceProvider != null) {
@@ -468,10 +473,9 @@ class _EmergencyCardScreenState extends State<EmergencyCardScreen> {
                   ])),
                 const SizedBox(height: 20),
               ],
-              if (_pediatricianName != null) ...[
+              if (_hasDoctor) ...[
                 _Section(title: _doctorTitle, child: _ContactLine(
-                  name: _pediatricianPractice == null
-                    ? _pediatricianName! : '$_pediatricianName — $_pediatricianPractice',
+                  name: _doctorWho.isEmpty ? _doctorTitle : _doctorWho.join(' — '),
                   phone: _pediatricianPhone ?? 'No phone on file')),
                 const SizedBox(height: 20),
               ],

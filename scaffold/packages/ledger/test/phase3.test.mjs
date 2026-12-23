@@ -8,6 +8,7 @@ import { append, verifyChain, entryHash, GENESIS, allocate, owedTo,
   canonicalJson, bundleHashOf, verifyCertifiedBundle, splitFromPayerShare }
   from '../src/ledger.mjs';
 import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { generate as generateLedgerVectors } from '../../../tools/gen-ledger-vectors.mjs';
 import { compileYearBook, handover, onThisDay, guardianCanReadAfterHandover }
   from '../../archive/src/archive.mjs';
@@ -387,7 +388,7 @@ const chainOf=(n)=>{let c=[];for(let i=0;i<n;i++)
     return {v:2,childId:CH,generatedAt:'2026-02-01T00:00:00.000Z',requestedBy:U1,
       roster:[{id:U1,name:'Dad',role:'guardian'},{id:U2,name:'Mom',role:'guardian'}],
       chain:ch,attestation:att,faultReport:{chainVerified:v.ok,faults:v.ok?[]:v.faults},
-      callLog:[],custodyOrders:[],expenses:[],expenseEvents:[],exchangeArrivals:[],exchangeRunningLate:[],doses:[],careNotes:[]};};
+      callLog:[],custodyOrders:[],expenses:[],expenseEvents:[],exchangeArrivals:[],exchangeRunningLate:[],doses:[]};};
   const good=mk(chain); const goodHash=bundleHashOf(good);
   check('S bundle','a consistent bundle verifies against its own hash', verifyCertifiedBundle(good,goodHash).ok, true);
   check('S bundle','and reports the chain intact', verifyCertifiedBundle(good,goodHash).chainIntact, true);
@@ -405,6 +406,15 @@ const chainOf=(n)=>{let c=[];for(let i=0;i<n;i++)
   check('S bundle','...that says the chain is not intact', fv.chainIntact, false);
   check('S bundle','...and names the fault', JSON.stringify(fv.faults), '[{"kind":"content_altered","seq":0}]');
   const hidden={...faulty,faultReport:{chainVerified:true,faults:[]}};
+  const KID2='44444444-4444-4444-8444-444444444444';
+  check('S bundle','an attestation made for another child is refused',
+    verifyCertifiedBundle({...good,attestation:certify(chain,KID2,'2026-02-01T00:00:00.000Z')}).ok, false);
+  const foreign=[append([],{childId:KID2,authorId:U1,at:'2026-01-01T00:00:00.000Z',body:'x'})];
+  check('S bundle','a chain about another child is refused', verifyCertifiedBundle(mk(foreign)).ok, false);
+  const legacy=certify(chain,CH,'2026-02-01T00:00:00.000Z');
+  check('S bundle','an export certified before the canonical form (hash of plain JSON) still verifies',
+    verifyExport(chain,{...legacy,bundleHash:createHash('sha256').update(JSON.stringify(chain)).digest('hex')}).ok, true);
+  check('S bundle','any other hash does not', verifyExport(chain,{...legacy,bundleHash:'0'.repeat(64)}).ok, false);
   check('S bundle','hiding the fault is refused', verifyCertifiedBundle(hidden).ok, false);
   check('S bundle','inventing a fault is refused', verifyCertifiedBundle({...good,faultReport:{chainVerified:false,faults:[{kind:'chain_broken',seq:1}]}}).ok, false);
   check('S bundle','a lying attestation head is refused', verifyCertifiedBundle({...good,attestation:{...good.attestation,headHash:'f'.repeat(64)}}).ok, false);

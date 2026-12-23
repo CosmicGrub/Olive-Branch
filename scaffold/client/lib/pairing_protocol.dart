@@ -259,6 +259,10 @@ class AdultWindow extends ChangeNotifier {
   String _deviceName = '';
   Uint8List? _tagC;
   Uint8List? _sealed;
+
+  /// The sealed credential was asked for and given. A window that ran out first closes with this still false.
+  bool get handedOver => _handedOver;
+  bool _handedOver = false;
   Uint8List? _pollNonce;
   final List<Uint8List> _helloNonces = <Uint8List>[];
 
@@ -279,8 +283,12 @@ class AdultWindow extends ChangeNotifier {
   /// Mode B: the adult scanned the child's picture. From now on only a hello that carries that device's key AND a
   /// valid proof-of-possession signature is answered, and anything else is dropped BEFORE an attempt is counted.
   /// The window's tag is then made from the child's salt, which only that child can recognise.
+  /// A claim already under way was let in before this choice, so it is dropped: it would hold the window against the
+  /// child that was picked, and its confirmation is not checked against the picked key.
   void allowChild({required Uint8List childKey, required Uint8List childSalt}) {
     if (state != WindowState.open) return;
+    _pending = null;
+    _pendingAt = null;
     _allowedChildKey = Uint8List.fromList(childKey);
     _childSalt = Uint8List.fromList(childSalt);
     notifyListeners();
@@ -630,6 +638,7 @@ class AdultWindow extends ChangeNotifier {
         if (state == WindowState.awaitingApproval) return <String, dynamic>{'t': 'wait', 'n': b64(_pollNonce!)};
         if (state == WindowState.approved) {
           final Uint8List sealed = _sealed!;
+          _handedOver = true;
           close(); // a credential is handed over once, and only to a device that proved it holds the key
           return <String, dynamic>{'t': 'approved', 'sealed': b64(sealed)};
         }

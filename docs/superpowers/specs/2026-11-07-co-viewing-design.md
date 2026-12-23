@@ -147,7 +147,7 @@ begin together.
 |---|---|---|---|
 | A. Screen-share video via SFU | 240 participant-min, 1.35 GB | ~20 sessions (minutes bind first) | 36,000 min, ~203 GB, overage ≈ $28–31 |
 | B. Synced playback, in a call room | 240 participant-min, ~0 GB | ~20 sessions | 36,000 min, overage ≈ $12 |
-| C. A plus two-way face call | 240 participant-min, 1.89 GB | ~20 sessions | 36,000 min, ~284 GB, overage ≈ $36–40 |
+| C. A plus two-way face call | 240 participant-min, 2.43 GB | ~20 sessions | 36,000 min, ~365 GB, overage ≈ $44–50 |
 
 Reading it:
 - **Participant-minutes, not bandwidth, bind first** on the Build plan. A free-tier pilot covers roughly 20 two-hour

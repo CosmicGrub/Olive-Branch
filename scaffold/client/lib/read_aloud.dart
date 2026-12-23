@@ -32,18 +32,57 @@ abstract class ReadAloudEngine {
   Future<void> stop();
 }
 
+/// An engine that can say when a reading came to its own end. [onFinished] is not called for one that was stopped or
+/// replaced by a newer one.
+abstract class ReadAloudFinishes {
+  set onFinished(VoidCallback? f);
+}
+
+/// An engine whose loudness can be set, 0 to 1 of the device's own volume.
+abstract class ReadAloudVolume {
+  Future<void> setVolume(double volume);
+}
+
 class ReadAloudController extends ChangeNotifier {
   ReadAloudController({ReadAloudEngine? engine}) {
-    _engine = engine;
+    _use(engine);
   }
 
   ReadAloudEngine? _engine;
   bool _failed = false;
   Object? _owner;
 
+  void _use(ReadAloudEngine? e) {
+    final Object? old = _engine, now = e;
+    if (old is ReadAloudFinishes) old.onFinished = null;
+    _engine = e;
+    _volume = 1;
+    if (now is ReadAloudFinishes) now.onFinished = _finished;
+  }
+
+  /// The reading ended by itself: nobody is speaking now, so the next tap reads again.
+  void _finished() {
+    if (_owner == null) return;
+    _owner = null;
+    notifyListeners();
+  }
+
+  /// What the engine was last told.
+  double _volume = 1;
+  final Map<Object, double> _limits = <Object, double>{};
+
+  /// Nothing is read louder than [volume] while [by] asks for it; 1 takes the limit away. The quietest limit wins.
+  void limitVolume(Object by, double volume) {
+    if (volume >= 1) {
+      _limits.remove(by);
+    } else {
+      _limits[by] = volume;
+    }
+  }
+
   /// Swaps the engine (the app installs the real one at boot).
   set engine(ReadAloudEngine? e) {
-    _engine = e;
+    _use(e);
     _failed = false;
     notifyListeners();
   }
@@ -65,6 +104,12 @@ class ReadAloudController extends ChangeNotifier {
     _owner = owner ?? this;
     notifyListeners();
     try {
+      final double volume = _limits.values.fold<double>(1, (double a, double b) => a < b ? a : b);
+      final Object sound = e;
+      if (sound is ReadAloudVolume && volume != _volume) {
+        await sound.setVolume(volume);
+        _volume = volume;
+      }
       await e.speak(text);
       return true;
     } catch (_) {

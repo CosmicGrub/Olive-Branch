@@ -417,10 +417,17 @@ class TrustBook {
 
   /// "Stop this connection": the caller has already checked the adult's PIN. The device's key is refused from now on.
   /// The tablet itself is not wiped (see the honest limits).
-  Future<bool> stop(String certId) async {
+  /// [deviceKey] is for a tablet connected before this book existed: with no record here, its key is refused all the same.
+  Future<bool> stop(String certId, {List<int>? deviceKey, String who = ''}) async {
     final TrustState s = await repo.load();
     final int i = s.devices.indexWhere((TrustedDevice d) => d.certId == certId);
-    if (i < 0) return false;
+    if (i < 0) {
+      if (deviceKey == null) return false;
+      final PairingHistory h = await _history(s);
+      await h.append(HistoryKind.stopped, _ms, who: sanitizeDeviceName(who));
+      await _write(s, h, refused: <String>{...s.refusedKeys, b64(deviceKey)});
+      return true;
+    }
     final TrustedDevice d = s.devices[i];
     final PairingHistory h = await _history(s);
     await h.append(HistoryKind.stopped, _ms, who: d.name);

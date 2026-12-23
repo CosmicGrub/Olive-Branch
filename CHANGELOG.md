@@ -16,9 +16,17 @@ Silent deletion is a process failure.
 
 ## [Unreleased]
 
+### Six rules the owner left open, settled (client + server; no outside service, no migration)
+- **A sitter's access ends by itself.** 24 hours unless the parent picks another length (up to 14 days); the parent can change or renew it with their PIN. Sitters let in earlier have no end until a parent sets one.
+- **Accessibility on her own tablet.** Guardian mode opens the accessibility settings of that device, behind the grown-up's PIN.
+- **Neither parent can cut the other off from a child's tablet.** The parent who connected it disconnects it at once; anyone else's request waits 72 hours and that parent can say no. If they have left the family, it is immediate. In the family record and on the server.
+- **Removals win** over an addition made at the same moment (unchanged, now written down).
+- **A family always keeps a grown-up.** When both leave at the same moment, one goes and the other stays in.
+- **No Call button on the lock-out screen** until a tap there can really reach someone; it now says to find a grown-up.
+
 ### Automated-review findings still open on main (child safety, privacy, reliability; no migration)
 Every serious finding the automated reviewer left on already-merged pull requests was checked against `main`. These were still true and are fixed, each with a test that covers it. Full account in MASTERFILE 7.25. The lower-priority findings were not checked.
-- **Who may do what.** A sitter's access now ends 14 days after it starts and a new invite renews it (existing open-ended rows are not changed). A view-only guardian can no longer invite, confirm, pair or revoke. Handoff care notes no longer go into the certified court export, because a care note is not evidence (12.5); bundles exported earlier still verify.
+- **Who may do what.** A view-only guardian can no longer invite, confirm, pair or revoke. Handoff care notes no longer go into the certified court export, because a care note is not evidence (12.5); bundles exported earlier still verify.
 - **Calls.** Call tokens are signed with the key the self-hosted call server really uses, and only a token's moderator claim gives control of a call. **Operators: run `calls-on.sh --recreate` once** on a stack that already exists. An emergency call that the call app could not start pins the tablet again. Her calls screen sits above the lock, so a ring reaches her when the tablet is locked.
 - **Locks and PINs.** The app lock follows a changed controller; "About her" closes when its window ends and the doctor's sheet leaves locked parts out; a paired tablet that is told its PIN was cleared does not write the old one back; the grown-up's gate asks its question the moment it opens.
 - **Whose data it is.** A grown-up's phone kept some areas under one placeholder shared by every account that used it. Each child now has her own place, what was under a placeholder is moved to the child being shown once, the two halves some phones ended up with (home screen and More) are joined, and what cannot be joined is set aside rather than overwritten. A family's own records come along when it connects and stay when the connection ends. The app never opens on a made-up child: an unfinished account carries on where it stopped, and a phone that cannot find out says so.

@@ -23,11 +23,15 @@ import 'api_client.dart';
 import 'auth_session.dart';
 import 'call_knock.dart' show KnockEnd;
 import 'call_knock_screen.dart' show CallKnockScreen;
+import 'call_presence.dart' show CallPresence, KioskSurfaceSignal;
+import 'call_screen.dart' show CallScreen;
 import 'game_logic.dart' show neutralGrownUp;
 import 'incoming_call.dart';
 import 'incoming_call_channel.dart';
+import 'lock_controller.dart' show Surface;
 import 'push_config.dart';
 import 'push_service.dart';
+import 'wear_sync_channel.dart';
 
 /// The knock controller and the push listener for one child device, whoever owns them.
 class ChildCalls {
@@ -81,6 +85,18 @@ class ChildCalls {
     unawaited(calls.attach());
   }
 
+  /// "Call Dad" on her watch (§21.5). Only the host above the kiosk asks for this: without one her home listens itself.
+  /// Needs no push, and like a knock it may sit on top of the PIN pad: calling never changes the lock. It never covers
+  /// a grown-up in Guardian mode, and a second tap opens no second call.
+  void listenToWatch(WearSyncChannel watch) {
+    watch.listenForCallDad(() {
+      if (_disposed || CallPresence.inCall) return;
+      if (KioskSurfaceSignal.current.value == Surface.guardianEscalation) return;
+      unawaited(navigatorKey?.currentState?.push(MaterialPageRoute<void>(
+          builder: (_) => CallScreen(who: 'ivy', displayName: childName.isEmpty ? 'there' : childName))));
+    });
+  }
+
   /// Registers for push with her session. Called again on every reload: the earlier listener is put away first, and
   /// the knock controller is NOT recreated, so a reload cannot knock twice.
   Future<void> startPush(String token) async {
@@ -107,6 +123,15 @@ class ChildCalls {
   }
 }
 
+/// What a [ChildCallsHost] is made of. Null = the real one; a test passes its own.
+class ChildCallParts {
+  const ChildCallParts({this.httpClient, this.pushService, this.incomingCallChannel, this.wearSync});
+  final http.Client? httpClient;
+  final PushService? pushService;
+  final IncomingCallChannel? incomingCallChannel;
+  final WearSyncChannel? wearSync;
+}
+
 /// Keeps a [ChildCalls] alive above the kiosk shell. See the file header.
 class ChildCallsHost extends StatefulWidget {
   const ChildCallsHost({
@@ -115,17 +140,13 @@ class ChildCallsHost extends StatefulWidget {
     required this.childId,
     required this.navigatorKey,
     required this.child,
-    this.httpClient,
-    this.pushService,
-    this.incomingCallChannel,
+    this.parts = const ChildCallParts(),
   });
 
   final String baseUrl;
   final String childId;
   final GlobalKey<NavigatorState> navigatorKey;
-  final http.Client? httpClient;
-  final PushService? pushService;
-  final IncomingCallChannel? incomingCallChannel;
+  final ChildCallParts parts;
   final Widget child;
 
   /// The calls kept above this screen, or null when nothing keeps them (her home then keeps its own).
@@ -137,19 +158,35 @@ class ChildCallsHost extends StatefulWidget {
 }
 
 class _ChildCallsHostState extends State<ChildCallsHost> {
-  late final ChildCalls _calls = ChildCalls(
-    baseUrl: widget.baseUrl,
-    childId: widget.childId,
-    navigatorKey: widget.navigatorKey,
-    httpClient: widget.httpClient,
-    pushService: widget.pushService,
-    incomingCallChannel: widget.incomingCallChannel,
-  );
+  late ChildCalls _calls;
+
+  void _open() {
+    final ChildCallParts p = widget.parts;
+    _calls = ChildCalls(
+      baseUrl: widget.baseUrl,
+      childId: widget.childId,
+      navigatorKey: widget.navigatorKey,
+      httpClient: p.httpClient,
+      pushService: p.pushService,
+      incomingCallChannel: p.incomingCallChannel,
+    )
+      ..attach()
+      ..listenToWatch(p.wearSync ?? WearSyncChannel());
+  }
 
   @override
   void initState() {
     super.initState();
-    _calls.attach();
+    _open();
+  }
+
+  /// The app started again with this same widget keeps this State: another child is listened for as herself.
+  @override
+  void didUpdateWidget(ChildCallsHost old) {
+    super.didUpdateWidget(old);
+    if (old.childId == widget.childId) return;
+    _calls.dispose();
+    _open();
   }
 
   @override

@@ -1071,7 +1071,35 @@ class CareProfileViewAsScreen extends StatefulWidget {
   State<CareProfileViewAsScreen> createState() => _ViewAsState();
 }
 
-class _ViewAsState extends State<CareProfileViewAsScreen> {
+class _ViewAsState extends State<CareProfileViewAsScreen> with WidgetsBindingObserver {
+  Timer? _next;
+
+  /// Looks again when the next time box ends, or the day does (the heads-up is for its day only). Also on coming back
+  /// to the app: a sleeping phone's timer may be late.
+  void _watch(CpPerson person, DateTime now) {
+    DateTime at = DateTime(now.year, now.month, now.day + 1);
+    for (final CpGrant g in person.grants.values) {
+      final DateTime? u = g.until;
+      if (u != null && u.isAfter(now) && u.isBefore(at)) at = u;
+    }
+    _next?.cancel();
+    _next = Timer(at.difference(now) + const Duration(milliseconds: 50), () {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    _next?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
   CareProfileDoc? _doc;
   CareDoc? _med;
   List<CpPlanPhoto> _photos = const <CpPlanPhoto>[];
@@ -1080,6 +1108,7 @@ class _ViewAsState extends State<CareProfileViewAsScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     unawaited(_load());
   }
 
@@ -1118,6 +1147,7 @@ class _ViewAsState extends State<CareProfileViewAsScreen> {
     }
     if (person == null) return Scaffold(appBar: AppBar(), body: const SafeArea(child: Center(child: Text('That person is not here any more.'))));
     final DateTime now = (widget.clock ?? DateTime.now)();
+    _watch(person, now);
     final List<CpPartView> parts = cpViewFor(d, person, now, meds: _med);
     final bool safe = parts.any((CpPartView v) => v.part == CareProfilePart.safe);
     return Scaffold(

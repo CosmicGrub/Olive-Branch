@@ -1,5 +1,6 @@
 // The updater's real transport against a real local HTTP server: ranges, redirects judged hop by hop, byte caps, the
 // cleartext rule, and what is (not) sent. Only loopback is ever contacted. MASTERFILE 7.24.
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -53,6 +54,9 @@ void main() {
       } else if (p == '/chain') {
         res.statusCode = 301;
         res.headers.set('location', '/to-file');
+      } else if (p == '/to-signed') {
+        res.statusCode = 302;
+        res.headers.set('location', '/file?sig=1');
       } else if (p == '/loop') {
         res.statusCode = 302;
         res.headers.set('location', '/loop');
@@ -107,6 +111,24 @@ void main() {
     expect(h.value('cookie'), isNull);
     expect(h.value('accept-encoding'), 'identity');
     expect(h.value('user-agent'), isNot(contains('Dart')));
+  });
+
+  test('a signed file address (with a query) is followed', () async {
+    final UpdateResponse r = await transport().get(base.replace(path: '/to-signed'), maxBytes: 100000);
+    expect(r.body, body);
+  });
+
+  test('the body of an answer that was refused is not downloaded', () async {
+    final ServerSocket raw = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(raw.close);
+    final Completer<void> hungUp = Completer<void>();
+    raw.listen((Socket c) {
+      c.done.then((_) {}, onError: (Object _) {});
+      c.listen((_) => c.write('HTTP/1.1 404 Not Found\r\nContent-Length: 100000000\r\n\r\nhello'),
+          onDone: hungUp.complete, onError: (Object _) => hungUp.isCompleted ? null : hungUp.complete());
+    });
+    await expectLater(transport().get(Uri.parse('http://127.0.0.1:${raw.port}/file'), maxBytes: 100000), throwsA(isA<UpdateRefusal>()));
+    await hungUp.future.timeout(const Duration(seconds: 3));
   });
 
   test('a ranged open: 206 with the start the server named', () async {

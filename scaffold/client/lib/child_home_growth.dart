@@ -156,6 +156,7 @@ class ChildGrowth extends ChangeNotifier {
         _shownAge = s.shownAge;
         _mark = s.mark;
         _loaded = true;
+        if (_mark != null) notifyListeners(); // her home may already be drawn without it
       }();
 
   /// Tells it which age her home shows now. The first time it only remembers the age (no page for an age she

@@ -1,8 +1,8 @@
 {
  "note": "Written by test/parity/scenario_parity_test.dart. Do not edit. ledger_baseline.json is the committed ratchet.",
  "totals": {
-  "implemented": 73,
-  "pending": 122,
+  "implemented": 72,
+  "pending": 123,
   "differs": 4
  },
  "groups": {
@@ -77,8 +77,8 @@
    }
   },
   "rules": {
-   "implemented": 13,
-   "pending": 4,
+   "implemented": 12,
+   "pending": 5,
    "differs": 4
   }
  },
@@ -1998,10 +1998,11 @@
    "group": "rules",
    "kind": "rule",
    "label": "expiry.fourteenDays",
-   "status": "implemented",
+   "status": "pending",
    "rows": [
     "rule:expiry"
-   ]
+   ],
+   "note": "no 14 day lifetime for a reply in lib/"
   },
   "rules#family.limits": {
    "group": "rules",

@@ -110,6 +110,21 @@ void main() {
       expect(add.body['orig'], 1700000001000);
     });
 
+    test('a tablet connected twice is carried over once, from its newest record', () async {
+      final List<PairedKid> kids = await v1World();
+      final PairedKid k = kids.first;
+      final PairedKid again = PairedKid(
+          childId: k.childId, childDeviceKey: k.childDeviceKey, deviceName: 'Connected again',
+          certId: 'again', issuedAtMs: k.issuedAtMs + 1000);
+      final FoundingResult r = await FamilyFounder.foundFromLegacy(
+          adult: adult, adultName: 'Mom', kids: <PairedKid>[...kids, again], nowMs: t0, repo: MemoryFamilyRepository(), random: Random(8));
+      expect(r.skippedCertIds, <String>[k.certId]);
+      final LedgerState s = await r.context.state(nowMs: t0 + hour);
+      expect(s.rejected, isEmpty);
+      expect(s.childDeviceKeys.length, 2);
+      expect(s.deviceFor(k.childDeviceKey)!.name, 'Connected again');
+    });
+
     test('founding is deterministic given the randomness, whatever order the paired list arrives in', () async {
       final List<PairedKid> kids = await v1World();
       final FoundingResult a = await FamilyFounder.foundFromLegacy(adult: adult, adultName: 'Mom', kids: kids, nowMs: t0, repo: MemoryFamilyRepository(), random: Random(9));

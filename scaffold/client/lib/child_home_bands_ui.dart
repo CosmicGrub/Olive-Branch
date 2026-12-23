@@ -383,8 +383,10 @@ class BandMoreExtra {
 class DrawChoiceScreen extends StatelessWidget {
   const DrawChoiceScreen({super.key, required this.title, required this.doodle, required this.colouring, this.pictures});
   final String title;
-  final Widget doodle;
-  final Widget colouring;
+
+  /// Null: a guardian hid it, so its row is not drawn.
+  final Widget? doodle;
+  final Widget? colouring;
 
   /// Her saved pictures (the third row). Null: the row is not drawn.
   final Widget? pictures;
@@ -393,15 +395,19 @@ class DrawChoiceScreen extends StatelessWidget {
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(title: Text(title)),
         body: SafeArea(child: SingleChildScrollView(padding: const EdgeInsets.all(16), child: Column(children: <Widget>[
-          SizedBox(width: double.infinity, child: TieredTile(
-            key: const Key('drawDoodle'), icon: Icons.brush_outlined, label: 'Doodle desk', featured: true, height: 120,
-            onTap: (BuildContext c) => _push(c, doodle))),
-          const SizedBox(height: 10),
-          SizedBox(width: double.infinity, child: TieredTile(
-            key: const Key('drawColouring'), icon: Icons.palette_outlined, label: 'Colouring', featured: true, height: 120,
-            onTap: (BuildContext c) => _push(c, colouring))),
-          if (pictures != null) ...<Widget>[
+          if (doodle != null) ...<Widget>[
+            SizedBox(width: double.infinity, child: TieredTile(
+              key: const Key('drawDoodle'), icon: Icons.brush_outlined, label: 'Doodle desk', featured: true, height: 120,
+              onTap: (BuildContext c) => _push(c, doodle!))),
             const SizedBox(height: 10),
+          ],
+          if (colouring != null) ...<Widget>[
+            SizedBox(width: double.infinity, child: TieredTile(
+              key: const Key('drawColouring'), icon: Icons.palette_outlined, label: 'Colouring', featured: true, height: 120,
+              onTap: (BuildContext c) => _push(c, colouring!))),
+            const SizedBox(height: 10),
+          ],
+          if (pictures != null) ...<Widget>[
             SizedBox(width: double.infinity, child: TieredTile(
               key: const Key('drawPictures'), icon: Icons.photo_library_outlined, label: 'My saved pictures', featured: true, height: 120,
               onTap: (BuildContext c) => _push(c, pictures!))),

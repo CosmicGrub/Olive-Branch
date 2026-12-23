@@ -289,6 +289,62 @@ void main() {
       expect(svc.isUnlocked, isFalse, reason: 'leaving the part closes it');
     });
 
+    Future<void> openHealth(WidgetTester t) async {
+      await svc.unlock(mom, _pinOk, '2580');
+      await svc.addEntry(mom, CareProfilePart.health, 'Asthma since 2024', title: 'Diagnosis');
+      svc.lock();
+      await _show(t, part(CareProfilePart.health));
+      await t.enterText(find.byKey(const Key('profilePinField')), '2580');
+      await t.tap(find.byKey(const Key('profilePinOk')));
+      await t.pumpAndSettle();
+      expect(find.text('Asthma since 2024'), findsOneWidget);
+    }
+
+    Future<void> wait(WidgetTester t, Duration d) async {
+      clock.t = clock.t.add(d);
+      await t.pump(d);
+      await t.pumpAndSettle();
+    }
+
+    testWidgets('left open past the PIN window, what is on screen goes, and the PIN opens it again', (t) async {
+      await openHealth(t);
+      await wait(t, const Duration(minutes: 4));
+      expect(find.text('Asthma since 2024'), findsOneWidget);
+      await wait(t, const Duration(minutes: 1, seconds: 1));
+      expect(find.text('Asthma since 2024'), findsNothing);
+      expect(find.byKey(const Key('partClosed')), findsOneWidget);
+      await t.tap(find.byKey(const Key('partReopen')));
+      await t.pumpAndSettle();
+      await t.enterText(find.byKey(const Key('profilePinField')), '2580');
+      await t.tap(find.byKey(const Key('profilePinOk')));
+      await t.pumpAndSettle();
+      expect(find.text('Asthma since 2024'), findsOneWidget);
+    });
+
+    testWidgets('a box open above it closes too; typing in it counts as use', (t) async {
+      await openHealth(t);
+      await t.tap(find.byKey(const Key('addEntry')));
+      await t.pumpAndSettle();
+      await wait(t, const Duration(minutes: 4));
+      await t.enterText(find.byKey(const Key('entryText')), 'Inhaler before football');
+      await wait(t, const Duration(minutes: 4));
+      expect(find.byKey(const Key('entryText')), findsOneWidget, reason: 'she is still writing');
+      await wait(t, const Duration(minutes: 2));
+      expect(find.byKey(const Key('entryText')), findsNothing);
+      expect(find.text('Asthma since 2024'), findsNothing);
+      expect(find.byKey(const Key('partClosed')), findsOneWidget);
+    });
+
+    testWidgets('a phone that slept through the window closes it when the app comes back', (t) async {
+      await openHealth(t);
+      clock.t = clock.t.add(const Duration(hours: 1)); // the timer did not run
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await t.pumpAndSettle();
+      expect(find.text('Asthma since 2024'), findsNothing);
+      expect(find.byKey(const Key('partClosed')), findsOneWidget);
+    });
+
     testWidgets('cancelling leaves the part closed and the screen goes back', (t) async {
       await _showPushed(t, () => part(CareProfilePart.moods));
       expect(find.byKey(const Key('profilePinField')), findsOneWidget);
@@ -429,6 +485,21 @@ void main() {
     });
   });
 
+  testWidgets('"Show as" left open: what was shown until six is gone at six', (t) async {
+    final String a = (await svc.addPerson(mom, 'Nan', CpPersonKind.carer)).value!;
+    await svc.addEntry(mom, CareProfilePart.safe, 'Peanut allergy');
+    final CpPerson nan = (await svc.read(mom)).people.singleWhere((CpPerson p) => p.id == a);
+    expect(nan.grants[CareProfilePart.safe], isNotNull);
+    final DateTime end = clock.t.add(const Duration(hours: 2));
+    await svc.setGrant(mom, a, CareProfilePart.safe, until: end);
+    await _show(t, CareProfileViewAsScreen(service: svc, plans: plans, principal: mom, personId: a, childName: 'Mia', clock: clock.call));
+    expect(find.text('Peanut allergy'), findsOneWidget);
+    clock.t = end.add(const Duration(seconds: 1));
+    await t.pump(const Duration(hours: 2, seconds: 1));
+    expect(find.text('Peanut allergy'), findsNothing);
+    await t.pumpWidget(const SizedBox());
+  });
+
   group('the doctor sheet', () {
     Widget sheet({Future<bool> Function(String)? pin = _pinOk}) => CareProfileSheetScreen(
           service: svc, plans: plans, principal: mom, childName: 'Mia', meds: meds, emergency: card, verifyPin: pin, clock: clock.call);
@@ -480,6 +551,24 @@ void main() {
       await t.tap(find.byKey(const Key('optHelps')));
       await t.pumpAndSettle();
       expect(t.widget<FilterChip>(find.byKey(const Key('optHealth'))).selected, isFalse);
+      expect(sheetText(t), isNot(contains('Asthma since')));
+      expect(find.byKey(const Key('sheetRelocked')), findsOneWidget);
+    });
+
+    testWidgets('left open past the PIN window, the health history goes off the sheet by itself', (t) async {
+      await svc.unlock(mom, _pinOk, '2580');
+      await svc.addEntry(mom, CareProfilePart.health, 'Asthma since 2024');
+      svc.lock();
+      await _show(t, sheet());
+      await t.tap(find.byKey(const Key('optHealth')));
+      await t.pumpAndSettle();
+      await t.enterText(find.byKey(const Key('profilePinField')), '2580');
+      await t.tap(find.byKey(const Key('profilePinOk')));
+      await t.pumpAndSettle();
+      expect(sheetText(t), contains('Asthma since 2024'));
+      clock.t = clock.t.add(const Duration(minutes: 6));
+      await t.pump(const Duration(minutes: 6));
+      await t.pumpAndSettle();
       expect(sheetText(t), isNot(contains('Asthma since')));
       expect(find.byKey(const Key('sheetRelocked')), findsOneWidget);
     });

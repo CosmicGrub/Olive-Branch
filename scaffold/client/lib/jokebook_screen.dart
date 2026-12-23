@@ -216,10 +216,12 @@ class _JokebookScreenState extends State<JokebookScreen> {
   void _tellParent() {
     final j = _current;
     if (j == null) return;
+    // Read here: the sheet is its own route, and a label scope around this screen does not reach it.
+    final String parentName = widget.parentName ?? GrownupLabelScope.read(context).nameFor();
     showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
-      builder: (context) => _TellParentSheet(joke: j, parentName: widget.parentName ?? GrownupLabelScope.read(context).nameFor()),
+      builder: (context) => _TellParentSheet(joke: j, parentName: parentName),
     );
   }
 

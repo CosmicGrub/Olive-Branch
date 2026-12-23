@@ -389,6 +389,19 @@ void main() {
       expect(find.text('Check-up'), findsOneWidget);
     });
 
+    testWidgets('the calendar reaches the visits ahead', (t) async {
+      final GrowingCareStores s = GrowingCareStores.memory();
+      await s.preps.save(const AppointmentPrep(id: 'a1', title: 'Dentist', createdOn: '2026-11-01', on: '2026-12-02'));
+      await _show(t, AppointmentPrepScreen(stores: s, now: _now));
+      await t.tap(find.text('Dentist'));
+      await t.pumpAndSettle();
+      await t.tap(find.descendant(of: find.byKey(const Key('prepDate')), matching: find.byType(IconButton)));
+      await t.pumpAndSettle();
+      final CalendarDatePicker cal = t.widget<CalendarDatePicker>(find.byType(CalendarDatePicker));
+      expect(cal.initialDate, DateTime(2026, 12, 2), reason: 'not pulled back to today');
+      expect(cal.lastDate.isAfter(DateTime(2027, 11)), isTrue);
+    });
+
     testWidgets('refused: no title, a date that is not a date; nothing is kept', (t) async {
       final GrowingCareStores s = GrowingCareStores.memory();
       await _show(t, AppointmentPrepScreen(stores: s, now: _now));

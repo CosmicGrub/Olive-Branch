@@ -211,10 +211,9 @@ class FamilyAccountService {
       reason: 'not_signed_in');
 
   AuthSession _install(DeviceIdentity id) {
+    // The session outlives this service (it is the whole app's), so it must not hold a transport that [dispose] closes.
     final AuthSession s = AuthSession.device(
-        baseUrl: baseUrl, identity: id, store: _identityStore,
-        // Its own connection: this session is the whole app's and outlives the account page, whose [dispose] closes ours.
-        client: _ownsClient ? null : _client, now: _now,
+        baseUrl: baseUrl, identity: id, store: _identityStore, client: _ownsClient ? null : _client, now: _now,
         onSignedOut: onSignedOut);
     AuthSession.use(s);
     return s;
@@ -345,7 +344,8 @@ class FamilyAccountService {
           final AccountChild? c = AccountChild.tryParse(j);
           if (c != null) kids.add(c);
         }
-        for (final AccountChild c in kids) {
+        // Only a guardian may read a child's invites: asking for the others would fail the whole page.
+        for (final AccountChild c in kids.where((AccountChild c) => c.role == 'guardian')) {
           for (final Map<String, dynamic> j
               in await fetchGuardianInvitesForChild(baseUrl, c.id, t, client: _client)) {
             final InviteView? v = InviteView.tryParse(j);
@@ -525,11 +525,21 @@ class FamilyAccountService {
       });
 
   /// The inviter says yes. Own PIN. The only step that gives the invited adult access.
-  Future<void> confirmInvite(String inviteId, String pin) =>
+  /// [accessHours] is how long a sitter may see her; leave it out for anyone else.
+  Future<void> confirmInvite(String inviteId, String pin, {int? accessHours}) =>
       _run<void>('confirm:$inviteId', AccountAction.confirmInvite, () async {
         if (!isServerId(inviteId)) throw _fix('That invite is not valid.', 'invalid_invite');
         if (!looksLikePin(pin)) throw _fix('Enter your PIN. It is 4 to 8 digits.', 'pin_required');
-        await _authed((String t) => confirmGuardianInvite(baseUrl, inviteId, t, pin, client: _client));
+        await _authed((String t) => confirmGuardianInvite(baseUrl, inviteId, t, pin, accessHours: accessHours, client: _client));
+      });
+
+  /// A new end to a sitter's access, [accessHours] from now. Own PIN.
+  Future<void> renewSitter(String inviteId, String pin, int accessHours) =>
+      _run<void>('renew:$inviteId', AccountAction.renewSitter, () async {
+        if (!isServerId(inviteId)) throw _fix('That invite is not valid.', 'invalid_invite');
+        if (!looksLikePin(pin)) throw _fix('Enter your PIN. It is 4 to 8 digits.', 'pin_required');
+        await _authed((String t) =>
+            renewSitterAccess(baseUrl, inviteId, t, pin, accessHours: accessHours, client: _client));
       });
 
   /// The inviter turns away whoever presented the invite (also ends one that was opened and not finished).

@@ -40,6 +40,15 @@ class GrownUpProofScope extends InheritedWidget {
   static GrownUpProofScope? maybeOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<GrownUpProofScope>();
 
+  /// The shell's own check while a kiosk shell is up (null otherwise). A reading screen is PUSHED on the app's navigator,
+  /// so it is the shell's sibling and never below this scope; without this it could not offer "I'm the grown-up".
+  static final ValueNotifier<Future<bool> Function(BuildContext context)?> shell =
+      ValueNotifier<Future<bool> Function(BuildContext context)?>(null);
+
+  /// The check a screen may use: the nearest scope's, else the shell's. Null where nobody can prove anything.
+  static Future<bool> Function(BuildContext context)? verifierFor(BuildContext context) =>
+      maybeOf(context)?.verify ?? shell.value;
+
   @override
   bool updateShouldNotify(GrownUpProofScope old) => verify != old.verify;
 }
@@ -138,9 +147,23 @@ class _DailyTimeGateState extends State<DailyTimeGate> with WidgetsBindingObserv
   }
 
   void _onTick() {
-    final DateTime now = _now();
     final DayUse? before = _use;
     if (before == null) return;
+    final DailyTimeState was = dailyTimeState(_hours, before);
+    final DayUse use = _countTo(_now(), before);
+    if (use != before && mounted) setState(() => _use = use);
+    if (_dirty && (_unsavedSeconds >= 30 || dailyTimeState(_hours, use) != was || use.day != before.day)) _flush();
+    if (++_ticks % 4 == 0) _reloadPlan();
+  }
+
+  /// The last part of a visit, shorter than a tick, counts too: many short visits are still time.
+  void _countPartTick() {
+    final DayUse? before = _use;
+    if (before != null && _hours > 0) _use = _countTo(_now(), before);
+  }
+
+  /// [before] with the time in front of her since the last count added.
+  DayUse _countTo(DateTime now, DayUse before) {
     DayUse use = before;
     final String today = localDayKey(now);
     if (use.day != today) {
@@ -158,11 +181,7 @@ class _DailyTimeGateState extends State<DailyTimeGate> with WidgetsBindingObserv
       _unsavedSeconds += elapsed;
       _dirty = true;
     }
-    final DailyTimeState nowState = dailyTimeState(_hours, use);
-    final bool changed = use != before;
-    if (changed && mounted) setState(() => _use = use);
-    if (_dirty && (_unsavedSeconds >= 30 || nowState != was || use.day != before.day)) _flush();
-    if (++_ticks % 4 == 0) _reloadPlan();
+    return use;
   }
 
   void _flush() {
@@ -181,6 +200,7 @@ class _DailyTimeGateState extends State<DailyTimeGate> with WidgetsBindingObserv
   void didChangeAppLifecycleState(AppLifecycleState state) {
     final bool front = state == AppLifecycleState.resumed;
     if (front == _foreground) return;
+    if (!front) _countPartTick();
     _foreground = front;
     if (front) {
       _last = _now(); // time spent away never counts
@@ -193,14 +213,15 @@ class _DailyTimeGateState extends State<DailyTimeGate> with WidgetsBindingObserv
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _timer?.cancel();
+    _countPartTick();
     _flush();
     super.dispose();
   }
 
   Future<void> _grownUp() async {
-    final GrownUpProofScope? scope = GrownUpProofScope.maybeOf(context);
-    if (scope == null) return;
-    final bool proved = await scope.verify(context);
+    final Future<bool> Function(BuildContext)? verify = GrownUpProofScope.verifierFor(context);
+    if (verify == null) return;
+    final bool proved = await verify(context);
     if (!proved || !mounted) return;
     await showModalBottomSheet<void>(
       context: context,
@@ -231,7 +252,7 @@ class _DailyTimeGateState extends State<DailyTimeGate> with WidgetsBindingObserv
     if (s == DailyTimeState.done) {
       return _RestCard(
         line: dailyKidLine(s)!,
-        onGrownUp: GrownUpProofScope.maybeOf(context) == null ? null : _grownUp,
+        onGrownUp: GrownUpProofScope.verifierFor(context) == null ? null : _grownUp,
       );
     }
     final String? line = dailyKidLine(s);

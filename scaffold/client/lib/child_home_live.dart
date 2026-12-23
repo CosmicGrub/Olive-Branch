@@ -83,7 +83,7 @@ import 'child_home.dart';
 import 'child_receive.dart' show drainOpenedReceipts;
 import 'child_home_bands_ui.dart' show LocalMidnightWatch;
 import 'child_home_growth.dart';
-import 'family_structure_logic.dart' show FamilyPrincipal;
+import 'family_structure_logic.dart' show FamilyPrincipal, bandDef;
 import 'family_structure_store.dart';
 import 'access_settings.dart' show kChildTarget, sharedAccess;
 import 'access_shell.dart' show sharedReadAloud;
@@ -147,6 +147,7 @@ class LiveChildHomeScreen extends StatefulWidget {
   /// log fallback instead of opening CallKnockScreen — not a regression,
   /// the same behavior every build without this param already had.
   final GlobalKey<NavigatorState>? navigatorKey;
+
   /// Age bands and family structure (suites J and K), local-first: the structure a guardian built
   /// and released on THIS device. Null = the shared in-process [localFamilyService]. Nothing here
   /// touches the network; syncing between devices comes later.
@@ -184,9 +185,30 @@ class _LiveChildHomeScreenState extends State<LiveChildHomeScreen> {
   // end of the catalogue so a young child never meets an older child's games
   // or screens — the age gate must never fail open.
   static const int _failClosedAge = 5;
+  // A paired tablet that was told no age and remembers none: the youngest home there is (3 to 4). Unlike a server, which
+  // always has a birth date, an older pairing really can lack it.
+  static const int _unknownLocalAge = 3;
   int _childAge = _failClosedAge;
   // C-10: today's real day parts in HER zone, from GET /now's `dayParts`.
   List<DayPartLite> _dayParts = const <DayPartLite>[];
+  // Minutes from this device's clock to hers, from GET /now's `childLocalTime`: the day parts are in HER zone, so "now"
+  // in My day has to be too. Null (an answer without it) = this device's own clock.
+  int? _herClockAhead;
+
+  static final RegExp _clock12 = RegExp(r'^(\d{1,2}):(\d{2}) (AM|PM)$');
+  int? _clockAhead(Object? childLocalTime) {
+    final RegExpMatch? m = childLocalTime is String ? _clock12.firstMatch(childLocalTime.toUpperCase()) : null;
+    if (m == null) return null;
+    final int hers = (int.parse(m[1]!) % 12 + (m[3] == 'PM' ? 12 : 0)) * 60 + int.parse(m[2]!);
+    final DateTime here = _now();
+    return hers - (here.hour * 60 + here.minute);
+  }
+
+  String _herHhmm() {
+    final DateTime here = _now();
+    final int m = (here.hour * 60 + here.minute + _herClockAhead!) % 1440;
+    return '${(m ~/ 60).toString().padLeft(2, '0')}:${(m % 60).toString().padLeft(2, '0')}';
+  }
   // Still null -- see file header. Kept as a field (not a bare literal on
   // ChildHome's constructor below) so _syncWear() has a real value to read
   // once a live custody endpoint exists to populate it from.
@@ -237,7 +259,7 @@ class _LiveChildHomeScreenState extends State<LiveChildHomeScreen> {
   /// At every local midnight: if it is her birthday, she is a year older. The new age re-derives her home on this
   /// device (the band can change), and the growth page is readied if the age crossed a key.
   Future<void> _onMidnight(DateTime now) async {
-    final String? md = _family?.birthday?.monthDay;
+    final String? md = _family?.birthMonthDay;
     final DateTime last = _ageDay ?? now.subtract(const Duration(days: 1));
     _ageDay = now;
     if (md == null) return;
@@ -260,7 +282,16 @@ class _LiveChildHomeScreenState extends State<LiveChildHomeScreen> {
     sharedAccess.setAge(next);
     // A tablet with no server has no later answer to re-learn her age from: keep the new one on this device.
     if (widget.localOnly) unawaited(_rememberProfile(yearsOld: next));
-    await _growth.observe(next);
+    unawaited(_growLockedAge(next));
+    await _growth.observe(_homeAge());
+  }
+
+  /// The age of the home she actually has: while a guardian holds an earlier band across a birthday, the oldest age of
+  /// that band. The 'your home grew' page waits for the home to change, not for the day.
+  int _homeAge() {
+    final FamilyChildSnapshot? f = _family;
+    final int? oldest = f == null ? null : bandDef(f.view.band).maxYears;
+    return oldest != null && _childAge > oldest ? oldest : _childAge;
   }
   // Through the shared read-aloud controller, so this screen's readings obey the
   // same rules as every tile's: tap-started only, one at a time, ended by a route change.
@@ -272,7 +303,8 @@ class _LiveChildHomeScreenState extends State<LiveChildHomeScreen> {
   void initState() {
     super.initState();
     // Registered before `_load()` resolves on purpose -- see file header.
-    _wearSync.listenForCallDad(_handleWatchCallDad);
+    // A host above the kiosk listens itself, so the watch also works while the PIN pad replaces this screen.
+    if (ChildCallsHost.maybeOf(context) == null) _wearSync.listenForCallDad(_handleWatchCallDad);
     _attachCalls();
     _load();
   }
@@ -293,13 +325,15 @@ class _LiveChildHomeScreenState extends State<LiveChildHomeScreen> {
         ? widget.localName!.trim()
         : (cached?.displayName?.trim().isNotEmpty ?? false) ? cached!.displayName!.trim() : null;
     final String name = knownName ?? 'there';
-    // A grown-up's PIN-locked age on this device wins; else what the latest pairing delivered (so a correction
-    // made on the grown-up's device takes effect on re-pairing); else what the device remembers; else the youngest
-    // end of the catalogue, so the age gate never fails open.
-    final int? knownAge = (cached?.ageLocked ?? false)
-        ? (cached?.yearsOld ?? widget.localAge)
-        : (widget.localAge ?? cached?.yearsOld);
-    final int age = knownAge ?? _failClosedAge;
+    // A grown-up's PIN-locked age on this device wins; else what a NEW pairing delivered (so a correction made on the
+    // grown-up's device takes effect on re-pairing); else what the device remembers, which has had her birthdays
+    // since; else the youngest end of the catalogue, so the age gate never fails open.
+    final int? delivered = widget.localAge;
+    final bool newlyDelivered = delivered != null && delivered != await _readPairedAge();
+    final int? knownAge = (cached?.ageLocked ?? false) || !newlyDelivered
+        ? (cached?.yearsOld ?? delivered)
+        : delivered;
+    final int age = knownAge ?? _unknownLocalAge;
     try {
       family = await (widget.familyService ?? localFamilyService).childSnapshot(
           FamilyPrincipal(roleName: 'child', childId: widget.childId),
@@ -321,9 +355,32 @@ class _LiveChildHomeScreenState extends State<LiveChildHomeScreen> {
       _family = family;
       _state = _LoadState.ready;
     });
-    unawaited(_growth.observe(_childAge));
+    unawaited(_growth.observe(_homeAge()));
     // Remember only what was really known, never the stand-in name or the fail-closed age.
-    unawaited(_rememberProfile(displayName: knownName, yearsOld: knownAge));
+    unawaited(_rememberProfile(displayName: knownName, yearsOld: knownAge).then((_) async {
+      if (newlyDelivered) await _writePairedAge(delivered);
+    }));
+  }
+
+  // The age the pairing on this tablet delivered, once it has been taken in. The pairing hands over the same number at
+  // every start; only a different one is news.
+  static const String _pairedAgeKey = 'pairedAge';
+
+  Future<int?> _readPairedAge() async {
+    try {
+      final Object? v = await LocalServices.current.area('profile', ownerId: widget.childId).get(_pairedAgeKey);
+      return v is int ? v : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _writePairedAge(int age) async {
+    try {
+      await LocalServices.current.area('profile', ownerId: widget.childId).put(_pairedAgeKey, age);
+    } catch (_) {
+      // Not kept: the next start takes the delivered age again, as before.
+    }
   }
 
   Future<void> _load() async {
@@ -364,12 +421,16 @@ class _LiveChildHomeScreenState extends State<LiveChildHomeScreen> {
       } catch (e) {
         debugPrint('[olive.activityOverrides] not loaded this run: $e');
       }
+      // The age locked on this device wins, as it does with no signal: what the server says does not move it (§8.5.10).
+      final ProfileCache? known = await _readProfileCache();
+      final int served = ((known?.ageLocked ?? false) ? known!.yearsOld : null) ??
+          (me['yearsOld'] as num?)?.toInt() ?? _failClosedAge;
       FamilyChildSnapshot? family;
       try {
         // Local-first, a secondary read: a failure here never traps the primary screen.
         family = await (widget.familyService ?? localFamilyService).childSnapshot(
             FamilyPrincipal(roleName: 'child', childId: widget.childId),
-            childId: widget.childId, yearsOld: (me['yearsOld'] as num?)?.toInt() ?? _failClosedAge);
+            childId: widget.childId, yearsOld: served);
       } catch (e) {
         debugPrint('[olive.family] not loaded this run: $e');
       }
@@ -379,7 +440,6 @@ class _LiveChildHomeScreenState extends State<LiveChildHomeScreen> {
       // hostile inbox answer can never trap her home, and this home carries no unread dot or count (MASTERFILE 7.19).
       setState(() {
         _childName = (me['displayName'] as String?) ?? 'there';
-        final int served = (me['yearsOld'] as num?)?.toInt() ?? _failClosedAge;
         final DateTime today = _now();
         // A birthday this device already applied today is not undone by an answer that was computed before it.
         _childAge = (_ageFloor != null && _ageDay != null && _ageDay!.year == today.year && _ageDay!.month == today.month &&
@@ -389,6 +449,7 @@ class _LiveChildHomeScreenState extends State<LiveChildHomeScreen> {
         _ageDay = today;
         sharedAccess.setAge(_childAge);
         _dayParts = _decodeDayParts(now['dayParts']);
+        _herClockAhead = _clockAhead(now['childLocalTime']);
         // Real, fetched from /now -- see file header. Honestly null when
         // the child has no active custody_order row (/now's own absence).
         _sleepsUntilHandover = (now['sleepsUntilHandover'] as num?)?.toInt();
@@ -409,7 +470,7 @@ class _LiveChildHomeScreenState extends State<LiveChildHomeScreen> {
       // What a knock says from now on (it outlives this screen).
       _calls?.childName = _childName;
       _calls?.callerName = _presence?.name;
-      unawaited(_growth.observe(_childAge));
+      unawaited(_growth.observe(_homeAge()));
       // Offline-first: remember what a no-signal start-up needs (her name, her
       // age, the grown-up's hide/pace choices) so the next one is never blank.
       unawaited(_rememberProfile(
@@ -430,10 +491,21 @@ class _LiveChildHomeScreenState extends State<LiveChildHomeScreen> {
       debugPrint('[olive.childHome] load failed: $e');
       final cached = await _readProfileCache();
       if (!mounted) return;
+      final int? remembered = cached?.yearsOld;
+      if (remembered != null) sharedAccess.setAge(remembered); // read-aloud follows her age offline too
       setState(() {
         _cache = cached;
         _state = _LoadState.error;
       });
+    }
+  }
+
+  /// A birthday moves a locked age too: it is the one the home reads, with or without a server.
+  Future<void> _growLockedAge(int next) async {
+    try {
+      if ((await _profile.load())?.ageLocked ?? false) await _profile.lockAge(next);
+    } catch (_) {
+      // Tried again on her next birthday; a grown-up can also set it.
     }
   }
 
@@ -629,6 +701,7 @@ class _LiveChildHomeScreenState extends State<LiveChildHomeScreen> {
             overrides: _overrides,
             childAge: _childAge,
             dayParts: _dayParts,
+            nowHhmm: _herClockAhead == null ? null : _herHhmm,
             guardianName: _presence?.name,
             family: _family,
             speak: _speak,

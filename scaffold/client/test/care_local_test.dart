@@ -128,6 +128,30 @@ void main() {
       expect(medState(early, DateTime(2026, 11, 13, 8, 5)).given, isTrue);
     });
 
+    test('yesterday given: today\'s dose can be logged up to 30 minutes early, once, and not earlier', () async {
+      final Clock c = Clock(DateTime(2026, 11, 12, 8, 5));
+      final CareService s = svc(c);
+      final String id = (await s.addMedication(mom, sched('Vitamin D', <String>['08:00']), byName: 'Mom')).value!;
+      expect((await s.logDose(mom, id)).ok, isTrue);
+      c.t = DateTime(2026, 11, 13, 7, 20);
+      expect((await s.logDose(mom, id)).reason, 'already_given');
+      c.t = DateTime(2026, 11, 13, 7, 40);
+      final MedState st = medState((await s.read(mom)).meds.single, c.t);
+      expect(st.given, isFalse);
+      expect(st.due, isFalse, reason: 'its time has not come');
+      expect((await s.logDose(mom, id)).ok, isTrue);
+      expect((await s.logDose(mom, id)).reason, 'already_given');
+      c.t = DateTime(2026, 11, 13, 8, 5);
+      expect((await s.logDose(mom, id)).reason, 'already_given');
+    });
+
+    test('a slot that was missed still comes before the next one', () {
+      const CareMedication m = CareMedication(id: 'a', name: 'A', slots: <String>['08:00', '14:00']);
+      final MedState st = medState(m, DateTime(2026, 11, 13, 13, 45));
+      expect(st.slot, DateTime(2026, 11, 13, 8));
+      expect(st.due, isTrue);
+    });
+
     test('round trip through JSON keeps the dose log and the remembered names', () async {
       final Clock c = Clock(DateTime(2026, 11, 13, 8, 10));
       final CareService s = svc(c);

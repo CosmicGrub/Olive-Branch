@@ -143,6 +143,77 @@ void main() {
     });
   });
 
+  group('a send that fails while the other device still looks reachable', () {
+    (TwoDevices<Connect4PlayGame>, List<ManualTimer>) make() {
+      final timers = <ManualTimer>[];
+      final t = TwoDevices<Connect4PlayGame>(connect4Spec,
+          timerFactory: (d, cb) { final m = ManualTimer(d, cb); timers.add(m); return m; });
+      return (t, timers);
+    }
+
+    void fire(List<ManualTimer> timers) => timers.where((m) => m.isActive).toList().forEach((m) => m.fire());
+
+    test('the move is tried again on its own: no presence change is needed', () async {
+      final (t, timers) = make();
+      addTearDown(t.dispose);
+      await t.start();
+      t.dealerGame.tapColumn(3);
+      await pumpEventQueue();
+      t.guestT.failNext = 2; // the move, and the first try after it
+      t.guestGame.tapColumn(2);
+      await pumpEventQueue();
+      expect(t.guestGame.awaiting, isTrue);
+      expect(t.guest.notice, PlayNoticeKind.none, reason: 'quiet: nothing is shown');
+      fire(timers);
+      await pumpEventQueue();
+      expect(t.dealerGame.board.columns[2], isEmpty);
+      fire(timers);
+      await pumpEventQueue();
+      expect(t.dealerGame.board.columns[2], [Side.a]);
+      expect(t.guestGame.board.columns[2], [Side.a]);
+      expect(t.guestGame.awaiting, isFalse);
+      expect(timers.where((m) => m.isActive), isEmpty, reason: 'and it stops once it got through');
+    });
+
+    test("the dealer's lost answer is tried again too", () async {
+      final (t, timers) = make();
+      addTearDown(t.dispose);
+      await t.start();
+      t.dealerT.failNext = 1;
+      t.dealerGame.tapColumn(3);
+      await pumpEventQueue();
+      expect(t.guestGame.board.columns[3], isEmpty);
+      fire(timers);
+      await pumpEventQueue();
+      expect(t.guestGame.board.columns[3], [Side.b]);
+    });
+
+    test('the tries are bounded, stop when the device is away, and stop with the game', () async {
+      final (t, timers) = make();
+      await t.start();
+      t.dealerGame.tapColumn(3);
+      await pumpEventQueue();
+      t.guestT.failNext = 1000;
+      t.guestGame.tapColumn(2);
+      await pumpEventQueue();
+      int tries = 0;
+      while (timers.any((m) => m.isActive) && tries < 100) {
+        fire(timers);
+        await pumpEventQueue();
+        tries++;
+      }
+      expect(tries, inInclusiveRange(3, 20));
+      t.guestT.failNext = 1;
+      await t.guest.sendMove(<String, dynamic>{'column': 2});
+      expect(timers.where((m) => m.isActive), hasLength(1));
+      t.guestT.setLinked(false);
+      await pumpEventQueue();
+      expect(timers.where((m) => m.isActive && m.duration < const Duration(minutes: 1)), isEmpty);
+      t.dispose();
+      expect(timers.where((m) => m.isActive), isEmpty);
+    });
+  });
+
   group('order, duplicates, replay (E3)', () {
     test('a duplicated move is applied once', () async {
       final t = TwoDevices<Connect4PlayGame>(connect4Spec);

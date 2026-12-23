@@ -177,9 +177,23 @@ void main() {
     test('it stays out of an open app (the app knocks itself; lock-task mode hides banners anyway)', () {
       expect(receiver.contains('if (!OliveNotifications.appInForeground(context))'), isTrue);
     });
-    test('the call_cancelled push only takes the notification away', () {
-      final branch = RegExp(r'KIND_CALL_CANCELLED -> ([^\n]*)').firstMatch(receiver)!.group(1)!;
-      expect(branch.trim(), 'OliveNotifications.cancelRing(context, ref)');
+    test('the call_cancelled push takes the notification away and the ring behind it, and shows nothing', () {
+      final branch = RegExp(r'KIND_CALL_CANCELLED -> \{([^}]*)\}').firstMatch(receiver)!.group(1)!;
+      expect(branch.split('\n').map((l) => l.trim()).where((l) => l.isNotEmpty).toList(),
+          ['OliveNotifications.callCancelled(context, ref!!)', 'IncomingCallBridge.cancel(ref)']);
+      final start = bridge.indexOf('fun cancel(');
+      expect(start, greaterThanOrEqualTo(0));
+      final cancel = bridge.substring(start, bridge.indexOf('\n    }', start));
+      expect(cancel.contains('pendingRing = null'), isTrue, reason: 'a ring still waiting for Dart');
+      expect(cancel.contains('invokeMethod(E_CANCEL'), isTrue, reason: 'a ring Dart already has');
+    });
+    test('a hang-up that arrives before its ring is remembered, for one window only', () {
+      final start = notifications.indexOf('fun postRing(');
+      final post = notifications.substring(start, notifications.indexOf('nm.notify(', start));
+      expect(post.indexOf('wasCancelled('), greaterThanOrEqualTo(0));
+      expect(post.indexOf('wasCancelled('), lessThan(post.indexOf('recordPosted(')));
+      final was = notifications.substring(notifications.indexOf('fun wasCancelled('));
+      expect(was.substring(0, was.indexOf('\n    }')).contains('RING_WINDOW_MS'), isTrue);
     });
   });
 

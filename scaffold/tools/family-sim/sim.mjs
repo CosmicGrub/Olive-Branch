@@ -10,7 +10,7 @@ import { Recorder } from './lib/recorder.mjs';
 import { httpClient } from './lib/client.mjs';
 import { buildFamilies } from './lib/families.mjs';
 import { seedFamily, cleanup, dayPlan, idSet, fmtVirtual } from './lib/seed.mjs';
-import { newCtx, onboard, dayFlow, wrapUp, probeMissingOnboardingRoutes, st } from './lib/actors.mjs';
+import { newCtx, onboard, dayFlow, wrapUp, closeDown, probeMissingOnboardingRoutes, st } from './lib/actors.mjs';
 import { connectDb, deliveryWorker, DEFAULTS } from './lib/world.mjs';
 import { routeCatalog, sweepPair, tokenProbes, wsProbe, pairingGuess, timingProbe } from './lib/probes.mjs';
 import { startSampler } from './lib/measure.mjs';
@@ -112,6 +112,9 @@ try {
   if (want('noisy')) results.noisy = await noisyNeighbour(ctx, fams, rec, { secs: NOISY_SECS, noisy: 3 });
   // ---- 5. soak ---------------------------------------------------------------------------
   if (want('soak')) results.soak = await soak(ctx, fams, rec, { secs: SOAK });
+  // ---- 6. device revoke and account deletion, last: everything above needs the children's live sessions -----
+  phase('close', 'revoke a child device per family; every third family deletes its co-guardian');
+  await pool(fams, fams.length, async (f) => { await closeDown(ctx, f); });
 } catch (e) {
   rec.emit('run.error', { error: String(e?.stack ?? e).slice(0, 600) });
   results.error = String(e?.stack ?? e);

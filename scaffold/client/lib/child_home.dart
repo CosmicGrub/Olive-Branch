@@ -108,7 +108,8 @@ class ChildHome extends StatelessWidget {
     required this.sleepsUntilHandover, this.unreadCount = 0,
     this.baseUrl, this.childId, this.sessionToken, this.httpClient,
     this.childAge = 7, this.overrides, this.dayParts, this.guardianName,
-    this.family, this.speak, this.growth, this.clock, this.nicknames, this.teenRepository, this.handoverPurge});
+    this.family, this.speak, this.growth, this.clock, this.nicknames, this.teenRepository, this.handoverPurge,
+    this.nowHhmm});
 
   final String childName;
   final ParentPresence? presence;
@@ -152,6 +153,9 @@ class ChildHome extends StatelessWidget {
   /// demo hours, while a live build with none supplied shows an honest empty
   /// day rather than invented hours.
   final List<DayPartLite>? dayParts;
+
+  /// The time of day ("HH:mm") in the same zone as [dayParts]. Null (the offline and demo builds) = this device's clock.
+  final String Function()? nowHhmm;
 
   /// The real display name of the grown-up the child talks to (C-13), when a
   /// live session knows one. Null falls back to who is free right now
@@ -237,10 +241,15 @@ class ChildHome extends StatelessWidget {
     return () => LocalServices.current.forgetChild(LocalServices.current.childId);
   }
 
+  bool get _doodleOn => isTileVisible(overrides, 'activity:doodle');
+  bool get _colouringOn => isTileVisible(overrides, 'activity:colouring');
+
   /// Tile ids a guardian hid with a switch (Messages is never one of them).
   Set<String> _hiddenIdsFor(BuildContext context) => <String>{
         for (final MapEntry<String, String> e in kTileOverrideKey.entries)
           if (!isTileVisible(overrides, e.value) && tileHideable(e.key)) e.key,
+        // Draw & colour is one door onto two activities: it goes when both are hidden.
+        if (!_doodleOn && !_colouringOn) 'draw',
         // "My weeks" needs two named grown-ups; with no family it would print placeholders, so it waits for one.
         if (!GrownupLabelScope.of(context).hasFamily) 'weeks',
       };
@@ -275,7 +284,7 @@ class ChildHome extends StatelessWidget {
         return MyDayScreen(
             childName: childName,
             parts: dayParts ?? (baseUrl == null ? demoDayParts : const <DayPartLite>[]),
-            nowLocal: hhmmNow());
+            nowLocal: (nowHhmm ?? hhmmNow)());
       case 'play':
         return _playScreen(context);
       case 'msgs':
@@ -323,7 +332,8 @@ class ChildHome extends StatelessWidget {
             childName: childName, childAge: childAge, parentName: _grownUpIn(context), overrides: overrides);
       case 'draw':
         return DrawChoiceScreen(
-            title: bandTileTitle('draw', band), doodle: DoodleDesk(childName: childName), colouring: const ColouringScreen(),
+            title: bandTileTitle('draw', band), doodle: _doodleOn ? DoodleDesk(childName: childName) : null,
+            colouring: _colouringOn ? const ColouringScreen() : null,
             pictures: AppGalleryScreen(gallery: demoAppGallery));
       case 'birthday':
         final ChildBirthday? b = f.birthday;
@@ -374,6 +384,11 @@ class ChildHome extends StatelessWidget {
             BandMoreExtra(
               key: 'moreMyDay', icon: Icons.wb_sunny_outlined, label: 'My day',
               build: (BuildContext c) => _bandDestination(c, 'day', f, band)!),
+          // Only the 8 to 12 home has a My list tile; for the others the list she may already have is here.
+          if (band != 't812' && isTileVisible(overrides, 'tile:myList') && _fam('myList'))
+            BandMoreExtra(
+              key: 'moreMyList', icon: Icons.star_border, label: 'My list',
+              build: (BuildContext c) => _bandDestination(c, 'list', f, band)!),
           if (isTileVisible(overrides, 'tile:homework') && _fam('homework'))
             BandMoreExtra(
               key: 'moreHomework', icon: Icons.edit, label: 'Homework',
@@ -455,6 +470,8 @@ class ChildHome extends StatelessWidget {
     if (f != null && f.view.homeVariant == 'icons3') {
       return AgeHome34(
         snapshot: f, childName: childName, speak: speak,
+        showStories: isTileVisible(overrides, 'tile:storyteller') && _fam('stories'),
+        showColour: _colouringOn && _fam('colour'),
         onCall: (BuildContext c, String who) => Navigator.of(c).push(MaterialPageRoute<void>(
             builder: (_) => CallScreen(who: 'ivy', displayName: childName))),
         onStories: (BuildContext c) => Navigator.of(c).push(MaterialPageRoute<void>(
@@ -527,7 +544,7 @@ class ChildHome extends StatelessWidget {
           builder: (_) => MyDayScreen(
             childName: childName,
             parts: dayParts ?? (baseUrl == null ? demoDayParts : const <DayPartLite>[]),
-            nowLocal: hhmmNow()))),
+            nowLocal: (nowHhmm ?? hhmmNow)()))),
       );
 
       final Widget full = SingleChildScrollView(padding: const EdgeInsets.all(16),

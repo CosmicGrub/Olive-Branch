@@ -121,8 +121,10 @@ class _LearnHomeState extends State<LearnHomeScreen> {
                   Text('Short, sourced, and honest about what is known.',
                       style: Theme.of(context).textTheme.bodyMedium),
                   const SizedBox(height: AppSpacing.sm),
-                  const Text('Your reflections and choices stay on this phone. Rules you add under Rules that match are shared with the other guardian.',
-                      key: Key('learnPrivacyLine')),
+                  Text(widget.store.sharesRules
+                          ? 'Your reflections and choices stay on this phone. Rules you add under Rules that match are shared with the other guardian.'
+                          : 'Everything here stays on this phone. Rules you add under Rules that match are not sent to the other guardian.',
+                      key: const Key('learnPrivacyLine')),
                   const SizedBox(height: AppSpacing.md),
                   HubSection(title: 'Your tools', children: <Widget>[
                     if (_settings.reflection != 'off')
@@ -287,7 +289,7 @@ class _LearnSettingsState extends State<LearnSettingsScreen> {
                 const Divider(),
                 Text('How things are framed', style: Theme.of(context).textTheme.titleSmall),
                 RadioGroup<String>(
-                  groupValue: _s.framing,
+                  groupValue: _s.framing == 'culture-note' ? _s.framing : 'neutral',
                   onChanged: (String? v) => v == null ? null : _set(_s.copyWith(framing: v)),
                   child: const Column(children: <Widget>[
                     RadioListTile<String>(key: Key('framingNeutral'), value: 'neutral', title: Text('Plain')),
@@ -296,11 +298,7 @@ class _LearnSettingsState extends State<LearnSettingsScreen> {
                         value: 'culture-note',
                         title: Text('Add a culture note'),
                         subtitle: Text('Reminds you that what a style means can differ by family and culture.')),
-                    RadioListTile<String>(
-                        key: Key('framingValues'),
-                        value: 'values-first',
-                        title: Text('Start from my family’s values'),
-                        subtitle: Text('Reads the cards as ideas to weigh against what matters to you.')),
+                    // 'values-first' is not offered: nothing reads the cards that way yet, so choosing it changed nothing.
                   ]),
                 ),
                 const Divider(),
@@ -315,7 +313,9 @@ class _LearnSettingsState extends State<LearnSettingsScreen> {
                     value: _s.rulesList,
                     onChanged: (bool v) => _set(_s.copyWith(rulesList: v)),
                     title: const Text('Rules that match'),
-                    subtitle: const Text('A short list of core routines you can choose to share with the other guardian. Turning it off clears your list.')),
+                    subtitle: Text(widget.store.sharesRules
+                        ? 'A short list of core routines you can choose to share with the other guardian. Turning it off clears your list.'
+                        : 'A short list of core routines, kept on this phone. Turning it off clears your list.')),
               ]),
             ),
     );
@@ -536,6 +536,7 @@ class _RulesState extends State<RulesScreen> {
   final TextEditingController _text = TextEditingController();
   String? _note;
   bool _shareConfirmed = false;
+  bool get _shares => widget.store.sharesRules;
 
   @override
   void initState() {
@@ -572,7 +573,10 @@ class _RulesState extends State<RulesScreen> {
               ? const Center(child: Text('Turn on “Rules that match” in Your choices to use this.', key: Key('rulesOff')))
               : SafeArea(
                   child: ListView(padding: const EdgeInsets.all(AppSpacing.lg), children: <Widget>[
-                    const Text('Optional. You edit your own list. Nothing is compared for you. Only these four kinds of rule can be shared, never a style or a reflection.'),
+                    Text(_shares
+                        ? 'Optional. You edit your own list. Nothing is compared for you. Only these four kinds of rule can be shared, never a style or a reflection.'
+                        : 'Optional. This list stays on this phone. The other guardian cannot see it here, so tell them yourself about a rule that matters.',
+                        key: const Key('rulesIntro')),
                     const SizedBox(height: AppSpacing.md),
                     Text('Your list', style: Theme.of(context).textTheme.titleSmall),
                     if (_mine.isEmpty) const Padding(padding: EdgeInsets.symmetric(vertical: 8), child: Text('Nothing yet.', key: Key('rulesEmpty'))),
@@ -612,7 +616,7 @@ class _RulesState extends State<RulesScreen> {
                           if (t.isEmpty) return;
                           // One-time confirmation before anything is first shared
                           // (asked again only if the shared list was emptied).
-                          if (_mine.isEmpty && !_shareConfirmed) {
+                          if (_shares && _mine.isEmpty && !_shareConfirmed) {
                             final bool? ok = await showDialog<bool>(
                                 context: context,
                                 builder: (BuildContext ctx) => AlertDialog(
@@ -636,13 +640,15 @@ class _RulesState extends State<RulesScreen> {
                           }
                           _text.clear();
                           await _commit(<RuleItem>[..._mine, RuleItem(_category, t)]);
-                          if (mounted) setState(() => _note = 'Added. The other guardian can now see it.');
+                          if (mounted) setState(() => _note = _shares ? 'Added. The other guardian can now see it.' : 'Added. It is on this phone only.');
                         },
-                        child: const Text('Add and share')),
+                        child: Text(_shares ? 'Add and share' : 'Add')),
                     if (_note != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(_note!)),
-                    const Divider(height: AppSpacing.xxl),
-                    Text('The other guardian’s list', style: Theme.of(context).textTheme.titleSmall),
-                    if (_others.isEmpty)
+                    if (_shares) ...<Widget>[
+                      const Divider(height: AppSpacing.xxl),
+                      Text('The other guardian’s list', style: Theme.of(context).textTheme.titleSmall),
+                    ],
+                    if (_shares && _others.isEmpty)
                       const Padding(padding: EdgeInsets.symmetric(vertical: 8), child: Text('They have not shared a list.', key: Key('othersEmpty'))),
                     for (final OtherGuardianRules o in _others) ...<Widget>[
                       Text(o.guardianName, style: Theme.of(context).textTheme.labelLarge),

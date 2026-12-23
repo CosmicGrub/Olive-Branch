@@ -176,6 +176,25 @@ void main() {
       expect((await usage.load('2026-11-14')).seconds, lessThan(150), reason: 'twenty minutes away is not counted');
     });
 
+    testWidgets('visits shorter than a tick count, and so does the last part of a longer one', (t) async {
+      for (int visit = 0; visit < 3; visit++) {
+        await t.pumpWidget(app());
+        await t.pump();
+        now = now.add(const Duration(seconds: 7));
+        await t.pumpWidget(const SizedBox());
+        await t.pump();
+      }
+      expect((await usage.load('2026-11-14')).seconds, 21);
+      await t.pumpWidget(app());
+      await t.pump();
+      now = now.add(const Duration(seconds: 6));
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      now = now.add(const Duration(minutes: 20));
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await t.pump();
+      expect((await usage.load('2026-11-14')).seconds, 27);
+    });
+
     testWidgets('a device asleep (a big jump in the clock) adds at most a few ticks', (t) async {
       await t.pumpWidget(app());
       await t.pump();

@@ -601,6 +601,9 @@ const chain = await seedFamily();
   check('G v2 bundle', 'exchange running-late log is included', b?.exchangeRunningLate.map(a => a.eta_minutes).join(','), '15');
   check('G v2 bundle', 'doses are included with the medication named',
     JSON.stringify(b?.doses.map(d => [d.medication_name, d.slot, d.by_user_id])), JSON.stringify([['Methylphenidate', 'morning', MOM]]));
+  check('G v2 bundle', 'the care note exists but is NOT in the bundle, under any name (§12.5: never in the court log)',
+    `${(await admin.query(`SELECT count(*)::int AS n FROM care_note WHERE child_id = $1`, [IVY])).rows[0].n}|${'careNotes' in (b ?? {})}|${JSON.stringify(b).includes('slept well')}`,
+    '1|false|false');
   check('G v2 bundle', 'care notes are left out: a note is not evidence', JSON.stringify(b).includes('slept well') || 'careNotes' in b, false);
   const olderBundle = { ...b, careNotes: [{ note: 'slept well' }] };
   check('G v2 bundle', 'a bundle exported earlier, with care notes, still verifies',

@@ -19,6 +19,7 @@ import 'package:olive_client/feelings_corner_screen.dart';
 import 'package:olive_client/my_marks.dart';
 import 'package:olive_client/rhythm_voice_repositories.dart';
 import 'package:olive_client/showcase_screen.dart';
+import 'package:olive_client/wants_needs.dart';
 import 'package:olive_client/weeks_screen.dart';
 
 const FamilyPrincipal guardian = FamilyPrincipal(roleName: 'guardian', userId: 'g1');
@@ -275,6 +276,56 @@ void main() {
       expect(find.byType(MyDoorScreen), findsOneWidget);
     });
 
+    testWidgets('5-7: My list stays reachable from More, unless a guardian hid it', (WidgetTester t) async {
+      await big(t);
+      await t.pumpWidget(app(kidHome(await snap())));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('bandTile.more')));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('moreMyList')));
+      await t.pumpAndSettle();
+      expect(find.byType(WantsNeedsScreen), findsOneWidget);
+      await t.pumpWidget(const SizedBox());
+      await t.pumpWidget(app(kidHome(await snap(), overrides: const <String, ActivityOverride>{'tile:myList': ActivityOverride(activityKey: 'tile:myList', visible: false)})));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('bandTile.more')));
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('moreMyList')), findsNothing);
+    });
+
+    testWidgets('Draw & colour leaves out what a guardian hid, and goes when both are hidden', (WidgetTester t) async {
+      await big(t);
+      const ActivityOverride off = ActivityOverride(activityKey: 'x', visible: false);
+      await t.pumpWidget(app(kidHome(await snap(), overrides: const <String, ActivityOverride>{'activity:doodle': off})));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('bandTile.more')));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('moreTile.draw')));
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('drawDoodle')), findsNothing);
+      expect(find.byKey(const Key('drawColouring')), findsOneWidget);
+      await t.pumpWidget(const SizedBox());
+      await t.pumpWidget(app(kidHome(await snap(), overrides: const <String, ActivityOverride>{'activity:doodle': off, 'activity:colouring': off})));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('bandTile.more')));
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('moreTile.draw')), findsNothing);
+    });
+
+    testWidgets('the 3-4 home draws no tile for what a guardian hid', (WidgetTester t) async {
+      await big(t);
+      await t.pumpWidget(app(kidHome(await snap(years: 4), years: 4), years: 4));
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('age34Stories')), findsOneWidget);
+      expect(find.byKey(const Key('age34Colour')), findsOneWidget);
+      const ActivityOverride off = ActivityOverride(activityKey: 'x', visible: false);
+      await t.pumpWidget(app(kidHome(await snap(years: 4), years: 4, overrides: const <String, ActivityOverride>{'tile:storyteller': off, 'activity:colouring': off}), years: 4));
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('age34Stories')), findsNothing);
+      expect(find.byKey(const Key('age34Colour')), findsNothing);
+      expect(find.byType(AgeHome34), findsOneWidget);
+    });
+
     testWidgets('Draw & colour offers a doodle or a colouring page', (WidgetTester t) async {
       await big(t);
       await t.pumpWidget(app(kidHome(await snap())));
@@ -314,6 +365,23 @@ void main() {
       expect(t.widget<Text>(find.byKey(const Key('personName_p2'))).data, 'Dada');
       expect((await nicks.load())['p2'], 'Dada');
       expect(t.widget<Text>(find.byKey(const Key('personName_p1'))).data, 'Mommy', reason: 'only the one she renamed changed');
+    });
+
+    testWidgets('someone she sees only on supervised visits has no Call button', (WidgetTester t) async {
+      await big(t);
+      final FamilyService s = svc();
+      await s.addChange(guardian, actorName: 'Dad', yearsOld: 7, timing: Timing.now.toJson(),
+          op: <String, Object?>{'op': 'put_home', 'home': home('h1', "Mom's house")});
+      await s.addChange(guardian, actorName: 'Dad', yearsOld: 7, timing: Timing.now.toJson(),
+          op: <String, Object?>{'op': 'put_person', 'person': person('p1', 'Mom', 'guardian', 'h1', <String>['supervised_visit', 'message'])});
+      await t.pumpWidget(app(kidHome(await s.childSnapshot(childP, childId: 'c1', yearsOld: 7), nicks: MemoryNicknameRepository())));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('childHomeMyPeople')));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('person_p1')));
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('personMessage')), findsOneWidget);
+      expect(find.byKey(const Key('personCall')), findsNothing);
     });
 
     testWidgets('Message opens the messages; a person with no message route shows no Message button', (WidgetTester t) async {

@@ -183,12 +183,21 @@ function fakeQuery(sql, params = []) {
       paired_at: new Date(), revoked_at: null, last_seen_at: null });
     return [{ id }];
   }
-  if (/SELECT \* FROM paired_device\s+WHERE \(role = 'child'/i.test(sql)) {
-    const [childId] = params;
+  // Who connected a child's device, while they are still a live guardian (revoke/keep).
+  if (/SELECT c\.created_by\s+FROM paired_device d JOIN device_pairing_code c/i.test(sql)) {
+    const [deviceId, childId] = params;
+    const d = devices.get(deviceId);
+    const by = d && codes.get(d.paired_via)?.created_by;
+    return d && d.role === 'child' && d.target_id === childId && guardianIdsForChild(childId).includes(by)
+      ? [{ created_by: by }] : [];
+  }
+  if (/FROM paired_device d\s+WHERE \(d\.role = 'child'/i.test(sql)) {
+    const [childId, callerId] = params;
     const coGuardians = new Set(guardianIdsForChild(childId));
     return [...devices.values()].filter((d) =>
       (d.role === 'child' && d.target_id === childId) ||
-      (d.role === 'guardian' && coGuardians.has(d.target_id)));
+      (d.role === 'guardian' && coGuardians.has(d.target_id)))
+      .map((d) => ({ ...d, connected_by_me: codes.get(d.paired_via)?.created_by === callerId }));
   }
   // isPairedDeviceRevoked()'s own plain-by-id lookup -- distinct SQL text
   // from revokePairedDevice()'s family-scoped one just below (no leading
@@ -208,6 +217,14 @@ function fakeQuery(sql, params = []) {
     const inScope = (d.role === 'child' && d.target_id === childId) ||
       (d.role === 'guardian' && coGuardians.has(d.target_id));
     return inScope ? [{ id: d.id, revoked_at: d.revoked_at }] : [];
+  }
+  if (/SELECT revoked_at FROM paired_device\s+WHERE id::text = \$1 AND role = 'child' AND target_id = \$2 FOR UPDATE/i.test(sql)) {
+    const d = devices.get(params[0]);
+    return d && d.role === 'child' && d.target_id === params[1] ? [{ revoked_at: d.revoked_at }] : [];
+  }
+  if (/UPDATE paired_device SET revoked_at = NULL/i.test(sql)) {
+    devices.get(params[0]).revoked_at = null;
+    return [];
   }
   if (/UPDATE paired_device SET revoked_at/i.test(sql)) {
     const [deviceId, iso] = params;
@@ -440,6 +457,29 @@ let redeemedDeviceId;
 {
   const notFound = await hit('POST', `/v1/children/${CHILD_A}/paired-devices/no-such-device/revoke`, guardianTok(DAD));
   check('E revoke', 'a nonexistent deviceId -> 404', notFound.status, 404);
+
+  // DAD connected this tablet, so MOM's request starts a 72-hour notice DAD can turn down.
+  const path = `/v1/children/${CHILD_A}/paired-devices/${redeemedDeviceId}/revoke`;
+  const asked = await hit('POST', path, guardianTok(MOM));
+  check('E notice', 'the other parent asks -> 200 with the time it ends',
+    `${asked.status} ${Math.round((new Date(asked.body.disconnectsAt) - Date.now()) / 3600_000)}`, '200 72');
+  check('E notice', 'the tablet keeps working meanwhile', await isPairedDeviceRevoked(pool, redeemedDeviceId), false);
+  const seen = await hit('GET', `/v1/children/${CHILD_A}/paired-devices`, guardianTok(DAD));
+  const row = seen.body.devices.find((d) => d.id === redeemedDeviceId);
+  check('E notice', 'DAD sees it, still connected, and that he connected it',
+    `${row.disconnectsAt !== null} ${row.revokedAt} ${row.connectedByMe}`, 'true null true');
+  check('E notice', 'a child session cannot turn it down',
+    (await hit('POST', `${path}/cancel`, childTok(CHILD_A))).status, 403);
+  const momCancel = await hit('POST', `${path}/cancel`, guardianTok(MOM));
+  check('E notice', 'the parent who asked cannot turn it down either',
+    `${momCancel.status} ${momCancel.body.error}`, '403 only_who_connected_it');
+  check('E notice', 'DAD says no -> 200', (await hit('POST', `${path}/cancel`, guardianTok(DAD))).status, 200);
+  check('E notice', 'and nothing is pending', devices.get(redeemedDeviceId).revoked_at, null);
+  await hit('POST', path, guardianTok(MOM));
+  devices.get(redeemedDeviceId).revoked_at = new Date(Date.now() - 1000);
+  check('E notice', 'when the notice has run out the tablet is cut off', await isPairedDeviceRevoked(pool, redeemedDeviceId), true);
+  check('E notice', 'and it is too late to say no', (await hit('POST', `${path}/cancel`, guardianTok(DAD))).status, 409);
+  devices.get(redeemedDeviceId).revoked_at = null;
 
   const revoke = await hit('POST', `/v1/children/${CHILD_A}/paired-devices/${redeemedDeviceId}/revoke`, guardianTok(DAD));
   check('E revoke', "DAD revokes the redeemed device -> 200", revoke.status, 200);

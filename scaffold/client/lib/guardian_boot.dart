@@ -197,7 +197,11 @@ Future<void> _openLocalStorage(String guardianId) async {
 /// Boots the real (connected) guardian shell for [guardianId] — the common tail of the dev path
 /// and a freshly-redeemed pairing. Also what GuardianSetupScreen's `onComplete` re-invokes
 /// ("the very next boot proceeds to GuardianHome normally").
+///
+/// A device that is cut off during this boot has already been sent back to pairing ([_returnToPairing]); the calls below
+/// swallow that failure, so this stops instead of putting the shell of an ended session over it.
 Future<void> bootLiveGuardian({required String guardianId, required AuthSession session}) async {
+  if (session.hasEnded) return;
   // Installed BEFORE anything below calls apiFor() — every live screen reads the same
   // process-wide session (audit G-02/G-06).
   AuthSession.use(session);
@@ -231,22 +235,26 @@ Future<void> bootLiveGuardian({required String guardianId, required AuthSession 
   // The session ended while the server was being asked (revoked, signed out): its own handler has already opened the
   // code screen or the offline home, and the connected home must not be drawn over it.
   if (session.hasEnded) return;
+  void again() => unawaited(bootLiveGuardian(guardianId: guardianId, session: AuthSession.current ?? session));
+  // Offline (the server could not be asked) with a local family: its own home, not an error.
+  final bool offline = serverHasPin == null && entry == GuardianEntry.home && family != null;
   // No child to show: the family's own home on this phone keeps working, with the account page one tap away in
   // Settings. With no such home, finish setting up the account, or say plainly that the server could not be asked.
   if (childId == null && entry == GuardianEntry.home) {
     if (family != null) {
       runApp(OliveLocalGuardian(initialTheme: initialTheme,
-          controller: GuardianLocalController(local, family: family, onConnect: _openConnect, onAccount: _openAccount)));
+          controller: GuardianLocalController(local, family: family, onConnect: _openConnect, onAccount: _openAccount,
+              onReconnect: offline ? again : null, onDataCleared: again)));
     } else {
       runApp(GuardianNoChildApp(
           notAdded: child is LiveChildNotAdded,
-          onAgain: () => unawaited(bootLiveGuardian(guardianId: guardianId, session: AuthSession.current ?? session))));
+          onAgain: again));
     }
     return;
   }
-  final GuardianLocalController controller = GuardianLocalController(local, family: family);
-  // Offline (the server could not be asked) with a local family: its own home, not an error.
-  if (serverHasPin == null && entry == GuardianEntry.home && family != null) {
+  final GuardianLocalController controller = GuardianLocalController(local,
+      family: family, onReconnect: offline ? again : null, onDataCleared: again);
+  if (offline) {
     runApp(OliveLocalGuardian(initialTheme: initialTheme, controller: controller));
     return;
   }
@@ -339,7 +347,8 @@ Future<void> bootGuardianFlow(DeviceRole role, {bool reuseStorage = false}) asyn
   if (family != null && pinSet) {
     unawaited(_startUpdater());
     final GuardianLocalController controller =
-        GuardianLocalController(local, family: family, onConnect: _openConnect, onAccount: _openAccount);
+        GuardianLocalController(local, family: family, onConnect: _openConnect, onAccount: _openAccount,
+            onDataCleared: () => unawaited(bootGuardianFlow(role)));
     runApp(OliveLocalGuardian(initialTheme: defaultAppTheme, controller: controller));
     return;
   }

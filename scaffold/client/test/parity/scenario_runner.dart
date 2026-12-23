@@ -139,10 +139,15 @@ class _Act {
   final String? arg;
   final String? value;
   final Map<String, Object?> raw;
+
+  /// Done by a scripted call (its raw form is an 'op'), not by an action of the scenario itself.
+  bool get fromCall => raw.containsKey('op');
 }
 
 List<_Act> _actsOf(Map<String, Object?> step) {
   final List<_Act> out = <_Act>[];
+  // What a scripted call did happens where the call stands among the other actions.
+  bool called = false;
   for (final Object? o in step['acts']! as List<Object?>) {
     final Map<String, Object?> a = o! as Map<String, Object?>;
     switch (a['t']) {
@@ -152,8 +157,16 @@ List<_Act> _actsOf(Map<String, Object?> step) {
         out.add(_Act(name == 'go' ? 'go:$arg' : 'tap:$name', name == 'go' ? 'go $arg' : 'tap $name${arg == null ? '' : ' $arg'}', a['dev']! as String, arg: arg, raw: a));
       case 'type':
         out.add(_Act('type:${a['path']}', 'type ${a['path']}', a['dev']! as String, value: a['value'] as String?, raw: a));
+      case 'call':
+        if (!called) _addOps(out, step);
+        called = true;
     }
   }
+  if (!called) _addOps(out, step);
+  return out;
+}
+
+void _addOps(List<_Act> out, Map<String, Object?> step) {
   for (final Object? o in step['ops']! as List<Object?>) {
     final Map<String, Object?> a = o! as Map<String, Object?>;
     switch (a['op']) {
@@ -170,7 +183,6 @@ List<_Act> _actsOf(Map<String, Object?> step) {
         out.add(_Act('op:api ${a['method']} ${a['path']}', 'call: ${a['method']} ${a['path']}', a['dev']! as String, raw: a));
     }
   }
-  return out;
 }
 
 typedef _Driver = Future<Res> Function(ParityWorld w, _Act a);
@@ -529,12 +541,19 @@ Future<List<LedgerUnit>> runScenario(WidgetTester tester, Map<String, Object?> s
     final String stepId = step['id']! as String;
     final List<String> rows = <String>[for (final Object? r in step['rows']! as List<Object?>) r! as String];
     final List<_Act> acts = _actsOf(step);
+    // A unit keeps its name wherever it runs: the plain actions are numbered first, then what the calls did.
+    final List<int> ids = <int>[
+      for (final _Act a in acts)
+        a.fromCall
+            ? acts.where((_Act x) => !x.fromCall).length + acts.where((_Act x) => x.fromCall).toList().indexOf(a)
+            : acts.where((_Act x) => !x.fromCall).toList().indexOf(a),
+    ];
     final List<LedgerUnit> actUnits = <LedgerUnit>[];
     for (int i = 0; i < acts.length; i++) {
       final _Act a = acts[i];
       final _Driver? d = _driverFor(a.key);
       final Res r = d == null ? Res.pending('no Flutter driver for "${a.label}"') : await d(w, a);
-      actUnits.add(LedgerUnit('$stepId#a$i', sid, 'act', a.label, r.status, rows: rows, note: r.note));
+      actUnits.add(LedgerUnit('$stepId#a${ids[i]}', sid, 'act', a.label, r.status, rows: rows, note: r.note));
     }
     units.addAll(actUnits);
     final bool blocked = actUnits.any((LedgerUnit u) => u.status == UnitStatus.pending);

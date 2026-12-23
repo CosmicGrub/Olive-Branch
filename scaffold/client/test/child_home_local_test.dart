@@ -10,7 +10,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:olive_client/api_client.dart';
+import 'package:olive_client/child_home.dart';
+import 'package:olive_client/child_home_growth.dart';
 import 'package:olive_client/child_home_live.dart';
+import 'package:olive_client/family_structure_logic.dart' show FamilyPrincipal, Timing;
+import 'package:olive_client/family_structure_store.dart';
 import 'package:olive_client/local_repositories.dart';
 import 'package:olive_client/local_services.dart';
 import 'package:olive_client/push_channel.dart';
@@ -102,6 +106,9 @@ void main() {
     expect(find.byType(Scaffold), findsWidgets);
     expect(net.requests, isEmpty);
     _noChildErrorAnywhere(t);
+    final ChildHome home = t.widget<ChildHome>(find.byType(ChildHome));
+    expect(home.childAge, lessThanOrEqualTo(4), reason: 'nobody said how old she is: the youngest home, never an older one');
+    expect(home.family!.view.band, 't34');
     // The stand-in name and the fail-closed age are not written down as if they were hers.
     final ProfileCache? c = await ProfileCacheRepository(LocalServices.current.area('profile', ownerId: 'kid-1')).load();
     expect(c?.displayName, isNull);
@@ -172,5 +179,73 @@ void main() {
     await t.pumpAndSettle();
     expect(_ivyGreeting, findsOneWidget);
     expect(find.byKey(const Key('childOfflineIcon')), findsNothing);
+  });
+
+  group('her birthday, on a tablet with no server', () {
+    const FamilyPrincipal mom = FamilyPrincipal(roleName: 'guardian', userId: 'g1');
+    late DateTime clock;
+    late FamilyService family;
+    setUp(() {
+      clock = DateTime(2026, 11, 9, 23);
+      family = FamilyService(MemoryFamilyStore(), clock: () => clock);
+    });
+    Widget home({int age = 7, GrowthRepository? growth, Key? key}) => MaterialApp(
+        home: LiveChildHomeScreen(
+            key: key, baseUrl: 'http://api.test', childId: 'kid-1', httpClient: _Tripwire().client, wearSync: _NoWear(),
+            pushChannel: _NoPush(), localOnly: true, localName: 'Ivy', localAge: age, familyService: family,
+            clock: () => clock, growthRepository: growth));
+    Future<void> op(Map<String, Object?> o) async =>
+        expect((await family.addChange(mom, actorName: 'Mom', yearsOld: 7, op: o, timing: Timing.now.toJson())).ok, isTrue);
+    Future<void> overMidnight(WidgetTester t) async {
+      clock = DateTime(2026, 11, 10, 0, 0, 1);
+      await t.pump(const Duration(hours: 1, seconds: 1));
+      await t.pump();
+      await t.pump();
+    }
+
+    int shownAge(WidgetTester t) => t.widget<ChildHome>(find.byType(ChildHome)).childAge;
+
+    testWidgets('her age moves at midnight even when the birthday line is switched off', (t) async {
+      await family.setBirthDate(mom, '2018-11-10', yearsOld: 7);
+      await op(<String, Object?>{'op': 'set_birthday_visible', 'visible': false});
+      await t.pumpWidget(home());
+      await t.pumpAndSettle();
+      expect(shownAge(t), 7);
+      expect(t.widget<ChildHome>(find.byType(ChildHome)).family!.birthday, isNull, reason: 'nothing is shown to her');
+      await overMidnight(t);
+      expect(shownAge(t), 8);
+      await t.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a held band: no grow page until her home really changes', (t) async {
+      final MemoryGrowthRepository growth = MemoryGrowthRepository();
+      await family.setBirthDate(mom, '2018-11-10', yearsOld: 7);
+      await t.pumpWidget(home(growth: growth));
+      await t.pumpAndSettle();
+      await overMidnight(t);
+      expect(shownAge(t), 8);
+      expect(t.widget<ChildHome>(find.byType(ChildHome)).family!.view.band, 't57', reason: 'a guardian has not released the next home');
+      expect((await growth.load()).mark, isNull);
+      await t.pumpWidget(const SizedBox());
+      await op(<String, Object?>{'op': 'release_band', 'band': 't812'});
+      await t.pumpWidget(home(growth: growth));
+      await t.pumpAndSettle();
+      expect((await growth.load()).mark?.key, 8);
+      await t.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a restart does not put back the age the pairing delivered; a new pairing with another age does count', (t) async {
+      await family.setBirthDate(mom, '2018-11-10', yearsOld: 7);
+      await t.pumpWidget(home(key: const Key('first')));
+      await t.pumpAndSettle();
+      await overMidnight(t);
+      await t.pumpWidget(home(key: const Key('restart')));
+      await t.pumpAndSettle();
+      expect(shownAge(t), 8);
+      await t.pumpWidget(home(key: const Key('paired again'), age: 6));
+      await t.pumpAndSettle();
+      expect((await ProfileCacheRepository(LocalServices.current.area('profile', ownerId: 'kid-1')).load())!.yearsOld, 6);
+      await t.pumpWidget(const SizedBox());
+    });
   });
 }

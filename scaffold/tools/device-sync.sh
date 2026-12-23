@@ -37,9 +37,13 @@ if [ -f "$FCM_DEFINES" ]; then FCM_ARGS=(--dart-define-from-file="$FCM_DEFINES")
 # Developer-only: OLIVE_DEV_FIRST_RUN_PREVIEW=1 builds the guardian shell so it opens the grown-up's first run (Choose
 # your PIN included) over an in-memory store, on a phone that is already set up. Nothing on the phone is read or changed.
 # Off unless asked for; tools/check-dev-first-run.mjs fails CI if any other file passes the define.
+# The guardian id is what makes the app open the dev sign-in (lib/live_boot_plan.dart); the default is seed-dev.mjs's Dad.
+# The first-run preview below must not have it: with an id the app never shows a first run.
+GUARDIAN_ARGS=(--dart-define=OLIVE_GUARDIAN_ID="${OLIVE_GUARDIAN_ID:-aaaaaaaa-0000-4000-8000-000000000002}")
 FIRSTRUN_ARGS=()
 if [ "${OLIVE_DEV_FIRST_RUN_PREVIEW:-}" = 1 ]; then
   FIRSTRUN_ARGS=(--dart-define=OLIVE_DEV_GUARDIAN_FIRST_RUN=true)
+  GUARDIAN_ARGS=()
   echo "first-run preview: the guardian build opens the first run over an in-memory store"
 fi
 
@@ -55,6 +59,8 @@ push() { # $1 serial, $2 apk
   echo "== install $2 -> $1"
   "$ADB" -s "$1" install -r "$OUT/$2.apk" | tail -1
   "$ADB" -s "$1" reverse "tcp:$PORT" "tcp:$PORT" >/dev/null
+  # The dev call room (lib/call_screen.dart devRoomServerBase), used by the watch's "Call Dad".
+  "$ADB" -s "$1" reverse tcp:8787 tcp:8787 >/dev/null
   "$ADB" -s "$1" shell "dumpsys package com.olivebranch.olive_client | grep -m1 lastUpdateTime" | tr -d '\r'
 }
 curl -fsS -m 5 "$URL/readyz" >/dev/null || { echo "server not ready at $URL (GET /readyz)"; exit 1; }
@@ -64,6 +70,6 @@ if [ "$WHICH" = child ] || [ "$WHICH" = both ]; then
 fi
 if [ "$WHICH" = guardian ] || [ "$WHICH" = both ]; then
   [ -n "$FOLD" ] || { echo "set FOLD=<phone serial> (see: adb devices)"; exit 2; }
-  build main_live_guardian guardian --dart-define=OLIVE_DEV_LOGIN=1 ${FIRSTRUN_ARGS[@]+"${FIRSTRUN_ARGS[@]}"}; push "$FOLD" guardian
+  build main_live_guardian guardian --dart-define=OLIVE_DEV_LOGIN=true ${GUARDIAN_ARGS[@]+"${GUARDIAN_ARGS[@]}"} ${FIRSTRUN_ARGS[@]+"${FIRSTRUN_ARGS[@]}"}; push "$FOLD" guardian
 fi
 echo "done. apks in $OUT"

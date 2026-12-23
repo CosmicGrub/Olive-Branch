@@ -59,6 +59,21 @@ void main() {
       expect(find.byKey(const Key('accessTextSizeNote')), findsOneWidget);
     });
 
+    testWidgets('the preview counts the phone\'s own text size, and the app\'s size only once', (t) async {
+      await _size(t, 500);
+      final AccessController c = AccessController(repository: MemoryAccessRepository(const AccessSettings(textSize: AccessTextSize.largest)));
+      await c.load();
+      await t.pumpWidget(MaterialApp(
+        builder: (BuildContext ctx, Widget? child) => MediaQuery(
+            data: MediaQuery.of(ctx).copyWith(textScaler: const TextScaler.linear(1.5)),
+            child: AccessHost(controller: c, loadOnStart: false, child: child!)),
+        home: AccessScreen(childName: 'Ivy', controller: c, childAge: 9),
+      ));
+      await t.pumpAndSettle();
+      expect(t.widget<Text>(find.text('Ivy’s story is ready at bedtime.')).textScaler!.scale(10),
+          closeTo(15 * AccessTextSize.largest.scale, 0.001));
+    });
+
     testWidgets('a save that fails is said', (t) async {
       await _size(t, 500);
       final MemoryAccessRepository repo = MemoryAccessRepository()..failSaves = true;

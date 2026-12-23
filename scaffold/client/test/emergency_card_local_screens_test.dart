@@ -106,6 +106,20 @@ void main() {
       expect(said.single, isNot(contains('Peanuts')));
     });
 
+    testWidgets('a doctor written with only a practice and a phone is shown and read aloud', (t) async {
+      final EmergencyCardService s = EmergencyCardService.memory(clock: () => _t);
+      await s.save(gA, const LocalEmergencyCard(allergies: <String>['Egg'],
+          doctor: EcDoctor(name: '', practice: 'Riverside Surgery', phone: '020 7946 0000')), expectedVersion: 0, byName: 'Claire');
+      final List<String> said = <String>[];
+      await pump(t, EmergencyCardScreen(childName: 'Ivy', localService: s, principal: gA, speak: (String x) async => said.add(x)));
+      expect(find.text('DOCTOR'), findsOneWidget);
+      expect(find.text('Riverside Surgery'), findsOneWidget);
+      expect(find.textContaining('020 7946 0000'), findsOneWidget);
+      await t.tap(find.byKey(const Key('readAloudButton')));
+      await t.pump();
+      expect(said.single, contains('Doctor: Riverside Surgery. Phone: 020 7946 0000.'));
+    });
+
     testWidgets('a child principal gets no local card (guardian only): the preview demo, never her family\'s card', (t) async {
       final EmergencyCardService s = await written();
       await pump(t, EmergencyCardScreen(childName: 'Ivy', localService: s, principal: ivy));
@@ -370,5 +384,22 @@ void main() {
       await t.pumpAndSettle();
       expect(find.byKey(const Key('hospCardAllergies')), findsOneWidget);
     });
+  });
+
+  testWidgets('server unreachable: a change saved to the local card is on the card at once', (t) async {
+    final EmergencyCardService s = await written();
+    await pump(t, EmergencyCardScreen(
+        childName: 'Ivy', baseUrl: 'http://api.test', guardianId: 'ga', childId: 'child-a',
+        httpClient: server(fail: true), localService: s, principal: gA));
+    expect(find.textContaining('Penicillin (rash)'), findsOneWidget);
+    await t.tap(find.byKey(const Key('editLocalCard')));
+    await t.pumpAndSettle();
+    await t.enterText(find.byKey(const Key('cardAllergies')), 'Bee stings');
+    await t.ensureVisible(find.byKey(const Key('saveCard')));
+    await t.tap(find.byKey(const Key('saveCard')));
+    await t.pumpAndSettle();
+    expect(find.textContaining('Bee stings'), findsOneWidget);
+    expect(find.textContaining('Penicillin (rash)'), findsNothing, reason: 'an old allergy list is the dangerous one');
+    expect(find.text("Couldn't reach the server, so this is the card saved on this device."), findsOneWidget);
   });
 }
