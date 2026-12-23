@@ -42,11 +42,17 @@ class GuidedController extends ChangeNotifier {
   bool _paused = false;
   bool _finished = false;
 
+  /// True while a transition's write to [store] has not yet finished. The displayed card's controls call [next],
+  /// [back], [skip], [later] or [pause] again and again on repeated taps; while one of those is still saving, every
+  /// later call is dropped so the same card can only advance once, no matter how it is tapped.
+  bool _busy = false;
+
   GuidedProgress get progress => _progress;
   int get index => _index;
   GuidedEntry get current => steps[_index];
   bool get paused => _paused;
   bool get finished => _finished;
+  bool get busy => _busy;
   bool get isFirst => _index == 0;
   bool get isLast => _index == steps.length - 1;
 
@@ -71,24 +77,37 @@ class GuidedController extends ChangeNotifier {
   }
 
   Future<void> _go(int i) async {
+    _busy = true;
     _index = i.clamp(0, steps.length - 1);
     _paused = false;
-    await _persist();
+    try {
+      await _persist();
+    } finally {
+      _busy = false;
+    }
     notifyListeners();
   }
 
   Future<void> start() async {
-    await _persist();
+    if (_busy) return;
+    _busy = true;
+    try {
+      await _persist();
+    } finally {
+      _busy = false;
+    }
     notifyListeners();
   }
 
   Future<void> next() async {
+    if (_busy) return;
     if (isLast) return finish();
     await _go(_index + 1);
   }
 
   Future<void> back() async {
-    if (canBack) await _go(_index - 1);
+    if (_busy || !canBack) return;
+    await _go(_index - 1);
   }
 
   /// The index of the first step after the current PART (a different phase). For a tour stop: past the whole tour.
@@ -102,12 +121,12 @@ class GuidedController extends ChangeNotifier {
   }
 
   Future<void> skip() async {
-    if (!canSkip) return;
+    if (_busy || !canSkip) return;
     await _go(_afterPart());
   }
 
   Future<void> later() async {
-    if (!canLater) return;
+    if (_busy || !canLater) return;
     if (current.kind == GuidedKind.form) return pause();
     if (half == GuidedHalf.adult && current.phase.isNotEmpty && !_progress.deferred.contains(current.phase)) {
       _progress = _progress.copyWith(deferred: <String>[..._progress.deferred, current.phase]);
@@ -116,8 +135,14 @@ class GuidedController extends ChangeNotifier {
   }
 
   Future<void> pause() async {
+    if (_busy) return;
+    _busy = true;
     _paused = true;
-    await _persist();
+    try {
+      await _persist();
+    } finally {
+      _busy = false;
+    }
     notifyListeners();
   }
 
@@ -127,6 +152,8 @@ class GuidedController extends ChangeNotifier {
   }
 
   Future<void> finish() async {
+    if (_busy) return;
+    _busy = true;
     _finished = true;
     if (half == GuidedHalf.adult) {
       _progress = _progress.copyWith(adultDone: true, adultStep: mini ? _progress.adultStep : current.id);
@@ -134,7 +161,11 @@ class GuidedController extends ChangeNotifier {
       _progress = _progress.copyWith(child: ChildWelcomeState.done, childStep: current.id);
     }
     _progress = _progress.copyWith(seenVersion: scriptVersion);
-    await store.save(_progress);
+    try {
+      await store.save(_progress);
+    } finally {
+      _busy = false;
+    }
     notifyListeners();
   }
 
