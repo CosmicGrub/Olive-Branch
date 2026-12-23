@@ -369,13 +369,34 @@ const unquote = (p) => {
   if (s.startsWith('"') && s.endsWith('"')) s = s.slice(1, -1).replace(/\\"/g, '"').replace(/\\\\/g, '\\');
   return s;
 };
+/**
+ * The destination path named by a `diff --git a/P b/P` header, or null. Renames are off in this CLI, so both
+ * halves name the same path; that is what makes a path with spaces unambiguous.
+ */
+function gitHeaderPath(raw) {
+  const rest = raw.slice('diff --git '.length).replace(/\r$/, '');
+  const quoted = / ("(?:[^"\\]|\\.)*")$/.exec(rest);
+  if (quoted) return unquote(quoted[1]).replace(/^b\//, '');
+  const mid = (rest.length - 1) / 2, left = rest.slice(0, mid), right = rest.slice(mid + 1);
+  if (Number.isInteger(mid) && rest[mid] === ' ') {
+    if (left === right) return right; // diff.noprefix
+    if (left[1] === '/' && right[1] === '/' && left.slice(2) === right.slice(2)) return right.slice(2);
+  }
+  const i = rest.lastIndexOf(' b/'); // a rename in a diff from --stdin
+  return i >= 0 ? rest.slice(i + 3) : null;
+}
 /** Parse a unified diff into [{file, line, text}] added lines + [{file}] touched paths. */
 export function parseAddedLines(diff) {
   const added = [], paths = [];
   let file = null, ln = 0;
+  // The path from the `diff --git` header, kept until a `+++` line names it: a binary patch and an empty new
+  // file have no `+++` line at all, and the sensitive-file rule must still see them.
+  let pending = null;
+  const flush = () => { if (pending !== null) paths.push(pending); pending = null; };
   for (const raw of String(diff).split('\n')) {
-    if (raw.startsWith('diff --git ')) { file = null; continue; }
+    if (raw.startsWith('diff --git ')) { flush(); file = null; pending = gitHeaderPath(raw); continue; }
     if (raw.startsWith('+++ ')) {
+      pending = null;
       const p = unquote(raw.slice(4));
       if (p === '/dev/null') { file = null; continue; }
       file = p.replace(/^b\//, '');
@@ -385,7 +406,9 @@ export function parseAddedLines(diff) {
     if (raw.startsWith('--- ') || raw.startsWith('index ') || raw.startsWith('new file') ||
         raw.startsWith('deleted file') || raw.startsWith('similarity') || raw.startsWith('rename ') ||
         raw.startsWith('old mode') || raw.startsWith('new mode') || raw.startsWith('Binary files')) {
+      if (raw.startsWith('deleted file')) pending = null;
       if (raw.startsWith('Binary files') && file === null) {
+        pending = null;
         const m = /^Binary files .* and (.+) differ$/.exec(raw);
         if (m && m[1] !== '/dev/null') paths.push(unquote(m[1]).replace(/^b\//, ''));
       }
@@ -398,6 +421,7 @@ export function parseAddedLines(diff) {
     else if (raw.startsWith(' ')) ln++;
     // '-' lines and '\ No newline' do not advance the new-file line counter
   }
+  flush();
   return { added, paths };
 }
 
