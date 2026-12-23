@@ -190,6 +190,9 @@ class _LiveChildHomeScreenState extends State<LiveChildHomeScreen> {
   // end of the catalogue so a young child never meets an older child's games
   // or screens — the age gate must never fail open.
   static const int _failClosedAge = 5;
+  // A tablet with no server that was never told an age: the youngest age Olive supports, so it opens the 3 to 4 home
+  // and none of the older ones' games. Nothing later corrects it there until a grown-up connects it again.
+  static const int _unknownLocalAge = 3;
   int _childAge = _failClosedAge;
   // C-10: today's real day parts in HER zone, from GET /now's `dayParts`.
   List<DayPartLite> _dayParts = const <DayPartLite>[];
@@ -316,7 +319,7 @@ class _LiveChildHomeScreenState extends State<LiveChildHomeScreen> {
     final int? knownAge = (cached?.ageLocked ?? false)
         ? (cached?.yearsOld ?? widget.localAge)
         : sameAsBefore ? (cached?.yearsOld ?? widget.localAge) : (widget.localAge ?? cached?.yearsOld);
-    final int age = knownAge ?? _failClosedAge;
+    final int age = knownAge ?? _unknownLocalAge;
     try {
       family = await (widget.familyService ?? localFamilyService).childSnapshot(
           FamilyPrincipal(roleName: 'child', childId: widget.childId),

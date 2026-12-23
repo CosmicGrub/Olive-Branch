@@ -105,6 +105,9 @@ void main() {
     expect(find.byType(Scaffold), findsWidgets);
     expect(net.requests, isEmpty);
     _noChildErrorAnywhere(t);
+    // Nobody knows how old she is, so she gets the youngest home, not the 5 to 7 one.
+    expect(t.widget<ChildHome>(find.byType(ChildHome)).childAge, 3);
+    expect(t.widget<ChildHome>(find.byType(ChildHome)).family?.view.band, 't34');
     // The stand-in name and the fail-closed age are not written down as if they were hers.
     final ProfileCache? c = await ProfileCacheRepository(LocalServices.current.area('profile', ownerId: 'kid-1')).load();
     expect(c?.displayName, isNull);
