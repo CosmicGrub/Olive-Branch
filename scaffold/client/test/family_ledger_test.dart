@@ -328,6 +328,31 @@ void main() {
       expect(s.voided.values.single, 'device-key-claimed-by-an-earlier-entry');
     });
 
+    test('an earlier addition that was refused, or lapsed, does not hold on to the device key', () async {
+      for (final bool refused in <bool>[true, false]) {
+        final Fam f = await Fam.found(mom);
+        await f.welcomeParent(mom, dad, others: <P>[]);
+        f.clock += 4 * day;
+        final List<Uint8List> head = (await f.state()).heads;
+        final int exp = f.clock + 60000 + 7 * day;
+        if (refused) {
+          await f.vote(kid, await f.add(mom, EntryType.deviceAdd, f.childBody(kid, childId: 'a'), prev: head), 'no');
+        } else {
+          await f.add(mom, EntryType.memberAdd, f.memberBody(kid, electors: <P>[mom, dad], name: 'Eve', exp: exp), prev: head);
+        }
+        // Dad's phone writes something else first, so his entry is the later one whatever the two hash to.
+        final LedgerEntry x = await f.add(dad, EntryType.deviceAdd, f.childBody(stranger, childId: 'c'), prev: head);
+        final LedgerEntry b = await f.add(dad, EntryType.deviceAdd, f.childBody(kid, childId: 'b'), prev: <List<int>>[x.hash]);
+        await f.vote(kid, b, 'yes');
+        if (!refused) {
+          expect((await f.state(exp - 1)).voided.length, 1, reason: 'while it is still waiting, it keeps the key');
+        }
+        final LedgerState s = await f.state(exp + day);
+        expect(s.voided, isEmpty, reason: refused ? 'refused' : 'lapsed');
+        expect(s.deviceFor(kid.key.publicKey)?.childId, 'b');
+      }
+    });
+
     test('whatever a voided entry made possible is void too: a person it added cannot act', () async {
       final Fam f = await Fam.found(mom);
       await f.welcomeParent(mom, dad, others: <P>[]);

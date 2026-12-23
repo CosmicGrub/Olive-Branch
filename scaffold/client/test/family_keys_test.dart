@@ -178,6 +178,16 @@ void main() {
       expect(ring.fkEpochs, isEmpty);
     });
 
+    test('a rotation refused for its grown-ups\' key takes neither key', () async {
+      final (_, LedgerState s) = await family();
+      final RotationPlan plan = await planKeyRotation(s, random: Random(9));
+      final Map<String, Object?> lie = <String, Object?>{...plan.body, 'gkc': Uint8List(32)};
+      final FamilyKeyring ring = FamilyKeyring(guardianDevice: true);
+      expect(await openKeyRotation(fid: s.fid!, body: lie, device: mom.key, agreement: mom.agree, ring: ring), isFalse);
+      expect(ring.fkEpochs, isEmpty);
+      expect(ring.gkEpochs, isEmpty);
+    });
+
     test('a legacy tablet with no agreement key yet is left out until it upgrades', () async {
       final Fam f = await Fam.found(mom, legacyFids: <String>['local-x']);
       await f.add(mom, EntryType.deviceAdd, f.childBody(kid, legacy: true, bare: true));

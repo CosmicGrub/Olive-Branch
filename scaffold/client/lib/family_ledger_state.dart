@@ -900,6 +900,15 @@ class _Reducer {
   // Removal beats a concurrent add
   // ------------------------------------------------------------------------------------------------------------
 
+  /// A proposal that can no longer take effect: void, refused, or its time ran out before every yes was in. One that is
+  /// still waiting is NOT over, so a key it names stays spoken for and never moves from one entry to another later.
+  bool _isOver(_Node n) {
+    final _Gate? g = n.gate;
+    if (n.voided) return true;
+    if (g == null) return false;
+    return g.declined || (g.exp != null && now >= g.exp! && _activation(n, now) == null);
+  }
+
   void _markVoids() {
     final List<_Node> good = <_Node>[for (final _Node n in order) if (n.reject == null) n];
     final Set<String> cancelled = <String>{
@@ -965,6 +974,7 @@ class _Reducer {
         final String kh = hexOf(DeviceRecord.fromValue(n.e.body['dev'])!.key);
         for (final _Node o in adders[kh] ?? const <_Node>[]) {
           if (identical(o, n) || o.topo > n.topo || n.anc.contains(o.h) || o.anc.contains(n.h)) continue;
+          if (_isOver(o)) continue; // turned down, or never answered in time: it keeps nothing
           n.voided = true;
           n.voidReason = 'device-key-claimed-by-an-earlier-entry';
           break;

@@ -224,14 +224,16 @@ Future<bool> openKeyRotation({
     final Uint8List? fk = await unwrapKey(
         fid: fid, epoch: epoch, kind: 'fk', ownDeviceKey: device.publicKey, agreement: agreement, wrapped: m['fk']! as Uint8List);
     if (fk == null || !bytesEqual(await keyCommit('fk', fid, epoch, fk), body['fkc']! as Uint8List)) return false;
-    ring.putFk(epoch, fk);
+    // Both keys are checked before either is taken: a refused rotation leaves the ring as it was.
     final Object? gw = m['gk'];
+    Uint8List? gk;
     if (gw != null && ring.guardianDevice) {
-      final Uint8List? gk = await unwrapKey(
+      gk = await unwrapKey(
           fid: fid, epoch: epoch, kind: 'gk', ownDeviceKey: device.publicKey, agreement: agreement, wrapped: gw as Uint8List);
       if (gk == null || !bytesEqual(await keyCommit('gk', fid, epoch, gk), body['gkc']! as Uint8List)) return false;
-      ring.putGk(epoch, gk);
     }
+    ring.putFk(epoch, fk);
+    if (gk != null) ring.putGk(epoch, gk);
     return true;
   }
   return false; // nothing was addressed to this device: it gets nothing
