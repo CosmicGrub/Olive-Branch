@@ -457,7 +457,7 @@ void main() {
     });
 
     testWidgets('Games sub-groups into exactly "Games" and "More games", and every one of '
-        'the 21 games (12 catalogue + 8 hub + Find the thing) appears exactly once',
+        'the 24 games (12 catalogue + 8 hub + 3 on her own + Find the thing) appears exactly once',
         (tester) async {
       await useTallSurface(tester);
       await pump(tester, client: stubClient());
@@ -484,6 +484,11 @@ void main() {
         await tester.ensureVisible(find.byKey(Key('visible_game:$key')));
         expect(find.byKey(Key('visible_game:$key')), findsOneWidget, reason: key);
       }
+      for (final key in game_catalogue.soloGameMinAge.keys) {
+        await tester.ensureVisible(find.byKey(Key('visible_game:$key')));
+        expect(find.byKey(Key('visible_game:$key')), findsOneWidget, reason: key);
+      }
+      expect(find.text('Memory pairs'), findsOneWidget);
       await tester.ensureVisible(find.byKey(const Key('visible_game:findthing')));
       expect(find.byKey(const Key('visible_game:findthing')), findsOneWidget);
     });
@@ -530,6 +535,10 @@ void main() {
         expect(find.byKey(Key('pacing_game:${g.kind.name}')), findsOneWidget, reason: g.kind.name);
       }
       for (final key in game_catalogue.hubGameMinAge.keys) {
+        await tester.ensureVisible(find.byKey(Key('pacing_game:$key')));
+        expect(find.byKey(Key('pacing_game:$key')), findsOneWidget, reason: key);
+      }
+      for (final key in game_catalogue.soloGameMinAge.keys) {
         await tester.ensureVisible(find.byKey(Key('pacing_game:$key')));
         expect(find.byKey(Key('pacing_game:$key')), findsOneWidget, reason: key);
       }
