@@ -234,7 +234,7 @@ double expectedPosition(TickMsg tick, double nowMs, double offsetMs) {
   return tick.pos + tick.rate * elapsedS;
 }
 
-enum FollowerKind { none, pause, rate, seek }
+enum FollowerKind { none, pause, play, rate, seek }
 
 class FollowerAction {
   const FollowerAction(this.kind, {this.rate, this.to});
@@ -243,12 +243,17 @@ class FollowerAction {
 }
 
 /// One follower decision. A tick older than [tickStaleMs] is not steered by.
+/// Rates are relative to the leader's. [localPaused] and [localRate] are what
+/// the follower's own player is doing: with them a paused player is told to play
+/// again, and an aligned one is put back on the leader's rate.
 FollowerAction followerStep({
   required TickMsg? tick,
   required double receivedAtMs,
   required double nowMs,
   required double localPos,
   required double offsetMs,
+  bool localPaused = false,
+  double? localRate,
   CorrectCfg cfg = const CorrectCfg(),
 }) {
   if (tick == null) return const FollowerAction(FollowerKind.none);
@@ -259,14 +264,17 @@ FollowerAction followerStep({
         : const FollowerAction(FollowerKind.pause);
   }
   final expected = expectedPosition(tick, nowMs, offsetMs);
+  if (localPaused) return FollowerAction(FollowerKind.play, to: expected, rate: tick.rate);
   final c = correct(localPos - expected, cfg);
   switch (c.action) {
     case CorrectionAction.seek:
       return FollowerAction(FollowerKind.seek, to: expected);
     case CorrectionAction.rate:
-      return FollowerAction(FollowerKind.rate, rate: c.rate);
+      return FollowerAction(FollowerKind.rate, rate: tick.rate * c.rate!);
     case CorrectionAction.none:
-      return const FollowerAction(FollowerKind.none);
+      return localRate != null && localRate != tick.rate
+          ? FollowerAction(FollowerKind.rate, rate: tick.rate)
+          : const FollowerAction(FollowerKind.none);
   }
 }
 

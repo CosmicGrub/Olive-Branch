@@ -113,6 +113,13 @@ export function generate() {
     { tick: t50, receivedAtMs: 1000, nowMs: 1000 + 12000 + 1, localPos: 0, offsetMs: 0 },
     { tick: t50, receivedAtMs: 1000, nowMs: 1000 + 12000, localPos: 0, offsetMs: 0 },
     { tick: t50, receivedAtMs: 1000, nowMs: 3000, localPos: 52, offsetMs: 500 },
+    // A leader at another speed: nudged around that speed, and put back on it once aligned.
+    { tick: { ...t50, rate: 2 }, receivedAtMs: 1000, nowMs: 1000, localPos: 51.5, offsetMs: 0, localRate: 2 },
+    { tick: { ...t50, rate: 2 }, receivedAtMs: 1000, nowMs: 1000, localPos: 52, offsetMs: 0, localRate: 2.1 },
+    { tick: { ...t50, rate: 2 }, receivedAtMs: 1000, nowMs: 1000, localPos: 52, offsetMs: 0, localRate: 2 },
+    // The leader pressed play: a paused player is started again, where the leader is.
+    { tick: t50, receivedAtMs: 1000, nowMs: 1000, localPos: 51, offsetMs: 0, localPaused: true, localRate: 1 },
+    { tick: { ...t50, paused: true }, receivedAtMs: 1000, nowMs: 1000, localPos: 50, offsetMs: 0, localPaused: true, localRate: 1 },
   ];
   out.followerStep = steps.map((a) => ({ args: a, expect: followerStep(a) }));
 
