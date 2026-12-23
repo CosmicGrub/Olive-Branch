@@ -14,8 +14,9 @@
  * silently no-op'ing.
  */
 import { generateKeyPairSync, verify as cryptoVerify } from 'node:crypto';
+import { createServer } from 'node:http2';
 import {
-  sendApns, toApnsRequestBody, _resetApnsTokenCacheForTests,
+  sendApns, openApnsSession, toApnsRequestBody, _resetApnsTokenCacheForTests,
   APNS_HOST_PRODUCTION, APNS_HOST_SANDBOX,
 } from '../src/apns.mjs';
 
@@ -289,6 +290,33 @@ function fakeHttp2Erroring(mode) {
     streamErrCaught?.code, 'apns_stream_failed');
   check('E cleanup', 'a stream-level error CLOSES the session (no socket leak)',
     streamErr.isClosed(), 'true');
+}
+
+// F · a provider that accepts the connection and never answers must not hold the caller (a real HTTP/2 server)
+{
+  const hole = createServer();
+  let open = 0;
+  hole.on('session', (s) => { open++; s.on('error', () => {}); s.on('close', () => { open--; }); });
+  hole.on('stream', (s) => { s.on('error', () => {}); /* never answers */ });
+  await new Promise((r) => hole.listen(0, '127.0.0.1', r));
+  const host = `http://127.0.0.1:${hole.address().port}`;
+  const outcome = async (opts) => {
+    let to;
+    const res = await Promise.race([
+      sendApns(MSG_PAYLOAD, { now: 1, timeoutMs: 150, ...opts }).then(() => 'sent', (e) => e.code),
+      new Promise((r) => { to = setTimeout(() => r('still waiting'), 3000); }),
+    ]);
+    clearTimeout(to);
+    return res;
+  };
+  const gone = async () => { for (let i = 0; i < 100 && open; i++) await new Promise((r) => setTimeout(r, 20)); return open; };
+  check('F deadline', 'a silent APNs ends in apns_timeout', await outcome({ host }), 'apns_timeout');
+  check('F deadline', 'and its own session is torn down, not left waiting for the stuck stream', await gone(), 0);
+  const shared = openApnsSession({ host });
+  check('F deadline', 'on a shared session it ends in apns_timeout too', await outcome({ session: shared.session }), 'apns_timeout');
+  shared.close();
+  check('F deadline', 'and the opener can still close that session', await gone(), 0);
+  hole.close();
 }
 
 for (const k of ['APNS_KEY_P8', 'APNS_KEY_ID', 'APNS_TEAM_ID', 'APNS_TOPIC']) delete process.env[k];
