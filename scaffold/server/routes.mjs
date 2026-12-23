@@ -3122,7 +3122,7 @@ export function registerRoutes(api, pool, storage = defaultMediaStorage, opts = 
           callLog: result.callLog,
           // S-D13 -- the self-describing v2 bundle: roster (id -> name/role),
           // fault report, custody order history, expense ledger + history,
-          // exchange logs, doses, care notes. \`bundleHash\` is the SHA-256 of
+          // exchange logs, doses. Never care notes (§12.5). \`bundleHash\` is the SHA-256 of
           // its CANONICAL JSON (ledger.ts canonicalJson), reproducible from
           // this object alone with verifyCertifiedBundle(). A broken message
           // chain is exported WITH faultReport instead of being refused.

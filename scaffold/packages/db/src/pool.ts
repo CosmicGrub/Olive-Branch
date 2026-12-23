@@ -2927,7 +2927,7 @@ export type CertifiedExportResult =
       /**
        * S-D13 -- the self-describing v2 bundle (roster, fault report, custody
        * order history, expense ledger and its history, exchange logs, doses,
-       * care notes, plus chain/attestation/callLog above) and its hash.
+       * plus chain/attestation/callLog above) and its hash.
        * `bundleHash` is the SHA-256 of canonicalJson(bundle): a third party
        * reproduces it from the file alone (ledger.ts verifyCertifiedBundle).
        * A broken message chain no longer refuses the export -- it is exported
@@ -4307,8 +4307,8 @@ export async function certifiedExportBundleFor(
       `SELECT to_jsonb(d) || jsonb_build_object('medication_name', m.name, 'medication_dose', m.dose) AS j
          FROM medication_dose d JOIN medication m ON m.id = d.medication_id
         WHERE d.child_id = $1 ORDER BY d.administered_at, d.id`);
-    const careNotes = await section(
-      `SELECT to_jsonb(t) AS j FROM care_note t WHERE child_id = $1 ORDER BY created_at, id`);
+    // Care notes are deliberately NOT read here: §12.5 promises whoever writes one that it never enters the
+    // court log (guardian.ts files them inCourtLog: false).
 
     const attestation = certify(chain, childId, now.toISOString());
 
@@ -4317,7 +4317,7 @@ export async function certifiedExportBundleFor(
     const seen = new Set<string>([requestedBy, ...chain.map(e => e.authorId)]);
     const uuid = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
     for (const sec of [callLog, custodyOrders, expenses, expenseEvents, exchangeArrivals,
-                       exchangeRunningLate, doses, careNotes]) {
+                       exchangeRunningLate, doses]) {
       for (const m of JSON.stringify(sec).matchAll(uuid)) seen.add(m[0].toLowerCase());
     }
     const rosterRows = await q(
@@ -4336,7 +4336,7 @@ export async function certifiedExportBundleFor(
     const bundle: CertifiedBundle = {
       v: 2, childId, generatedAt: now.toISOString(), requestedBy, roster, chain, attestation,
       faultReport, callLog, custodyOrders, expenses, expenseEvents, exchangeArrivals,
-      exchangeRunningLate, doses, careNotes,
+      exchangeRunningLate, doses,
     };
     // SHA-256 over the CANONICAL serialisation (sorted keys, stable numbers):
     // reproducible by a third party from the file alone. JSON.stringify of the

@@ -601,7 +601,9 @@ const chain = await seedFamily();
   check('G v2 bundle', 'exchange running-late log is included', b?.exchangeRunningLate.map(a => a.eta_minutes).join(','), '15');
   check('G v2 bundle', 'doses are included with the medication named',
     JSON.stringify(b?.doses.map(d => [d.medication_name, d.slot, d.by_user_id])), JSON.stringify([['Methylphenidate', 'morning', MOM]]));
-  check('G v2 bundle', 'care notes are included', b?.careNotes.length, 1);
+  check('G v2 bundle', 'the care note exists but is NOT in the bundle, under any name (§12.5: never in the court log)',
+    `${(await admin.query(`SELECT count(*)::int AS n FROM care_note WHERE child_id = $1`, [IVY])).rows[0].n}|${'careNotes' in (b ?? {})}|${JSON.stringify(b).includes('slept well')}`,
+    '1|false|false');
   check('G v2 bundle', 'the legacy top-level fields still equal the bundle (existing clients keep working)',
     JSON.stringify(r.chain) === JSON.stringify(b?.chain) && r.attestation === b?.attestation, true);
 

@@ -387,7 +387,7 @@ const chainOf=(n)=>{let c=[];for(let i=0;i<n;i++)
     return {v:2,childId:CH,generatedAt:'2026-02-01T00:00:00.000Z',requestedBy:U1,
       roster:[{id:U1,name:'Dad',role:'guardian'},{id:U2,name:'Mom',role:'guardian'}],
       chain:ch,attestation:att,faultReport:{chainVerified:v.ok,faults:v.ok?[]:v.faults},
-      callLog:[],custodyOrders:[],expenses:[],expenseEvents:[],exchangeArrivals:[],exchangeRunningLate:[],doses:[],careNotes:[]};};
+      callLog:[],custodyOrders:[],expenses:[],expenseEvents:[],exchangeArrivals:[],exchangeRunningLate:[],doses:[]};};
   const good=mk(chain); const goodHash=bundleHashOf(good);
   check('S bundle','a consistent bundle verifies against its own hash', verifyCertifiedBundle(good,goodHash).ok, true);
   check('S bundle','and reports the chain intact', verifyCertifiedBundle(good,goodHash).chainIntact, true);
