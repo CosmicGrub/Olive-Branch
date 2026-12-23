@@ -25,7 +25,7 @@ import { join, dirname } from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { resolveUpdatesConfig, createUpdateHosting, apkNamesInManifest, parseRange,
-  MAX_MANIFEST_BYTES, MAX_SIGNATURE_BYTES, DEFAULT_MAX_APK_MIB, UPDATE_ROUTES }
+  MAX_MANIFEST_BYTES, MAX_SIGNATURE_BYTES, DEFAULT_MAX_APK_MIB, DEFAULT_MEDIA_STORAGE_ROOT, UPDATE_ROUTES }
   from '../update_hosting.mjs';
 
 let pass = 0, fail = 0; const rows = [];
@@ -116,6 +116,17 @@ function host(opts = {}) {
   check('A config', 'a directory that does not exist yet is a WARNING, still enabled', `${missing.enabled}|${missing.problems.length}|${missing.warnings.length}`, 'true|0|1');
   const aFile = await resolveUpdatesConfig({ UPDATES_DIR: join(root, 'notes.txt') });
   check('A config', 'UPDATES_DIR pointing at a file is a boot problem', `${aFile.enabled}|${aFile.problems.length}`, 'false|1');
+  const unsetMedia = await resolveUpdatesConfig({ UPDATES_DIR: DEFAULT_MEDIA_STORAGE_ROOT });
+  check('A config', 'MEDIA_STORAGE_ROOT unset still isolates against its own default root', unsetMedia.problems.length, 1);
+  let canLinkA = true;
+  try { symlinkSync(root, join(outside, 'updates-via-link')); } catch { canLinkA = false; }
+  if (canLinkA) {
+    const viaSymlink = await resolveUpdatesConfig({ UPDATES_DIR: join(outside, 'updates-via-link'), MEDIA_STORAGE_ROOT: root });
+    check('A config', 'UPDATES_DIR a symlink pointing AT MEDIA_STORAGE_ROOT is refused (canonical, not lexical, compare)', viaSymlink.problems.length, 1);
+    rmSync(join(outside, 'updates-via-link'), { force: true });
+  } else {
+    console.log('SKIPPED an A-config symlink check: this OS account cannot create symbolic links (runs on CI)');
+  }
 }
 
 // ===========================================================================
@@ -167,7 +178,7 @@ const port = await h.listen();
   check('C serve', 'manifest: the exact bytes on disk (the signature is over them; never re-serialised)', m.body.equals(MANIFEST), true);
   check('C serve', 'manifest: JSON content type', m.headers['content-type'], 'application/json; charset=utf-8');
   check('C serve', 'manifest: nosniff, public, revalidate every time', `${m.headers['x-content-type-options']}|${m.headers['cache-control']}`, 'nosniff|public, no-cache');
-  check('C serve', 'manifest: strong ETag, Last-Modified, content-length', `${/^"[0-9a-f]+-[0-9a-f]+"$/.test(m.headers.etag)}|${!!m.headers['last-modified']}|${m.headers['content-length']}`, `true|true|${MANIFEST.length}`);
+  check('C serve', 'manifest: strong ETag, Last-Modified, content-length', `${/^"[0-9a-f]{64}"$/.test(m.headers.etag)}|${!!m.headers['last-modified']}|${m.headers['content-length']}`, `true|true|${MANIFEST.length}`);
   check('C serve', 'manifest: no Set-Cookie, no CORS, no range support advertised', `${m.headers['set-cookie']}|${m.headers['access-control-allow-origin']}|${m.headers['accept-ranges']}`, 'undefined|undefined|none');
 
   const mh = await get(port, '/updates/manifest.json', { method: 'HEAD' });

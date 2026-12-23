@@ -54,11 +54,18 @@
 //     is cut. 429 + Retry-After, before any disk access.
 
 import { createReadStream } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { open, lstat, realpath, stat } from 'node:fs/promises';
 import { constants as fsc } from 'node:fs';
-import { join, sep, isAbsolute, resolve as pathResolve } from 'node:path';
+import { join, sep, dirname, isAbsolute, resolve as pathResolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { pipeline } from 'node:stream';
 import { TokenBuckets, InFlightLimiter } from './rate_limit.mjs';
+
+/** routes.mjs's own default (same `scaffold/data/media`, resolved the identical way, from a
+ * file in this same directory) — duplicated rather than imported so this module does not pull
+ * in routes.mjs's whole dependency graph (db, webauthn, …) just to read one default path. */
+export const DEFAULT_MEDIA_STORAGE_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', 'data', 'media');
 
 export const MANIFEST_NAME = 'manifest.json';
 export const SIGNATURE_NAME = 'manifest.json.sig';
@@ -82,7 +89,8 @@ function posNum(raw, fallback) {
 }
 
 /**
- * Reads UPDATES_DIR and friends. Pure but for one lstat of the directory.
+ * Reads UPDATES_DIR and friends. Pure but for a handful of filesystem reads (the directory's own
+ * stat, and a realpath of it and of the effective media root to catch a symlinked escape).
  *   UPDATES_DIR            absolute directory holding manifest.json, its .sig and the APKs.
  *                          Unset/empty = feature off.
  *   UPDATES_MAX_APK_MIB    largest APK served (default 512, the app refuses anything over 500).
@@ -108,10 +116,20 @@ export async function resolveUpdatesConfig(env = process.env, { statFn = stat } 
     problems.push('UPDATES_DIR must not be a filesystem root');
     return { enabled: false, dir: null, problems, warnings };
   }
-  const media = (env.MEDIA_STORAGE_ROOT ?? '').trim();
-  if (media && isAbsolute(media)) {
-    const m = pathResolve(media);
-    if (m === dir || m.startsWith(dir + sep) || dir.startsWith(m + sep)) {
+  const mediaRaw = (env.MEDIA_STORAGE_ROOT ?? '').trim();
+  // routes.mjs falls back to DEFAULT_MEDIA_STORAGE_ROOT when the env var is unset, so this check
+  // must too, or an operator who simply never set MEDIA_STORAGE_ROOT gets no isolation check at
+  // all even though a real, private media root is still in effect.
+  const mediaRoot = mediaRaw ? (isAbsolute(mediaRaw) ? pathResolve(mediaRaw) : null) : DEFAULT_MEDIA_STORAGE_ROOT;
+  if (mediaRoot) {
+    // Compared by REALPATH, not lexically: UPDATES_DIR (or MEDIA_STORAGE_ROOT) can itself be a
+    // symlink, and a lexical compare of the two configured strings would wrongly accept, say,
+    // UPDATES_DIR pointing straight at the media root through a link.
+    const [realDir, realMedia] = await Promise.all([
+      realpath(dir).catch(() => dir),
+      realpath(mediaRoot).catch(() => mediaRoot),
+    ]);
+    if (realMedia === realDir || realMedia.startsWith(realDir + sep) || realDir.startsWith(realMedia + sep)) {
       problems.push('UPDATES_DIR must not be, contain or sit inside MEDIA_STORAGE_ROOT (that is private family data)');
     }
   }
@@ -184,6 +202,10 @@ export function parseRange(header, size) {
 }
 
 const etagOf = (st) => `"${st.size.toString(16)}-${Math.floor(st.mtimeMs).toString(16)}"`;
+/** A strong validator derived from the bytes themselves, for files small enough to hold in memory
+ * (the manifest) where a size+mtime identity is not enough: an atomic, timestamp-preserving
+ * replace can leave two different manifests with the same size and mtime. */
+const contentEtagOf = (buf) => `"${createHash('sha256').update(buf).digest('hex')}"`;
 const httpDate = (ms) => new Date(Math.floor(ms / 1000) * 1000).toUTCString();
 
 function etagMatches(headerValue, etag) {
@@ -264,7 +286,7 @@ export function createUpdateHosting({ dir, maxApkBytes = DEFAULT_MAX_APK_MIB * 1
     let parsed;
     try { parsed = JSON.parse(body.toString('utf8')); } catch { return { state: 'invalid' }; }
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return { state: 'invalid' };
-    manifestCache = { key, body, etag: etagOf(f.st), lastModified: httpDate(f.st.mtimeMs),
+    manifestCache = { key, body, etag: contentEtagOf(body), lastModified: httpDate(f.st.mtimeMs),
       mtimeMs: Math.floor(f.st.mtimeMs / 1000) * 1000, names: apkNamesInManifest(parsed) };
     return { state: 'ok', ...manifestCache };
   }
