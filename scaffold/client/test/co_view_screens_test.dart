@@ -58,6 +58,15 @@ void main() {
       expect(t.getSize(find.byKey(const Key('coViewNotNow'))).height, greaterThanOrEqualTo(64));
     });
 
+    testWidgets('the words on the filled Join button take the button\'s own ink', (t) async {
+      final r = Rig();
+      await t.pumpWidget(wrap(CoViewChildScreen(follower: r.follower)));
+      r.leader.start();
+      await t.pump();
+      final BuildContext c = t.element(find.text('Join'));
+      expect(t.widget<Text>(find.text('Join')).style!.color, Theme.of(c).colorScheme.onPrimary);
+    });
+
     testWidgets('the guardian is named the way she names him', (t) async {
       final r = Rig();
       await t.pumpWidget(wrap(CoViewChildScreen(follower: r.follower, guardianName: 'Nana')));
@@ -334,6 +343,22 @@ void main() {
       await t.pump();
       expect(r.leader.limitMin, 135);
       expect((t.widget<Text>(find.byKey(const Key('coViewLine')))).data, 'Saved.');
+    });
+
+    testWidgets('after a save the next change is measured from what was saved, and "Saved." goes away', (t) async {
+      final r = Rig();
+      await t.pumpWidget(wrap(Scaffold(body: CoViewAllowanceSheet(currentMin: 120, onSave: r.leader.setAllowance))));
+      await t.tap(find.byKey(const Key('coViewChip180')));
+      await t.pump();
+      await t.tap(find.byKey(const Key('coViewSave')));
+      await t.pump();
+      expect(t.widget<FilledButton>(find.byKey(const Key('coViewSave'))).onPressed, isNull, reason: 'nothing left to save');
+      await t.tap(find.byKey(const Key('coViewChip120')));
+      await t.pump();
+      expect((t.widget<Text>(find.byKey(const Key('coViewLine')))).data, 'Takes effect right away. The other guardian is not asked.');
+      await t.tap(find.byKey(const Key('coViewSave')));
+      await t.pump();
+      expect(r.leader.limitMin, 120, reason: 'back to where it started is a real change');
     });
 
     testWidgets('Off is a real choice and reads as Off', (t) async {

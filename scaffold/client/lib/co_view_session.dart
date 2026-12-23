@@ -112,17 +112,22 @@ class CoViewLeader extends ChangeNotifier {
 
   int _next() => ++_seq;
   void _send(CoViewMsg m) => _transport.send(m);
+  void _tick() => _send(TickMsg(seq: _next(), pos: page.toDouble(), rate: 1, paused: false, sentAt: _now()));
+
+  /// Today's time is over, or was switched off.
+  bool get _timeIsUp => budget == BudgetState.off || budget == BudgetState.exhausted;
 
   void _listen() {
     _sub?.cancel();
     _sub = _transport.incoming.listen((e) {
-      if (!acceptSeq(_inSeq, e.msg.seq)) return; // C3
-      // The leader only ever accepts a follower's own two words.
+      // The leader only ever accepts a follower's own two words. Checked before the number is used, so a refused
+      // message with a high one cannot make her real words look old.
       if (!principalMayEmit(e.sender, e.msg) || canLead(e.sender)) return;
+      if (!acceptSeq(_inSeq, e.msg.seq)) return; // C3
       final m = e.msg;
       if (m is JoinMsg && phase == CoViewPhase.waiting) {
         phase = CoViewPhase.live;
-        _send(TickMsg(seq: _next(), pos: page.toDouble(), rate: 1, paused: false, sentAt: _now()));
+        _tick();
         notifyListeners();
       } else if (m is StopMsg && m.by == StopBy.child && (phase == CoViewPhase.waiting || phase == CoViewPhase.live)) {
         _end(phase == CoViewPhase.waiting ? CoViewEnding.declined : CoViewEnding.child, send: false);
@@ -176,10 +181,12 @@ class CoViewLeader extends ChangeNotifier {
   /// leader ends it, with `by: budget`, so the child's goodbye is the right one.
   void spend(int seconds) {
     if (phase != CoViewPhase.live) return;
+    final BudgetState was = budget;
     _usedS += seconds;
     if (budget == BudgetState.exhausted) {
       _end(CoViewEnding.budget, send: true);
     } else {
+      if (budget != was) _tick(); // her screen looks again, so "last one for today" shows without a page turn
       notifyListeners();
     }
   }
@@ -188,11 +195,13 @@ class CoViewLeader extends ChangeNotifier {
   AllowanceChange setAllowance(int requestedMin) {
     final r = changeAllowance(Principal(kind: me.kind, role: me.role), _limitMin, requestedMin);
     if (r.ok) {
+      final BudgetState was = budget;
       _limitMin = r.limitMin;
-      // Switching it off, or lowering below what is already used, ends a live session.
-      if (phase == CoViewPhase.live && (budget == BudgetState.off || budget == BudgetState.exhausted)) {
+      // Switching it off, or lowering below what is already used, ends a live session and withdraws an invitation.
+      if ((phase == CoViewPhase.live || phase == CoViewPhase.waiting) && _timeIsUp) {
         _end(CoViewEnding.budget, send: true);
       } else {
+        if (phase == CoViewPhase.live && budget != was) _tick();
         notifyListeners();
       }
     }
@@ -230,8 +239,8 @@ class CoViewFollower extends ChangeNotifier {
     _sub = _transport.incoming.listen(_onMessage);
   }
 
-  final CoViewTransport _transport;
-  late final StreamSubscription<InboundCoView> _sub;
+  CoViewTransport _transport;
+  late StreamSubscription<InboundCoView> _sub;
   final Principal me;
   final CoViewStory story;
   final BudgetState Function() _budget;
@@ -246,6 +255,14 @@ class CoViewFollower extends ChangeNotifier {
   /// "Last one for today", derived from the same per-child totals both devices
   /// can read. No number is ever shown to the child.
   bool get lastOne => phase == CoViewPhase.live && _budget() == BudgetState.lastOne;
+
+  /// The channel changed mid-story (a call started or ended). She keeps her page and her place in the numbering, so
+  /// the leader's re-announcement on [next] is the first thing heard there.
+  void migrateTo(CoViewTransport next) {
+    _sub.cancel();
+    _transport = next;
+    _sub = next.incoming.listen(_onMessage);
+  }
 
   void _onMessage(InboundCoView e) {
     // C1: only a guardian steers this device. Anything else is dropped quietly.

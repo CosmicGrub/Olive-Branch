@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:olive_client/clear_local_data_screen.dart';
 import 'package:olive_client/device_identity.dart';
 import 'package:olive_client/guardian_more.dart';
+import 'package:olive_client/her_colour_store.dart';
 import 'package:olive_client/local_services.dart';
 import 'package:olive_client/maturation_ladder.dart';
 import 'package:olive_client/shared_gallery.dart';
@@ -140,6 +141,16 @@ void main() {
     expect(demoAppGallery.photos, isEmpty);
     expect(t.widget<TextField>(find.byKey(const Key('clearDataPin'))).controller!.text, isEmpty,
         reason: 'the PIN is not left on screen');
+  });
+
+  testWidgets('a colour chosen before the wipe is gone at once, not kept in memory and written back', (t) async {
+    await sharedColourStore.setColourDay('mint');
+    expect((await sharedColourStore.today()).colourId, 'mint');
+    await _pump(t, ClearLocalDataScreen(verifyPin: (String pin) async => pin == '1234'));
+    await _typePinAndClear(t, '1234');
+    await t.tap(find.byKey(const Key('clearDataConfirm')));
+    await t.pumpAndSettle();
+    expect((await sharedColourStore.today()).colourId, isNull);
   });
 
   test('a real device wipe takes the files AND the encryption key, and leaves pairing alone', () async {

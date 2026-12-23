@@ -32,6 +32,7 @@ import 'dart:async' show unawaited;
 import 'package:flutter/material.dart';
 
 import 'family_account_store.dart' show SecurePendingJoinStore;
+import 'her_colour_store.dart' show sharedColourStore;
 import 'local_services.dart';
 import 'maturation_ladder.dart' show childSeenRungReveals;
 import 'shared_gallery.dart';
@@ -181,9 +182,10 @@ class _ClearLocalDataScreenState extends State<ClearLocalDataScreen> {
       // it would only make the account page offer to "finish joining", so it goes too. The sign-in key does not.
       // Not awaited: the wipe itself is done, and it must never wait on the phone's secure storage.
       unawaited(_forgetPendingJoin());
-      // The two pieces of in-process state that mirror what was on disk.
+      // The pieces of in-process state that mirror what was on disk.
       demoAppGallery.forget();
       childSeenRungReveals.clear();
+      sharedColourStore.forget();
       _pin.clear();
       if (!mounted) return;
       setState(() => _phase = _Phase.cleared);

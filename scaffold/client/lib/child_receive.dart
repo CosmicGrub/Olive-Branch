@@ -230,30 +230,36 @@ class ReceiptQueue {
     }
   }
 
-  /// She opened [messageId]: tell the server now; if that cannot be done, keep it for later. Never throws.
+  /// She opened [messageId]: keep it, tell the server, and let go of it once the server has answered for good. Kept
+  /// FIRST, so an app closed while the request is still out loses nothing. Never throws.
   Future<void> record(String messageId, OpenedSender send) async {
     if (!isPlainId(messageId)) return;
     try {
       await _locked(() async {
         try {
-          await send(messageId);
-          // Heard: a queued duplicate of the same receipt is no longer needed.
-          final List<OutboxItem> items = await _load();
-          final List<OutboxItem> kept = items.where((OutboxItem i) => i.id != _itemId(messageId)).toList();
-          if (kept.length != items.length) await _save(kept);
-        } on ApiException catch (e) {
-          if (_isFinalAnswer(e)) return;
-          await _enqueue(messageId, 'server');
-        } catch (_) {
-          await _enqueue(messageId, 'network');
+          await _enqueue(messageId);
+        } catch (e) {
+          // A store that cannot be written must not stop the server being told.
+          debugPrint('[olive.receipts] could not keep a receipt: $e');
         }
+        try {
+          await send(messageId);
+        } on ApiException catch (e) {
+          if (!_isFinalAnswer(e)) return _markFailed(messageId, 'server');
+        } catch (_) {
+          return _markFailed(messageId, 'network');
+        }
+        // Heard, or refused for good: nothing is left to say.
+        final List<OutboxItem> items = await _load();
+        final List<OutboxItem> kept = items.where((OutboxItem i) => i.id != _itemId(messageId)).toList();
+        if (kept.length != items.length) await _save(kept);
       });
     } catch (e) {
       debugPrint('[olive.receipts] could not keep a receipt: $e');
     }
   }
 
-  Future<void> _enqueue(String messageId, String why) async {
+  Future<void> _enqueue(String messageId) async {
     final List<OutboxItem> items = await _load();
     if (items.any((OutboxItem i) => i.id == _itemId(messageId))) return;
     final EnqueueResult r = enqueue(
@@ -262,11 +268,17 @@ class ReceiptQueue {
             id: _itemId(messageId),
             kind: OutboxKind.receipt,
             createdAt: _now().toUtc(),
-            payload: <String, Object?>{'messageId': messageId},
-            attempts: 1,
-            lastError: why));
-    _lastFailedAt[_itemId(messageId)] = _now();
+            payload: <String, Object?>{'messageId': messageId}));
     await _save(r.outbox);
+  }
+
+  /// The first try failed: it counts as one attempt. A receipt already waiting keeps its own count.
+  Future<void> _markFailed(String messageId, String why) async {
+    final List<OutboxItem> items = await _load();
+    final int at = items.indexWhere((OutboxItem i) => i.id == _itemId(messageId));
+    if (at < 0 || items[at].attempts > 0) return;
+    _lastFailedAt[_itemId(messageId)] = _now();
+    await _save(recordFailure(items, _itemId(messageId), why));
   }
 
   /// Tries every waiting receipt once, oldest first. Stops at the first answer that says "not now" so a server that is

@@ -254,6 +254,23 @@ void main() {
       }
     });
 
+    test('it is kept before it is sent, so an app closed while sending loses nothing', () async {
+      final _Mem mem = _Mem();
+      late List<OutboxItem> whileSending;
+      await mem.queue.record('m1', (String id) async => whileSending = List<OutboxItem>.of(mem.items));
+      expect(whileSending.single.payload, <String, Object?>{'messageId': 'm1'});
+      expect(whileSending.single.attempts, 0, reason: 'not a failed try yet');
+      expect(mem.items, isEmpty);
+    });
+
+    test('a store that cannot be written does not stop the server being told', () async {
+      final List<String> sent = <String>[];
+      final ReceiptQueue q = ReceiptQueue.over(
+          load: () async => <OutboxItem>[], save: (List<OutboxItem> l) async => throw StateError('disk'));
+      await q.record('m1', (String id) async => sent.add(id));
+      expect(sent, <String>['m1']);
+    });
+
     test('an id that is not a plain id is never sent and never stored', () async {
       final _Mem mem = _Mem();
       final List<String> sent = <String>[];

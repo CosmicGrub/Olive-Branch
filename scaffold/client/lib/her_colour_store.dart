@@ -293,6 +293,12 @@ class LocalColourStore implements ChildColourStore, GuardianColourStore {
     return _pending!;
   }
 
+  /// The phone's data was cleared: what was read before must not be shown, or written back.
+  void forget() {
+    _pending = null;
+    _boundTo = null;
+  }
+
   Future<MemoryColourStore> _load(LocalNamespace ns) async {
     List<DayColour> days = <DayColour>[];
     ArtSettings? art;

@@ -3,6 +3,8 @@
 // leads, the child can only join, decline or end her own view, stale messages
 // are ignored, time ends a session with the right goodbye, and the channel can
 // change mid-story without losing the place.
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:olive_client/co_view_logic.dart';
 import 'package:olive_client/co_view_session.dart';
@@ -35,6 +37,18 @@ class Rig {
     follower.join();
     return this;
   }
+}
+
+/// A channel the test speaks into as anyone.
+class _Wire implements CoViewTransport {
+  final StreamController<InboundCoView> _in = StreamController<InboundCoView>.broadcast(sync: true);
+  void from(Principal who, CoViewMsg m) => _in.add(InboundCoView(m, who));
+  @override
+  TransportKind get kind => TransportKind.values.first;
+  @override
+  Stream<InboundCoView> get incoming => _in.stream;
+  @override
+  void send(CoViewMsg m) {}
 }
 
 void main() {
@@ -320,6 +334,53 @@ void main() {
       final (g2, _) = LoopbackTransport.pair(guardian, child);
       r.leader.migrateTo(g2);
       expect(g2.sent, isEmpty);
+    });
+  });
+
+  group('time and channels, checked again at the last moment', () {
+    test('time switched off while the invitation waits withdraws it', () {
+      final r = Rig();
+      r.leader.start();
+      expect(r.leader.setAllowance(0).ok, isTrue);
+      expect(r.leader.phase, CoViewPhase.ended);
+      expect(r.follower.phase, CoViewPhase.ended);
+      expect(r.follower.ending, CoViewEnding.budget);
+    });
+
+    test('her screen hears about "last one for today" without a page turn', () {
+      final r = Rig(limitMin: 120)..live();
+      expect(r.follower.lastOne, isFalse);
+      int heard = 0;
+      r.follower.addListener(() => heard++);
+      r.leader.spend(120 * 60 - 60);
+      expect(r.leader.budget, BudgetState.lastOne);
+      expect(heard, 1);
+      expect(r.follower.lastOne, isTrue);
+      r.leader.spend(5);
+      expect(heard, 1, reason: 'only a change is worth a message');
+    });
+
+    test('she follows onto the new channel: page kept, next turns arrive', () {
+      final r = Rig()..live();
+      r.leader.nextPage();
+      final (g2, c2) = LoopbackTransport.pair(guardian, child, kind: TransportKind.livekit);
+      r.follower.migrateTo(c2);
+      expect(r.follower.page, 1);
+      r.leader.migrateTo(g2);
+      r.leader.nextPage();
+      expect(r.follower.page, 2);
+      r.follower.allDone();
+      expect(r.leader.phase, CoViewPhase.ended);
+    });
+
+    test('a refused message with a high number does not make her real Join look old', () {
+      final wire = _Wire();
+      final leader = CoViewLeader(transport: wire, me: guardian, story: story, limitMin: 120, usedSeconds: 0, nowMs: () => 0);
+      leader.start();
+      wire.from(sitter, const JoinMsg(seq: 999));
+      expect(leader.phase, CoViewPhase.waiting);
+      wire.from(child, const JoinMsg(seq: 0));
+      expect(leader.phase, CoViewPhase.live);
     });
   });
 }
