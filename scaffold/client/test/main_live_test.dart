@@ -306,10 +306,11 @@ void main() {
     final String src = File('lib/main_live.dart').readAsStringSync();
     final String gate = src.substring(src.indexOf('Future<void> _bootWithOnboardingGate('), src.indexOf('/// The one live entry point'));
     final String boot = src.substring(src.indexOf('Future<void> _bootLiveApp('), src.indexOf('/// Resolves a usable session token'));
-    final int check = boot.indexOf('if (session.hasEnded) return;');
+    // The last check: there is an earlier one too, before the session is installed.
+    final int check = boot.lastIndexOf('if (session.hasEnded) return;');
     expect(check, greaterThan(boot.indexOf('await _fetchInitialTheme')));
     expect(check, lessThan(boot.indexOf('runApp(OliveLive(')));
-    expect('if (session.hasEnded) return;'.allMatches(gate).length, 2);
+    expect('if (session.hasEnded) return;'.allMatches(gate).length, 3);
     expect(gate.lastIndexOf('if (session.hasEnded) return;'), lessThan(gate.indexOf('runApp(_OnboardingBootApp(')));
   });
 }

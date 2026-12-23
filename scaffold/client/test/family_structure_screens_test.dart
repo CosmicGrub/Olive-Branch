@@ -126,7 +126,7 @@ void main() {
       expect((await kid(s)).view.places.expand((ChildPlace p) => p.people).map((ChildPerson x) => x.name), contains('Dani'));
     });
 
-    testWidgets('editing someone who is still held says it waits, before saving, and saves it held', (WidgetTester t) async {
+    testWidgets('editing someone who is still held is refused in plain words, and says what to do first', (WidgetTester t) async {
       await t.binding.setSurfaceSize(const Size(800, 1800));
       addTearDown(() => t.binding.setSurfaceSize(null));
       final FamilyService s = svc();
@@ -141,12 +141,11 @@ void main() {
       await t.enterText(find.byKey(const Key('personLabel')), 'Kimmy');
       await t.tap(find.byKey(const Key('personContinue')));
       await t.pumpAndSettle();
-      expect(find.byKey(const Key('timingWaits')), findsOneWidget);
-      expect(find.text('Save and hold'), findsOneWidget);
       await t.tap(find.byKey(const Key('previewSave')));
       await t.pumpAndSettle();
+      expect(find.textContaining('Tell her about that one first'), findsOneWidget);
       expect((await kid(s)).view.places.expand((ChildPlace p) => p.people).map((ChildPerson x) => x.name), isNot(contains('Kimmy')));
-      expect((await s.overview(guardian, yearsOld: 7)).pending, hasLength(2));
+      expect((await s.overview(guardian, yearsOld: 7)).pending, hasLength(1));
     });
 
     testWidgets('a dated change without a date is refused in plain words and writes nothing', (WidgetTester t) async {
