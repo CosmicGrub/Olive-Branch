@@ -83,15 +83,15 @@ export async function serve(handler) {
 }
 
 /** A stand-in apksigner that always reports the given certificate digest (a .cmd on Windows, a shell script elsewhere). Returns its path. */
-export function fakeApksigner(dir, certHex, { fail = false } = {}) {
+export function fakeApksigner(dir, certHex, { fail = false, dn = 'CN=test' } = {}) {
   mkdirSync(dir, { recursive: true });
   if (process.platform === 'win32') {
     const p = join(dir, 'apksigner.cmd');
-    writeFileSync(p, fail ? '@echo off\r\necho DOES NOT VERIFY 1>&2\r\nexit /b 1\r\n' : `@echo off\r\necho Signer #1 certificate DN: CN=test\r\necho Signer #1 certificate SHA-256 digest: ${certHex}\r\n`);
+    writeFileSync(p, fail ? '@echo off\r\necho DOES NOT VERIFY 1>&2\r\nexit /b 1\r\n' : `@echo off\r\necho Signer #1 certificate DN: ${dn}\r\necho Signer #1 certificate SHA-256 digest: ${certHex}\r\n`);
     return p;
   }
   const p = join(dir, 'apksigner');
-  writeFileSync(p, fail ? '#!/bin/sh\necho "DOES NOT VERIFY" >&2\nexit 1\n' : `#!/bin/sh\necho "Signer #1 certificate DN: CN=test"\necho "Signer #1 certificate SHA-256 digest: ${certHex}"\n`);
+  writeFileSync(p, fail ? '#!/bin/sh\necho "DOES NOT VERIFY" >&2\nexit 1\n' : `#!/bin/sh\necho "Signer #1 certificate DN: ${dn}"\necho "Signer #1 certificate SHA-256 digest: ${certHex}"\n`);
   chmodSync(p, 0o755);
   return p;
 }

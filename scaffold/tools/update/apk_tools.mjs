@@ -34,13 +34,21 @@ function exec(cmd, args) {
   return { code: r.status ?? 1, out: `${r.stdout || ''}${r.stderr || ''}` };
 }
 
-/** { ok, certs:[sha256 hex], detail }. ok is false when apksigner says the signature does not verify. */
+// The fixed Distinguished Name every stock Android/Flutter debug keystore is generated with (the key material
+// itself is random per machine, but tooling has used this exact `-dname` since the original `keytool` recipe for
+// `~/.android/debug.keystore`; android/build.gradle.kts's own debug signingConfig is one such keystore). Compared
+// with whitespace and case ignored, since apksigner's own formatting of the DN is not itself a stable contract.
+const ANDROID_DEBUG_DN = 'cn=androiddebug,o=android,c=us';
+const normalizedDn = (dn) => dn.toLowerCase().replace(/\s+/g, '');
+
+/** { ok, certs:[sha256 hex], debugSigned, detail }. ok is false when apksigner says the signature does not verify. */
 export function apkSigners(apkPath, env = process.env) {
   const tool = findApksigner(env);
   if (!tool) return { ok: false, certs: [], detail: 'apksigner not found (set ANDROID_HOME, or OLIVE_APKSIGNER)', missing: true };
   const r = exec(tool, ['verify', '--print-certs', apkPath]);
   if (r.code !== 0) return { ok: false, certs: [], detail: `apksigner refused the file: ${r.out.split('\n').find((l) => l.trim()) || 'no output'}` };
-  return { ok: true, certs: parseApksignerCerts(r.out), detail: 'verified' };
+  const dns = [...r.out.matchAll(/Signer #\d+ certificate DN:\s*(.+)/g)].map((m) => m[1].trim());
+  return { ok: true, certs: parseApksignerCerts(r.out), debugSigned: dns.some((dn) => normalizedDn(dn) === ANDROID_DEBUG_DN), detail: 'verified' };
 }
 
 /** { ok, pkg, versionCode, versionName } or { ok:false, missing } when aapt2 is not available. */

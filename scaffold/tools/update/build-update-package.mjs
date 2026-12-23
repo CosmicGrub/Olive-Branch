@@ -255,6 +255,10 @@ async function measure(path, fileName, abi, { versionName, versionCode, o, log, 
   } else {
     if (!sig.ok) die(`${fileName}: ${sig.detail}`);
     if (sig.certs.length !== 1) die(`${fileName} has ${sig.certs.length} signing certificates; exactly one is expected`);
+    // Catches a debug-signed PREBUILT file too (a CI artifact handed to --apk without being re-signed): the
+    // key.properties check above only runs before a build this script itself starts, so a prebuilt file never
+    // passed through it at all.
+    if (sig.debugSigned && !o.allowDebugSigned) die(`${fileName} is signed with the shared Android debug certificate, not a real release key: the app refuses this over a real install. Re-sign it with your release keystore, or pass --allow-debug-signed for a dry run only.`);
     signerSha256 = sig.certs[0];
     if (o.signerSha256 && o.signerSha256.toLowerCase() !== signerSha256) die(`${fileName}: --signer-sha256 does not match the file's certificate`);
   }

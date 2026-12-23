@@ -19,7 +19,7 @@ import { run as validateRun } from '../update/validate-manifest.mjs';
 import { OWN_REPO, keyPathProblem, loadUpdateKey } from '../update/key_lib.mjs';
 import * as L from '../update/manifest_lib.mjs';
 import { buildNumber, readVersions } from '../release_lib.mjs';
-import { clone, fakeAapt2, fakeApk, hx, payload, zip } from './update_testkit.mjs';
+import { clone, fakeAapt2, fakeApk, fakeApksigner, hx, payload, zip } from './update_testkit.mjs';
 
 let pass = 0, fail = 0; const rows = [];
 const check = (g, n, a, e) => { const ok = JSON.stringify(a) === JSON.stringify(e); ok ? pass++ : fail++; rows.push({ g, n, ok, a: JSON.stringify(a), e: JSON.stringify(e) }); };
@@ -242,6 +242,19 @@ const goodPayload = (extra = {}) => ({ ...payload([apkEntryFake()], { issuedAt: 
   check(g, 'aapt2 confirming the real package/version still packages normally', (await goAapt2('aapt2ok', goodAapt2)).code, 0);
   check(g, 'aapt2 reading a DIFFERENT package/version than this build is refused', (await goAapt2('aapt2mismatch', mismatchAapt2)).code, 1);
   check(g, 'aapt2 present but unable to read the file is refused, not just a note', (await goAapt2('aapt2broken', brokenAapt2)).code, 1);
+
+  // ---- a prebuilt file that IS debug-signed: refused like a debug-signed build, unless --allow-debug-signed says so
+  const debugSignerDir = sub('debug-signer');
+  const debugSigner = fakeApksigner(debugSignerDir, hx('d'), { dn: 'CN=Android Debug, O=Android, C=US' });
+  const withDebugSigner = { ...noSdk, OLIVE_APKSIGNER: debugSigner };
+  const goDebug = async (name, extra = []) => {
+    const c = capture(); const out = join(dir, name);
+    const a = args(out, extra); a[a.indexOf('--signer-sha256') + 1] = hx('d'); // matches debugSigner's own certificate
+    const code = await packRun(a, { log: c.log, env: withDebugSigner }); return { code, out, text: c.text() };
+  };
+  check(g, 'a prebuilt file signed with the shared Android debug certificate is refused', (await goDebug('debugsigned')).code, 1);
+  check(g, '...and says why', /debug certificate/.test((await goDebug('debugsigned2')).text), true);
+  check(g, '--allow-debug-signed accepts it, same escape hatch as a built release', (await goDebug('debugsignedallowed', ['--allow-debug-signed'])).code, 0);
 
   // ---- a prebuilt file the script cannot look inside: the owner must say it carries the update key
   const noFlag = await go('noflag', [], (a) => a.filter((x) => x !== '--has-update-key'));
