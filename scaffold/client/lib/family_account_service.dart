@@ -211,8 +211,9 @@ class FamilyAccountService {
       reason: 'not_signed_in');
 
   AuthSession _install(DeviceIdentity id) {
+    // The session outlives this service (it is the whole app's), so it must not hold a transport that [dispose] closes.
     final AuthSession s = AuthSession.device(
-        baseUrl: baseUrl, identity: id, store: _identityStore, client: _client, now: _now,
+        baseUrl: baseUrl, identity: id, store: _identityStore, client: _ownsClient ? null : _client, now: _now,
         onSignedOut: onSignedOut);
     AuthSession.use(s);
     return s;

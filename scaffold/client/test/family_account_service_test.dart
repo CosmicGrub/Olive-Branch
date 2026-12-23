@@ -771,4 +771,25 @@ void main() {
       expect((await robin.act((s) => s.snapshot())).hasPin, isTrue);
     });
   });
+
+  test('the session the service installed still works after its screen (and the service) is gone', () async {
+    // No client is passed, as in the app: the service makes and closes its own.
+    final HttpServer srv = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => srv.close(force: true));
+    srv.listen((HttpRequest r) async {
+      await r.drain<void>();
+      r.response.headers.contentType = ContentType.json;
+      r.response.write(jsonEncode(<String, Object?>{'sessionToken': 'fresh', 'children': <Object?>[]}));
+      await r.response.close();
+    });
+    final DeviceIdentityStore ids = DeviceIdentityStore(storage: MemSecure());
+    await ids.save(const DeviceIdentity(
+        sessionToken: 'old', deviceId: 'd1', role: 'guardian', targetId: 'g1', deviceCredential: 'cred'));
+    final FamilyAccountService s = FamilyAccountService(baseUrl: 'http://127.0.0.1:${srv.port}', identityStore: ids);
+    await s.snapshot();
+    final AuthSession session = AuthSession.current!;
+    expect(await session.refresh(), 'fresh');
+    s.dispose();
+    expect(await session.refresh(), 'fresh', reason: 'the app-wide session has its own transport');
+  });
 }
