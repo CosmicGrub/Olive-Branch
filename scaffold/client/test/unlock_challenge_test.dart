@@ -126,6 +126,13 @@ void main() {
       expect(await host.accept(junk), isFalse);
     }
     expect(UnlockChallenge.parse('nonsense'), isNull);
+    // An end date no DateTime can hold is not a challenge (it used to throw out of inspect and stall the scanner).
+    final Uri good = Uri.parse(host.issue(UnlockPurpose.unlock).toQr());
+    final String qr = good.replace(queryParameters: <String, String>{
+      ...good.queryParameters, 'e': '9223372036854775807',
+    }).toString();
+    final UnlockResponder phone = UnlockResponder(adultKey: r.ak, kids: () async => <PairedKid>[r.kid], now: () => r.now());
+    expect(await phone.inspect(qr), isNull);
   });
 
   test('phone-only: the flag rides the signed answer, the tablet acts on it; forget clears the pairing', () async {
