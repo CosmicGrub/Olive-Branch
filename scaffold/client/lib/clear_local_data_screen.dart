@@ -34,6 +34,7 @@ import 'package:flutter/material.dart';
 import 'family_account_store.dart' show SecurePendingJoinStore;
 import 'local_services.dart';
 import 'maturation_ladder.dart' show childSeenRungReveals;
+import 'onboarding_draft.dart' show LocalOnboardingDraftRepository;
 import 'shared_gallery.dart';
 
 /// The plain-words name shown for every catalogue area. A test fails if any
@@ -183,6 +184,7 @@ class _ClearLocalDataScreenState extends State<ClearLocalDataScreen> {
       unawaited(_forgetPendingJoin());
       // The two pieces of in-process state that mirror what was on disk.
       demoAppGallery.forget();
+      LocalOnboardingDraftRepository.forgetHeld();
       childSeenRungReveals.clear();
       _pin.clear();
       if (!mounted) return;

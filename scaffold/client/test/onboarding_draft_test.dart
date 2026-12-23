@@ -5,6 +5,7 @@
 // Pure logic, no widgets: every path below is a real assertion about what is
 // kept, what is sent, and what is never lost.
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -18,8 +19,32 @@ const OnboardingDraft _done = OnboardingDraft(
     name: 'Ivy', age: 7, gender: 'girl', colourId: 'teal',
     birthdayMonth: 3, birthdayDay: 14, complete: true);
 
+class _FullBackend extends MemoryStoreBackend {
+  bool full = true;
+  @override
+  Future<void> writeAtomic(String name, Uint8List bytes) async {
+    if (full) throw const LocalStoreFull('disk', 0);
+    return super.writeAtomic(name, bytes);
+  }
+}
+
 void main() {
   group('the draft', () {
+    test('answers a full disk would not take are kept for this run, for whoever opens the same area next', () async {
+      addTearDown(LocalOnboardingDraftRepository.forgetHeld);
+      final _FullBackend disk = _FullBackend();
+      LocalOnboardingDraftRepository open() => LocalOnboardingDraftRepository(
+          LocalStore(backend: disk).open(const NamespaceSpec(name: 'child.pending-device.onboarding')));
+      await expectLater(open().save(_done), throwsA(anything));
+      expect((await open().load())!.gender, 'girl');
+      disk.full = false;
+      await open().clear();
+      expect(await open().load(), isNull);
+      await open().save(_done);
+      LocalOnboardingDraftRepository.forgetHeld();
+      expect((await open().load())!.name, 'Ivy', reason: 'kept on the disk once it takes them');
+    });
+
     test('round-trips every answer', () {
       final OnboardingDraft back = OnboardingDraft.fromJson(_done.toJson());
       expect(back.name, 'Ivy');

@@ -110,18 +110,38 @@ class LocalOnboardingDraftRepository implements OnboardingDraftRepository {
   final LocalNamespace _ns;
   static const String _key = 'draft';
 
+  /// Answers the disk would not take, by area, for the rest of this run: every repository over the same area sees them,
+  /// so connecting right afterwards does not ask her again.
+  static final Map<String, OnboardingDraft> _held = <String, OnboardingDraft>{};
+
+  /// Clearing this device's data clears these too.
+  static void forgetHeld() => _held.clear();
+
   @override
   Future<OnboardingDraft?> load() async {
+    final OnboardingDraft? held = _held[_ns.spec.name];
+    if (held != null) return held;
     final Object? raw = await _ns.get(_key);
     if (raw is! Map) return null;
     return OnboardingDraft.fromJson(Map<String, Object?>.from(raw));
   }
 
   @override
-  Future<void> save(OnboardingDraft draft) => _ns.put(_key, draft.toJson());
+  Future<void> save(OnboardingDraft draft) async {
+    try {
+      await _ns.put(_key, draft.toJson());
+      _held.remove(_ns.spec.name);
+    } catch (_) {
+      _held[_ns.spec.name] = draft;
+      rethrow;
+    }
+  }
 
   @override
-  Future<void> clear() => _ns.delete(_key);
+  Future<void> clear() {
+    _held.remove(_ns.spec.name);
+    return _ns.delete(_key);
+  }
 }
 
 /// What one attempt to deliver the draft came to.
