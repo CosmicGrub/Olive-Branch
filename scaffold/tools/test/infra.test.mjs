@@ -66,6 +66,13 @@ const serviceBlock = (text, name) => {
     d.indexOf('COPY package.json package-lock.json') < d.indexOf('COPY . .'), 'true');
 }
 
+// ---- A2 · the production env example ---------------------------------------------
+{
+  const documented = [...new Set([...rd(SCAFFOLD + '.env.prod.example').matchAll(/^#?([A-Z][A-Z_]+)=/gm)].map((m) => m[1]))];
+  check('A2 prod env', 'every setting .env.prod.example documents is read by docker-compose.prod.yml',
+    documented.filter((v) => !new RegExp('\\$\\{' + v + '[:}]').test(code(PROD))).join(), '');
+}
+
 // ---- B · runtime dependencies --------------------------------------------------
 {
   check('B dependencies', 'livekit-server-sdk is a runtime dependency (routes.mjs imports it; --omit=dev would drop it)',
