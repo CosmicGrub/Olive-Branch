@@ -217,7 +217,11 @@ class _ChildConnectScreenState extends State<ChildConnectScreen> {
       _considerOnlyWindow();
     });
     _goneSub = f.gone.listen((String k) {
-      if (mounted) setState(() => _nearby.remove(k));
+      if (!mounted) return;
+      setState(() => _nearby.remove(k));
+      // The window that just vanished may have been the OTHER one: with only one left, it is the grown-up's by
+      // elimination, the same as if it had been the only one found from the start.
+      _considerOnlyWindow();
     });
   }
 
