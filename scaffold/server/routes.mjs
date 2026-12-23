@@ -58,6 +58,7 @@ import { activeCustodyOrderFor, guardiansOfChild, parentGuardiansOfChild, setPin
          webauthnCredentialById, updateWebauthnSignCount,
          signUpWithAllowance, precheckSignup, recoverAccount, childrenOf, createChildForGuardian,
          claimGuardianInvite, confirmGuardianInvite, declineGuardianInvite,
+         renewSitterAccess, validSitterHours, keepPairedDevice,
          guardianInvitesFor } from '../packages/db/src/pool.mjs';
 import { RULE_CATEGORIES } from '../packages/parent-learn/src/learn.mjs';
 import { sleepsUntilSideChange, sideOn, sideAtInstant, freeGuardianNow } from '../packages/custody/src/schedule.mjs';
@@ -992,7 +993,12 @@ export function registerRoutes(api, pool, storage = defaultMediaStorage, opts = 
       }
       const pinCheck = await requireOwnPin(c.principal.userId, c.body?.pin);
       if (!pinCheck.ok) return { status: pinCheck.status, body: { error: pinCheck.error } };
-      const r = await confirmGuardianInvite(pool, c.params.inviteId, c.principal.userId, new Date());
+      // Only a sitter's access is timed; for any other role the choice is ignored.
+      const hours = c.body?.accessHours;
+      if (hours !== undefined && !validSitterHours(hours)) {
+        return { status: 400, body: { error: 'invalid_access_hours' } };
+      }
+      const r = await confirmGuardianInvite(pool, c.params.inviteId, c.principal.userId, new Date(), hours);
       if (!r.ok) {
         const status = r.reason === 'not_found' ? 404
           : r.reason === 'inviter_not_guardian' ? 403
@@ -1000,7 +1006,29 @@ export function registerRoutes(api, pool, storage = defaultMediaStorage, opts = 
           : 409;
         return { status, body: { error: r.reason } };
       }
-      return { status: 200, body: { ok: true, role: r.role } };
+      return { status: 200, body: { ok: true, role: r.role, accessEndsAt: r.accessEndsAt } };
+    },
+  });
+
+  // POST .../renew — a sitter's access ends by itself; the parent who let them
+  // in sets a new end, counted from now. Inviter only, with their own PIN.
+  api.register({
+    method: 'POST', path: '/v1/guardian-invites/:inviteId/renew', action: null,
+    skipOuterSession: true,
+    handler: async (c) => {
+      if (c.principal.roleName === 'child' || !c.principal.userId) {
+        return { status: 403, body: { error: 'guardian_session_required' } };
+      }
+      if (!validSitterHours(c.body?.accessHours)) return { status: 400, body: { error: 'invalid_access_hours' } };
+      const pinCheck = await requireOwnPin(c.principal.userId, c.body?.pin);
+      if (!pinCheck.ok) return { status: pinCheck.status, body: { error: pinCheck.error } };
+      const r = await renewSitterAccess(
+        pool, c.params.inviteId, c.principal.userId, new Date(), c.body.accessHours);
+      if (!r.ok) {
+        const status = r.reason === 'not_found' ? 404 : r.reason === 'inviter_not_guardian' ? 403 : 409;
+        return { status, body: { error: r.reason } };
+      }
+      return { status: 200, body: { ok: true, accessEndsAt: r.accessEndsAt } };
     },
   });
 
@@ -1300,15 +1328,40 @@ export function registerRoutes(api, pool, storage = defaultMediaStorage, opts = 
 
       const now = new Date();
       const edges = await edgesFor(pool, c.principal.userId);
-      const isLiveGuardian = edges.some((e) =>
+      const live = edges.filter((e) =>
         e.childId === c.childId && e.role === 'guardian' && !e.restricted &&
         !e.closedAt && (!e.expiresAt || new Date(e.expiresAt) > now));
-      if (!isLiveGuardian) return { status: 403, body: { error: 'not_a_guardian_of_child' } };
+      if (!live.length) return { status: 403, body: { error: 'not_a_guardian_of_child' } };
 
+      // An observer-only guardian reads and never writes (§17.3), with one exception: a phone of their own that
+      // is lost must not stay signed in. Every other device gets the refusal they would get without an edge.
+      const ownOnly = live.every((e) => e.observerOnly);
       const result = await revokePairedDevice(
-        pool, c.childId, c.params.deviceId, c.principal.userId, now);
+        pool, c.childId, c.params.deviceId, c.principal.userId, now, { ownOnly });
+      if (!result.ok && ownOnly) return { status: 403, body: { error: 'not_a_guardian_of_child' } };
       if (!result.ok) return { status: 404, body: { error: result.reason } };
-      return { status: 200, body: { ok: true } };
+      return { status: 200, body: { ok: true, disconnectsAt: result.disconnectsAt ?? null } };
+    },
+  });
+
+  // POST .../revoke/cancel — the parent who connected a child's device turns
+  // down another parent's request to disconnect it, during the notice.
+  api.register({
+    method: 'POST', path: '/v1/children/:childId/paired-devices/:deviceId/revoke/cancel',
+    action: null, identityScopedByHandler: true, skipOuterSession: true,
+    handler: async (c) => {
+      if (c.principal.roleName === 'child' || !c.principal.userId) {
+        return { status: 403, body: { error: 'guardian_session_required' } };
+      }
+      const now = new Date();
+      const live = (await edgesFor(pool, c.principal.userId)).some((e) =>
+        e.childId === c.childId && e.role === 'guardian' && !e.restricted && !e.observerOnly &&
+        !e.closedAt && (!e.expiresAt || new Date(e.expiresAt) > now));
+      if (!live) return { status: 403, body: { error: 'not_a_guardian_of_child' } };
+      const r = await keepPairedDevice(pool, c.childId, c.params.deviceId, c.principal.userId, now);
+      if (r.ok) return { status: 200, body: { ok: true } };
+      const status = r.reason === 'not_found' ? 404 : r.reason === 'only_who_connected_it' ? 403 : 409;
+      return { status, body: { error: r.reason } };
     },
   });
 

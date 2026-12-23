@@ -522,6 +522,7 @@ class _FamilyAccountScreenState extends State<FamilyAccountScreen> {
             busy: _busy,
             onCancel: () => _act(() => widget.service.cancelInvite(i.id), AccountAction.cancelInvite),
             onTurnAway: () => _act(() => widget.service.turnAwayInvite(i.id), AccountAction.turnAwayInvite),
+            onRenew: () => _go(ConfirmGrownUpScreen(service: widget.service, invite: i)),
           ),
       ],
       const SizedBox(height: 16),
@@ -590,11 +591,13 @@ class _Tile extends StatelessWidget {
 }
 
 class _SentInviteCard extends StatelessWidget {
-  const _SentInviteCard({required this.invite, required this.busy, required this.onCancel, required this.onTurnAway});
+  const _SentInviteCard({
+    required this.invite, required this.busy, required this.onCancel, required this.onTurnAway, required this.onRenew});
   final InviteView invite;
   final bool busy;
   final VoidCallback onCancel;
   final VoidCallback onTurnAway;
+  final VoidCallback onRenew;
 
   @override
   Widget build(BuildContext context) => Card(
@@ -620,6 +623,11 @@ class _SentInviteCard extends StatelessWidget {
                         key: Key('turnaway_${invite.id}'),
                         onPressed: busy ? null : onTurnAway,
                         child: const Text('Turn away')),
+                  if (invite.actions.contains(InviteAction.renew))
+                    TextButton(
+                        key: Key('renew_${invite.id}'),
+                        onPressed: busy ? null : onRenew,
+                        child: const Text('Change their time')),
                 ]),
               ),
           ]),
@@ -1255,6 +1263,7 @@ class _JoinInviteScreenState extends State<JoinInviteScreen> {
 
 // ---- the inviter's yes ------------------------------------------------------------------------------
 
+/// Also where a sitter's time is changed later: [invite] is then one that was already confirmed.
 class ConfirmGrownUpScreen extends StatefulWidget {
   const ConfirmGrownUpScreen({super.key, required this.service, required this.invite});
   final FamilyAccountService service;
@@ -1266,6 +1275,9 @@ class ConfirmGrownUpScreen extends StatefulWidget {
 
 class _ConfirmGrownUpScreenState extends State<ConfirmGrownUpScreen> {
   final TextEditingController _pin = TextEditingController();
+  int _hours = kSitterHoursDefault;
+  bool get _sitter => widget.invite.role == 'sitter';
+  bool get _renewing => widget.invite.state == InviteState.confirmed;
   bool _busy = false;
   AccountProblem? _problem;
 
@@ -1282,10 +1294,14 @@ class _ConfirmGrownUpScreenState extends State<ConfirmGrownUpScreen> {
     }
     final String pin = _pin.text;
     final bool? ok = await _guarded<bool>(() async {
-      await widget.service.confirmInvite(widget.invite.id, pin);
+      if (_renewing) {
+        await widget.service.renewSitter(widget.invite.id, pin, _hours);
+      } else {
+        await widget.service.confirmInvite(widget.invite.id, pin, accessHours: _sitter ? _hours : null);
+      }
       return true;
     },
-        action: AccountAction.confirmInvite,
+        action: _renewing ? AccountAction.renewSitter : AccountAction.confirmInvite,
         setBusy: (bool b) => setState(() => _busy = b),
         setProblem: (AccountProblem? p) => setState(() => _problem = p));
     if (!mounted) return;
@@ -1308,6 +1324,32 @@ class _ConfirmGrownUpScreenState extends State<ConfirmGrownUpScreen> {
   Widget build(BuildContext context) {
     final InviteView i = widget.invite;
     final String who = (i.claimantName ?? '').trim().isEmpty ? 'Someone' : i.claimantName!.trim();
+    final Widget time = Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: DropdownButtonFormField<int>(
+        key: const Key('sitterTime'),
+        initialValue: _hours,
+        isExpanded: true,
+        decoration: const InputDecoration(labelText: 'Their access ends after', border: OutlineInputBorder()),
+        items: <DropdownMenuItem<int>>[
+          for (final MapEntry<int, String> e in kSitterTimes.entries)
+            DropdownMenuItem<int>(value: e.key, child: Text(e.value)),
+        ],
+        onChanged: _busy ? null : (int? v) => setState(() => _hours = v ?? _hours),
+      ),
+    );
+    if (_renewing) {
+      return _Page(title: 'Change their time', children: <Widget>[
+        _Note('${i.statusLine()} Choose how long from now. It can be longer or shorter, and it ends by itself.'),
+        _ProblemBox(_problem),
+        time,
+        _PinBox(key: const Key('confirmPin'), controller: _pin, label: 'Your account PIN', enabled: !_busy),
+        FilledButton(
+            key: const Key('submitConfirm'),
+            onPressed: _busy ? null : _confirm,
+            child: Text(_busy ? 'Saving…' : 'Save')),
+      ]);
+    }
     return _Page(title: 'Say yes or no', children: <Widget>[
       Card(
         child: ListTile(
@@ -1320,6 +1362,7 @@ class _ConfirmGrownUpScreenState extends State<ConfirmGrownUpScreen> {
       const _Note('If you say yes, they can see what a grown-up in this family sees. If anything feels wrong, turn '
           'them away; you can always send a new invite.'),
       _ProblemBox(_problem),
+      if (_sitter) time,
       _PinBox(key: const Key('confirmPin'), controller: _pin, label: 'Your account PIN', enabled: !_busy),
       FilledButton(
           key: const Key('submitConfirm'),

@@ -50,6 +50,21 @@ String inviteRoleWords(String role) => switch (role) {
       _ => 'Grown-up',
     };
 
+/// How long a sitter may see her, in hours, as a parent picks it. Their access then ends by itself. The server takes
+/// any whole number of hours up to 14 days and uses a day when nothing is chosen.
+const Map<int, String> kSitterTimes = <int, String>{
+  4: '4 hours', 12: '12 hours', 24: '1 day', 72: '3 days', 168: '1 week', 336: '2 weeks',
+};
+const int kSitterHoursDefault = 24;
+
+/// "Dec 3, 5:05 PM", in this phone's own time.
+String shortMoment(DateTime when) {
+  const List<String> months = <String>['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  final DateTime d = when.toLocal();
+  final int h = d.hour % 12 == 0 ? 12 : d.hour % 12;
+  return '${months[d.month - 1]} ${d.day}, $h:${d.minute.toString().padLeft(2, '0')} ${d.hour < 12 ? 'AM' : 'PM'}';
+}
+
 /// The role name without its explanation in brackets: "Trusted adult" from the full wording. Written with
 /// the escape \x28 rather than a bracket character in a string so that the transport suite's naive bracket count
 /// (packages/transport/test, section I) is not thrown off by a literal that holds one on its own.
@@ -175,7 +190,7 @@ InviteState inviteStateFromWire(Object? v) => switch (v) {
     };
 
 /// What the sender can do with an invite in each state.
-enum InviteAction { confirm, turnAway, cancel }
+enum InviteAction { confirm, turnAway, cancel, renew }
 
 class InviteView {
   const InviteView({
@@ -186,6 +201,8 @@ class InviteView {
     required this.state,
     this.claimantName,
     this.expiresAt,
+    this.accessEndsAt,
+    this.canRenew = false,
   });
 
   final String id;
@@ -198,6 +215,12 @@ class InviteView {
   final String? claimantName;
   final DateTime? expiresAt;
 
+  /// When a sitter's access ends (or ended). Null for everyone else, and for a sitter from before access had an end.
+  final DateTime? accessEndsAt;
+
+  /// The server says a new end can be set for this sitter.
+  final bool canRenew;
+
   /// Reads one listing from the server, tolerating a damaged entry: an entry without a usable id is dropped
   /// (null), every other field falls back to something harmless.
   static InviteView? tryParse(Object? j) {
@@ -206,6 +229,7 @@ class InviteView {
     if (id is! String || !isServerId(id)) return null;
     String s(Object? v, [String d = '']) => v is String ? v : d;
     final Object? exp = j['expiresAt'];
+    final Object? ends = j['accessEndsAt'];
     return InviteView(
       id: id,
       role: s(j['role']),
@@ -214,6 +238,8 @@ class InviteView {
       state: inviteStateFromWire(j['status']),
       claimantName: j['claimantName'] is String ? j['claimantName'] as String : null,
       expiresAt: exp is String ? DateTime.tryParse(exp) : null,
+      accessEndsAt: ends is String ? DateTime.tryParse(ends) : null,
+      canRenew: j['canRenew'] == true,
     );
   }
 
@@ -222,11 +248,12 @@ class InviteView {
         InviteState.sent => const <InviteAction>[InviteAction.cancel],
         // The server refuses to cancel once it has been opened; turning them away is the same outcome.
         InviteState.accepted => const <InviteAction>[InviteAction.turnAway],
+        InviteState.confirmed when canRenew => const <InviteAction>[InviteAction.renew],
         _ => const <InviteAction>[],
       };
 
   /// One sentence, in adult words, for the family page.
-  String statusLine() {
+  String statusLine({DateTime? now}) {
     final String who = (claimantName != null && claimantName!.trim().isNotEmpty) ? claimantName!.trim() : 'Someone';
     final String roleWords = inviteRoleShortWords(role).toLowerCase();
     return switch (state) {
@@ -234,6 +261,9 @@ class InviteView {
       InviteState.accepted => 'Opened, but not finished joining yet.',
       InviteState.waitingForYou =>
         '$who is asking to join as $roleWords. Is that who you meant to invite?',
+      InviteState.confirmed when accessEndsAt != null => accessEndsAt!.isAfter(now ?? DateTime.now())
+          ? '$who joined as $roleWords. Their access ends ${shortMoment(accessEndsAt!)}.'
+          : '$who joined as $roleWords. Their access ended ${shortMoment(accessEndsAt!)}.',
       InviteState.confirmed => '${claimantName != null ? claimantName!.trim() : 'They'} joined as $roleWords.',
       InviteState.declined => 'You turned this one away.',
       InviteState.revoked => 'You cancelled this invite.',
@@ -282,6 +312,7 @@ enum AccountAction {
   loadFamily,
   createInvite,
   confirmInvite,
+  renewSitter,
   turnAwayInvite,
   cancelInvite,
   lookUpInvite,
@@ -355,7 +386,7 @@ const Set<String> kKnownServerReasons = <String>{
   'invited_email_required', 'not_found', 'expired', 'revoked', 'declined', 'already_accepted',
   'not_accepted', 'already_bootstrapped', 'email_already_registered', 'already_claimed',
   'already_confirmed', 'already_a_member', 'not_claimed', 'claimant_unavailable', 'edge_exists',
-  'family_full', 'inviter_not_guardian',
+  'family_full', 'inviter_not_guardian', 'invalid_access_hours', 'not_a_sitter', 'access_closed',
   // account recovery (migration 0053)
   'recovery_code_required', 'invalid_recovery', 'recovery_locked', 'recovery_rate_limited',
   // the session
@@ -537,6 +568,12 @@ AccountProblem _problemForApi(ApiException e, AccountAction a) {
     case 'family_full':
       return cannot('This family has reached the number of grown-ups Olive allows: 4 parents and 8 other '
           'adults. Remove someone before adding another.');
+    case 'invalid_access_hours':
+      return fix('Choose how long from the list.');
+    case 'not_a_sitter':
+      return cannot('Only a sitter has a time limit.');
+    case 'access_closed':
+      return cannot('Their access was closed. Send a new invite if you want them back.');
     case 'inviter_not_guardian':
       return cannot('You no longer have full guardian access to her, so you cannot confirm someone.');
   }

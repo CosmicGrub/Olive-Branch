@@ -171,6 +171,8 @@ check('setup', 'api_client.dart declares at least one path constant', dartPaths.
   check('C A1', 'paired-devices revoke declares action:null', pairedDeviceRevokeRoute?.action, 'null');
   check('C A1', 'paired-devices revoke explicitly opts into identityScopedByHandler',
     pairedDeviceRevokeRoute?.identityScopedByHandler, 'true');
+  check('C A1', 'turning a disconnect down explicitly opts into identityScopedByHandler', api.routes.find((r) =>
+    r.path === '/v1/children/:childId/paired-devices/:deviceId/revoke/cancel')?.identityScopedByHandler, 'true');
   // Identity lane (0050): the inviter's own invite listing is a guardian-only
   // identity route for the same reason POST .../guardianships is (no Action
   // for "invite" in authorize.ts); the handler checks the live edge itself.
@@ -189,7 +191,8 @@ check('setup', 'api_client.dart declares at least one path constant', dartPaths.
     && r.path !== '/v1/children/:childId/device-pairing-codes'
     && r.path !== '/v1/children/:childId/paired-devices'
     && r.path !== '/v1/children/:childId/guardian-invites'
-    && r.path !== '/v1/children/:childId/paired-devices/:deviceId/revoke');
+    && r.path !== '/v1/children/:childId/paired-devices/:deviceId/revoke'
+    && r.path !== '/v1/children/:childId/paired-devices/:deviceId/revoke/cancel');
   check('C A1', 'every OTHER :childId route still declares a real (non-null) action',
     otherChildRoutes.every((r) => r.action !== null), 'true');
   // And the underlying registration guard still refuses an undeclared
