@@ -1,6 +1,23 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:olive_client/wants_needs.dart';
+
+class _SlowLists implements WantsNeedsRepository {
+  _SlowLists(this.wants);
+  final List<String> wants;
+  final Completer<void> gate = Completer<void>();
+  List<String>? saved;
+  @override
+  Future<List<({String text, bool done})>?> load(String list) async {
+    await gate.future;
+    return list == 'wants' ? [for (final String w in wants) (text: w, done: false)] : null;
+  }
+
+  @override
+  Future<void> save(String list, List<({String text, bool done})> items) async =>
+      saved = [for (final i in items) i.text];
+}
 
 void main() {
   Future<void> pump(WidgetTester tester) => tester.pumpWidget(
@@ -35,6 +52,20 @@ void main() {
     expect(checkboxCountIn(tester, needsKey), beforeNeeds);
     expect(find.text('Bike'), findsOneWidget);
     expect(find.descendant(of: find.byKey(needsKey), matching: find.text('Bike')), findsNothing);
+  });
+
+  testWidgets('something added before her saved list was read joins it, and loses nothing', (tester) async {
+    final _SlowLists repo = _SlowLists(<String>['A telescope']);
+    await tester.pumpWidget(MaterialApp(home: WantsNeedsScreen(repository: repo, seedDemoItems: false)));
+    await tester.enterText(find.byType(TextField).first, 'A kite');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pump();
+    expect(repo.saved, isNull, reason: 'nothing is written over a list that has not been read');
+    repo.gate.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('A telescope'), findsOneWidget);
+    expect(find.text('A kite'), findsOneWidget);
+    expect(repo.saved, <String>['A telescope', 'A kite']);
   });
 
   testWidgets('adding an item to needs only changes the needs list', (tester) async {
