@@ -216,10 +216,12 @@ class _JokebookScreenState extends State<JokebookScreen> {
   void _tellParent() {
     final j = _current;
     if (j == null) return;
+    // Asked here: the sheet is a route of the Navigator, which may sit above her names for her grown-ups.
+    final String parentName = widget.parentName ?? GrownupLabelScope.read(context).nameFor();
     showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
-      builder: (context) => _TellParentSheet(joke: j, parentName: widget.parentName ?? GrownupLabelScope.read(context).nameFor()),
+      builder: (context) => _TellParentSheet(joke: j, parentName: parentName),
     );
   }
 
