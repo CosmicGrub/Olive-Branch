@@ -367,6 +367,23 @@ void main() {
       expect(t.widget<Text>(find.byKey(const Key('personName_p1'))).data, 'Mommy', reason: 'only the one she renamed changed');
     });
 
+    testWidgets('someone she sees only on supervised visits has no Call button', (WidgetTester t) async {
+      await big(t);
+      final FamilyService s = svc();
+      await s.addChange(guardian, actorName: 'Dad', yearsOld: 7, timing: Timing.now.toJson(),
+          op: <String, Object?>{'op': 'put_home', 'home': home('h1', "Mom's house")});
+      await s.addChange(guardian, actorName: 'Dad', yearsOld: 7, timing: Timing.now.toJson(),
+          op: <String, Object?>{'op': 'put_person', 'person': person('p1', 'Mom', 'guardian', 'h1', <String>['supervised_visit', 'message'])});
+      await t.pumpWidget(app(kidHome(await s.childSnapshot(childP, childId: 'c1', yearsOld: 7), nicks: MemoryNicknameRepository())));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('childHomeMyPeople')));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('person_p1')));
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('personMessage')), findsOneWidget);
+      expect(find.byKey(const Key('personCall')), findsNothing);
+    });
+
     testWidgets('Message opens the messages; a person with no message route shows no Message button', (WidgetTester t) async {
       await big(t);
       await t.pumpWidget(app(kidHome(await snap(), nicks: MemoryNicknameRepository())));

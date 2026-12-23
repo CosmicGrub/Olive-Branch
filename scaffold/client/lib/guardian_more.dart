@@ -212,6 +212,7 @@ class GuardianMoreScreen extends StatelessWidget {
     super.key,
     this.childName = 'Ivy',
     this.childAge = 9,
+    this.ageKnown = true,
     this.baseUrl,
     this.guardianId,
     // seed-dev.mjs's own seeded "Ivy" — the same real id main_live.dart's
@@ -232,6 +233,9 @@ class GuardianMoreScreen extends StatelessWidget {
   });
   final String childName;
   final int childAge;
+
+  /// False when [childAge] is only the hub's stand-in: nothing may be hidden, or written down for later, because of it.
+  final bool ageKnown;
   /// G-12: whether the tiles that render INVENTED family content (a hard-
   /// coded colour history, a made-up Year book/Gallery/The book, and the
   /// "(demo)" call-feature walkthroughs) are listed. Null (the default) means
@@ -713,6 +717,19 @@ class GuardianMoreScreen extends StatelessWidget {
     return GuardianLocalScope.maybeOf(context)?.services.pin.verifyBool;
   }
 
+  /// "Data on this device". Once cleared, what this app still held in memory goes too, and when the grown-up leaves the
+  /// page the app starts again from what the phone now has.
+  Future<void> _openDeviceData(BuildContext context) async {
+    final GuardianLocalController? local = GuardianLocalScope.maybeOf(context);
+    bool cleared = false;
+    await Navigator.of(context).push(MaterialPageRoute<void>(
+        builder: (_) => ClearLocalDataScreen(verifyPin: _wipeVerifier(context), onCleared: () {
+              cleared = true;
+              local?.services.pin.forget();
+            })));
+    if (cleared) local?.dataCleared();
+  }
+
   /// Opens the settings hub. If this device has a LOCAL PIN, the hub is behind it (the
   /// offline family's guard on its own settings); with none, it opens as it always did.
   Future<void> _openSettingsHubGated(BuildContext context) async {
@@ -730,7 +747,7 @@ class GuardianMoreScreen extends StatelessWidget {
   FamilyContext _familyCtx() => FamilyContext(
     service: familyService ?? localFamilyService,
     principal: FamilyPrincipal(roleName: 'guardian', userId: guardianId ?? 'local-guardian'),
-    childName: childName, yearsOld: childAge);
+    childName: childName, yearsOld: childAge, ageKnown: ageKnown);
 
   /// The Settings hub: every row opens the real screen that already exists for
   /// it (or one of the small screens this wave added: "Ivy calls you", Adults and
@@ -796,7 +813,7 @@ class GuardianMoreScreen extends StatelessWidget {
               service: CompassService.local(LocalServices.current, childId: childId, ports: suitePortsFor(
                 rhythmVoice: RhythmVoiceService.forChild(childId), village: VillageService.forChild(childId),
                 growingCare: GrowingCareStores.forChild(childId: childId), principal: me)),
-              hints: () => builderHintsFor(me, childAge)));
+              hints: () => builderHintsFor(me, childAge, ageKnown: ageKnown)));
           }),
       ]),
       SettingsGroup('Family', [
@@ -859,15 +876,14 @@ class GuardianMoreScreen extends StatelessWidget {
             onTap: () => _open(context, ScreenShareInboxScreen(service: local!.services.shares!))),
         SettingsRow(id: 'devicedata', icon: Icons.phonelink_erase_outlined, title: 'Data on this phone',
           subtitle: 'What lives here, and clear it',
-          onTap: () => _open(context, ClearLocalDataScreen(
-            verifyPin: _wipeVerifier(context)))),
+          onTap: () => _openDeviceData(context)),
       ]),
       SettingsGroup('Learn', [
         SettingsRow(id: 'learn', icon: Icons.school_outlined, title: 'Parent Learn',
           subtitle: 'Private to you',
           onTap: () => _open(context, LearnHomeScreen(
             principal: LearnPrincipal('guardian', guardianId ?? 'local-guardian'),
-            store: learnStore ?? LocalStoreLearnStore.forGuardian(guardianId), childAge: childAge))),
+            store: learnStore ?? LocalStoreLearnStore.forGuardian(guardianId), childAge: ageKnown ? childAge : null))),
         SettingsRow(id: 'learnchoices', icon: Icons.tune_outlined, title: 'Your Learn choices',
           subtitle: 'Every extra is optional',
           onTap: () => _open(context, LearnSettingsScreen(
@@ -883,6 +899,10 @@ class GuardianMoreScreen extends StatelessWidget {
             onTap: () => live
               ? openFamilyAccount(context, baseUrl: baseUrl!)
               : local!.onAccount!(context)),
+        if (local?.onReconnect != null)
+          SettingsRow(id: 'reconnect', icon: Icons.sync_rounded, title: 'Try the server again',
+            subtitle: "It could not be reached when Olive opened, so this is what's kept on this phone",
+            onTap: () => local!.onReconnect!()),
         if (local?.onConnect != null)
           SettingsRow(id: 'connect', icon: Icons.link_rounded, title: 'Connect this device',
             subtitle: 'Optional. Share your family with your other devices',
@@ -924,7 +944,7 @@ class GuardianMoreScreen extends StatelessWidget {
           _openVillage(context);
         case 'compass':
           _open(context, CompassHubScreen(childName: childName, principal: me, service: compass,
-            hints: () => builderHintsFor(me, childAge)));
+            hints: () => builderHintsFor(me, childAge, ageKnown: ageKnown)));
       }
     }));
   }
@@ -989,7 +1009,8 @@ class GuardianMoreScreen extends StatelessWidget {
     if (!context.mounted) return;
     _open(context, GuardianSetupScreen(
       setGuardianPin: _liveSetGuardianPin(baseUrl: baseUrl, guardianId: guardianId, httpClient: availabilityHttpClient),
-      checkExistingPin: _liveCheckExistingPin(baseUrl: baseUrl, guardianId: guardianId, httpClient: availabilityHttpClient)));
+      checkExistingPin: _liveCheckExistingPin(baseUrl: baseUrl, guardianId: guardianId, httpClient: availabilityHttpClient),
+      changeGuardianPin: _liveChangeGuardianPin(baseUrl: baseUrl, guardianId: guardianId, httpClient: availabilityHttpClient)));
   }
 
   @override
@@ -1029,7 +1050,7 @@ class GuardianMoreScreen extends StatelessWidget {
               // Parent Learn is kept on this device, sealed (LocalStore's
               // encrypted `learn` area), unless a server-backed store is passed.
               store: learnStore ?? LocalStoreLearnStore.forGuardian(guardianId),
-              childAge: childAge))),
+              childAge: ageKnown ? childAge : null))),
           // Care guides: renders nothing unless a guide has passed the review gate (none has: see care_guide_gate.dart).
           const CareGuidesHubTile(),
         ]),
@@ -1377,8 +1398,7 @@ class GuardianMoreScreen extends StatelessWidget {
           HubTile(key: const Key('moreDeviceData'), icon: Icons.phonelink_erase_outlined,
             title: 'Data on this device',
             subtitle: 'What this phone keeps, and clear it',
-            onTap: () => _open(context, ClearLocalDataScreen(
-              verifyPin: _wipeVerifier(context)))),
+            onTap: () => _openDeviceData(context)),
         ]),
         // Last, so it never moves the tiles above it. The design-parity component gallery: the owner's way to compare Flutter against the
         // prototype. Demo/debug builds only (the same gate as the invented-content tiles above).

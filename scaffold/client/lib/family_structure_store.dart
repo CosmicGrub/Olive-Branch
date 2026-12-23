@@ -248,8 +248,10 @@ class FamilyService {
 
   List<HistoryEntry> _entries(FamilySnapshot s) => <HistoryEntry>[for (final FamilyRecord r in s.records) r.entry];
 
-  Future<FamilySnapshot> _ensureBaseline(FamilySnapshot s, int yearsOld, String today) async {
-    if (s.baselineBand != null) return s;
+  /// The home she starts from, written down once. With no real age ([ageKnown] false, and no birth date kept) it is not
+  /// written yet: a placeholder must not decide which home she is held at later.
+  Future<FamilySnapshot> _ensureBaseline(FamilySnapshot s, int yearsOld, String today, [bool ageKnown = true]) async {
+    if (s.baselineBand != null || (!ageKnown && s.birthDate == null)) return s;
     final FamilySnapshot n = s.copyWith(baselineBand: _natural(s, yearsOld, today));
     await store.save(n);
     return n;
@@ -260,10 +262,10 @@ class FamilyService {
           pattern: order.pattern, exchangeDay: order.exchangeDay, exchangeTime: order.exchangeTime, source: 'court_order'));
 
   /// The guardian's whole picture. [order] is a court-ordered rhythm, when one is known: shown locked.
-  Future<FamilyOverview> overview(FamilyPrincipal? principal, {required int yearsOld, Rhythm? order}) async {
+  Future<FamilyOverview> overview(FamilyPrincipal? principal, {required int yearsOld, bool ageKnown = true, Rhythm? order}) async {
     _guardian(principal);
     final String t = today();
-    final FamilySnapshot s = await _ensureBaseline(await store.load(), yearsOld, t);
+    final FamilySnapshot s = await _ensureBaseline(await store.load(), yearsOld, t, ageKnown);
     final List<HistoryEntry> entries = _entries(s);
     final FamilyStructure base = _base(s);
     final FamilyStructure released = _withOrder(foldReleased(base, entries, t), order);
@@ -347,11 +349,11 @@ class FamilyService {
     return before.people.any((Person p) => p.id == person && p.homeId == removal.op!['homeId']);
   }
 
-  Future<FamilyWrite> _append(FamilyPrincipal? principal, String actorName, int yearsOld, Rhythm? order,
+  Future<FamilyWrite> _append(FamilyPrincipal? principal, String actorName, int yearsOld, bool ageKnown, Rhythm? order,
       Object? op, Object? timingRaw, Object? story, String? undoes) async {
     _guardian(principal);
     final String t = today();
-    FamilySnapshot s = await _ensureBaseline(await store.load(), yearsOld, t);
+    FamilySnapshot s = await _ensureBaseline(await store.load(), yearsOld, t, ageKnown);
     final FamilyStructure intended = _withOrder(foldIntended(_base(s), _entries(s)), order);
     final TimingResult v = validateChange(intended, op, timingRaw, t);
     if (!v.ok) return FamilyWrite.no(v.reason!);
@@ -375,16 +377,16 @@ class FamilyService {
 
   /// Add one change. [timing] is {kind: now|hold|date, on?}.
   Future<FamilyWrite> addChange(FamilyPrincipal? principal,
-          {required String actorName, required int yearsOld, required Map<String, Object?> op,
+          {required String actorName, required int yearsOld, bool ageKnown = true, required Map<String, Object?> op,
           required Map<String, Object?> timing, Map<String, Object?>? story, Rhythm? order}) =>
-      _append(principal, actorName, yearsOld, order, op, timing, story, null);
+      _append(principal, actorName, yearsOld, ageKnown, order, op, timing, story, null);
 
   /// "I have told her": a NEW row; the held change then reaches her on this device.
   Future<FamilyWrite> release(FamilyPrincipal? principal,
-      {required String actorName, required int yearsOld, required String changeId, String? toldOn}) async {
+      {required String actorName, required int yearsOld, bool ageKnown = true, required String changeId, String? toldOn}) async {
     _guardian(principal);
     final String t = today();
-    FamilySnapshot s = await _ensureBaseline(await store.load(), yearsOld, t);
+    FamilySnapshot s = await _ensureBaseline(await store.load(), yearsOld, t, ageKnown);
     final String told = toldOn ?? t;
     if (!isIsoDate(told) || told.compareTo(t) > 0 || daysBetween(told, t) > 365) return const FamilyWrite.no('bad_date');
     HistoryEntry? ch;
@@ -407,10 +409,10 @@ class FamilyService {
 
   /// An undo is a NEW change that puts it back; the original stays in the history.
   Future<FamilyWrite> undo(FamilyPrincipal? principal,
-      {required String actorName, required int yearsOld, required String changeId, Map<String, Object?>? timing, Rhythm? order}) async {
+      {required String actorName, required int yearsOld, bool ageKnown = true, required String changeId, Map<String, Object?>? timing, Rhythm? order}) async {
     _guardian(principal);
     final String t = today();
-    final FamilySnapshot s = await _ensureBaseline(await store.load(), yearsOld, t);
+    final FamilySnapshot s = await _ensureBaseline(await store.load(), yearsOld, t, ageKnown);
     HistoryEntry? ch;
     for (final FamilyRecord r in s.records) {
       if (r.entry.id == changeId) ch = r.entry;
@@ -422,7 +424,7 @@ class FamilyService {
     final bool reached = releasedIds(_entries(s), t).contains(changeId);
     // Undoing something that never reached her must not announce anything to her: now.
     final Map<String, Object?> tm = timing ?? (reached ? defaultTiming(inv).toJson() : Timing.now.toJson());
-    return _append(principal, actorName, yearsOld, order, inv, tm, null, changeId);
+    return _append(principal, actorName, yearsOld, ageKnown, order, inv, tm, null, changeId);
   }
 
   /// The child's own read: only what has been released to her on this device.

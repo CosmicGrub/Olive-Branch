@@ -54,6 +54,7 @@ import 'guardian_local_scope.dart';
 import 'guardian_more.dart';
 import 'guardian_state_line.dart';
 import 'handover_notes.dart';
+import 'local_services.dart';
 import 'meds_care.dart';
 import 'message_banking.dart';
 import 'morning_briefing.dart';
@@ -496,13 +497,10 @@ List<_TileSpec> _kGuardianTiles({
         // The age the local family locked (guardian_local_scope.dart); 9 is the hub's own
         // long-standing default when this tree has no local family.
         childAge: GuardianLocalScope.maybeOf(context)?.family?.age ?? 9,
+        ageKnown: GuardianLocalScope.maybeOf(context)?.family?.age != null,
         baseUrl: baseUrl, guardianId: guardianId,
-        // GuardianMoreScreen.childId is non-nullable (it also keys the
-        // family-agreement fetch, which needs SOME concrete child even
-        // pre-live-session) — same seed-dev.mjs 'Ivy' fallback
-        // main_live.dart's own defaultValue uses, not a fabricated
-        // placeholder.
-        childId: childId ?? 'aaaaaaaa-0000-4000-8000-000000000001',
+        // No child id given: the child this phone's own records are about, never a made-up one.
+        childId: childId ?? LocalServices.current.childId,
         availabilityHttpClient: availabilityHttpClient)))),
 ];
 

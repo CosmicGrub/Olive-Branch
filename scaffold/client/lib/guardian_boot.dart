@@ -181,9 +181,12 @@ Future<void> bootLiveGuardian({required String guardianId, required AuthSession 
     await bootGuardianFlow(DeviceRole.other);
     return;
   }
-  final GuardianLocalController controller = GuardianLocalController(local, family: family);
+  void again() => unawaited(bootLiveGuardian(guardianId: guardianId, session: session));
   // Offline (the server could not be asked) with a local family: its own home, not an error.
-  if (serverHasPin == null && entry == GuardianEntry.home && family != null) {
+  final bool offline = serverHasPin == null && entry == GuardianEntry.home && family != null;
+  final GuardianLocalController controller = GuardianLocalController(local,
+      family: family, onReconnect: offline ? again : null, onDataCleared: again);
+  if (offline) {
     runApp(OliveLocalGuardian(initialTheme: initialTheme, controller: controller));
     return;
   }
@@ -268,7 +271,8 @@ Future<void> bootGuardianFlow(DeviceRole role, {bool reuseStorage = false}) asyn
   if (family != null && pinSet) {
     unawaited(_startUpdater());
     final GuardianLocalController controller =
-        GuardianLocalController(local, family: family, onConnect: _openConnect, onAccount: _openAccount);
+        GuardianLocalController(local, family: family, onConnect: _openConnect, onAccount: _openAccount,
+            onDataCleared: () => unawaited(bootGuardianFlow(role)));
     runApp(OliveLocalGuardian(initialTheme: defaultAppTheme, controller: controller));
     return;
   }

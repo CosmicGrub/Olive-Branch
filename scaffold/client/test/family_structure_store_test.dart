@@ -235,6 +235,12 @@ void main() {
       expect(k.view.ladder['ownList'], isTrue);
       expect(k.view.hasTile('myList'), isTrue);
     });
+    test('a stand-in age never decides which home she is held at', () async {
+      final Rig r = await Rig.make();
+      await r.svc.overview(guardian, yearsOld: 9, ageKnown: false);
+      await r.svc.addChange(guardian, actorName: 'Mom', yearsOld: 9, ageKnown: false, op: putHome(home('h1', 'H')), timing: now);
+      expect((await r.svc.childSnapshot(child, childId: 'c1', yearsOld: 13)).view.band, 't13');
+    });
     test('without a birth date the band comes from the age she is given', () async {
       final Rig r = await Rig.make();
       expect((await r.svc.childSnapshot(child, childId: 'c1', yearsOld: 4)).view.band, 't34');

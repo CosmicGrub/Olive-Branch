@@ -288,8 +288,8 @@ class CompassRefused implements Exception {
 /// What the family builder already holds, as Compass answer ids (a quiet hint
 /// beside the question, never ticked for her). Reads only counts: how many homes
 /// she sleeps in and whether anyone is marked away. A guardian-only read.
-Future<List<String>> builderHintsFor(FamilyPrincipal principal, int yearsOld) async {
-  final o = await localFamilyService.overview(principal, yearsOld: yearsOld);
+Future<List<String>> builderHintsFor(FamilyPrincipal principal, int yearsOld, {bool ageKnown = true}) async {
+  final o = await localFamilyService.overview(principal, yearsOld: yearsOld, ageKnown: ageKnown);
   return builderHints(
       sleepingHomes: o.intended.homes.where((Home h) => h.childSleeps).length,
       someoneAway: o.intended.people.any((Person p) => p.isAwayFlag));

@@ -129,17 +129,19 @@ class _GuardiansOnly extends StatelessWidget {
 class FamilyContext {
   const FamilyContext({
     required this.service, required this.principal, this.actorName = 'A guardian',
-    this.childName = 'Ivy', this.yearsOld = 7, this.order,
+    this.childName = 'Ivy', this.yearsOld = 7, this.ageKnown = true, this.order,
   });
   final FamilyService service;
   final FamilyPrincipal principal;
   final String actorName;
   final String childName;
   final int yearsOld;
+  /// False when [yearsOld] is only a stand-in (nobody has told this phone her age).
+  final bool ageKnown;
   /// A court-ordered rhythm, when one is known on this device (shown locked).
   final Rhythm? order;
 
-  Future<FamilyOverview> overview() => service.overview(principal, yearsOld: yearsOld, order: order);
+  Future<FamilyOverview> overview() => service.overview(principal, yearsOld: yearsOld, ageKnown: ageKnown, order: order);
 }
 
 void _push(BuildContext context, Widget w, VoidCallback reload) =>
@@ -244,7 +246,7 @@ class _FamilyStructureState extends State<FamilyStructureScreen> {
                     key: Key('release_${r.entry.id}'),
                     onPressed: () async {
                       await widget.ctx.service.release(widget.ctx.principal,
-                          actorName: widget.ctx.actorName, yearsOld: widget.ctx.yearsOld, changeId: r.entry.id);
+                          actorName: widget.ctx.actorName, yearsOld: widget.ctx.yearsOld, ageKnown: widget.ctx.ageKnown, changeId: r.entry.id);
                       await _load();
                     },
                     child: const Text('I have told her'))),
@@ -618,7 +620,7 @@ class _ChangePreviewState extends State<ChangePreviewScreen> {
   Future<void> _save() async {
     setState(() { _saving = true; _error = null; });
     final FamilyWrite w = await widget.ctx.service.addChange(widget.ctx.principal,
-        actorName: widget.ctx.actorName, yearsOld: widget.ctx.yearsOld, op: widget.op,
+        actorName: widget.ctx.actorName, yearsOld: widget.ctx.yearsOld, ageKnown: widget.ctx.ageKnown, op: widget.op,
         timing: _timing().toJson(), story: _storyOrNull(), order: widget.ctx.order);
     if (!mounted) return;
     if (!w.ok) {
@@ -816,7 +818,7 @@ class _FamilyHistoryState extends State<FamilyHistoryScreen> {
             onPressed: () async {
               final ScaffoldMessengerState messenger = ScaffoldMessenger.of(context);
               final FamilyWrite w = await widget.ctx.service.undo(widget.ctx.principal,
-                  actorName: widget.ctx.actorName, yearsOld: widget.ctx.yearsOld, changeId: r.entry.id, order: widget.ctx.order);
+                  actorName: widget.ctx.actorName, yearsOld: widget.ctx.yearsOld, ageKnown: widget.ctx.ageKnown, changeId: r.entry.id, order: widget.ctx.order);
               if (!w.ok && mounted) {
                 messenger.showSnackBar(SnackBar(content: Text(w.reason == 'locked_by_order' ? 'That is set by a court order.' : 'Could not undo that.')));
               }
@@ -828,7 +830,7 @@ class _FamilyHistoryState extends State<FamilyHistoryScreen> {
             key: Key('histRelease_${r.entry.id}'),
             onPressed: () async {
               await widget.ctx.service.release(widget.ctx.principal,
-                  actorName: widget.ctx.actorName, yearsOld: widget.ctx.yearsOld, changeId: r.entry.id);
+                  actorName: widget.ctx.actorName, yearsOld: widget.ctx.yearsOld, ageKnown: widget.ctx.ageKnown, changeId: r.entry.id);
               await _load();
             },
             child: const Text('I have told her'))),
@@ -876,7 +878,7 @@ class _AgeBandsState extends State<AgeBandsScreen> {
 
   Future<void> _apply(Map<String, Object?> op) async {
     await widget.ctx.service.addChange(widget.ctx.principal,
-        actorName: widget.ctx.actorName, yearsOld: widget.ctx.yearsOld, op: op, timing: Timing.now.toJson(), order: widget.ctx.order);
+        actorName: widget.ctx.actorName, yearsOld: widget.ctx.yearsOld, ageKnown: widget.ctx.ageKnown, op: op, timing: Timing.now.toJson(), order: widget.ctx.order);
     await _load();
   }
 
@@ -1063,7 +1065,7 @@ class _MyPeopleState extends State<MyPeopleScreen> {
       GrownupContact(id: p.id, guardianLabel: p.name, kind: _kindOf(p.name)), age: widget.age, nicknames: _nicks);
 
   Future<void> _openSheet(ChildPerson p) async {
-    final bool canCall = widget.onCall != null && (p.buttons.contains('call') || p.buttons.contains('visit'));
+    final bool canCall = widget.onCall != null && p.buttons.contains('call'); // a supervised visit is not a call
     final bool canMsg = widget.onMessage != null && p.buttons.contains('chat');
     final bool canRename = widget.nicknames != null;
     if (!canCall && !canMsg && !canRename) return;

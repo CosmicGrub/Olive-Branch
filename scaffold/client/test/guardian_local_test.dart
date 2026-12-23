@@ -2,11 +2,15 @@
 // the local PIN, the locked-age change behind the PIN gate, "Data on this device" with no session,
 // "Connect this device" in Settings > Account, and the boot gate's three answers. No longer
 // UNVERIFIED — verified by CI. MASTERFILE §8.5.9, §8.5.10.
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:olive_client/age_lock_screens.dart';
+import 'package:olive_client/clear_local_data_screen.dart';
 import 'package:olive_client/connect_child_screen.dart';
 import 'package:olive_client/contact_labels.dart';
 import 'package:olive_client/family_structure_screens.dart' show AgeBandsScreen;
@@ -23,6 +27,7 @@ import 'package:olive_client/local_guardian_home.dart';
 import 'package:olive_client/local_pin.dart';
 import 'package:olive_client/local_pin_screens.dart';
 import 'package:olive_client/local_services.dart';
+import 'package:olive_client/parent_learn_screens.dart';
 
 class _FailingFamilies implements LocalFamilyRepository {
   _FailingFamilies(this.inner);
@@ -324,6 +329,28 @@ void main() {
       expect(more.childName, 'Ivy');
     });
 
+    testWidgets('with no locked age the hub knows its 9 is a stand-in: Learn offers everything', (t) async {
+      await t.binding.setSurfaceSize(const Size(800, 2400));
+      addTearDown(() => t.binding.setSurfaceSize(null));
+      LocalServices.install(LocalServices.memory(childId: 'kid-9'));
+      addTearDown(LocalServices.resetForTest);
+      await t.pumpWidget(const MaterialApp(
+          home: GuardianHome(
+              childName: 'Ivy', childLocalTime: '4:12 PM', childZoneAbbr: 'EDT', actorLocalTime: '3:12 PM CDT',
+              childBands: <RibbonBand>[], actorBands: <RibbonBand>[])));
+      await t.pumpAndSettle();
+      await t.ensureVisible(find.text('More'));
+      await t.tap(find.text('More'));
+      await t.pumpAndSettle();
+      final GuardianMoreScreen more = t.widget<GuardianMoreScreen>(find.byType(GuardianMoreScreen));
+      expect(more.ageKnown, isFalse);
+      expect(more.childId, 'kid-9', reason: 'the phone\'s own records, never a made-up child');
+      await t.scrollUntilVisible(find.byKey(const Key('moreLearn')), 300, scrollable: find.byType(Scrollable).first);
+      await t.tap(find.byKey(const Key('moreLearn')));
+      await t.pumpAndSettle();
+      expect(t.widget<LearnHomeScreen>(find.byType(LearnHomeScreen)).childAge, isNull);
+    });
+
     Future<ConnectChildScreen> openConnect(WidgetTester t, GuardianLocalController ctl) async {
       LocalServices.install(LocalServices.memory(childId: 'kid-1', isLive: true, demoSeeds: false));
       await pumpMore(t, ctl: ctl);
@@ -373,6 +400,33 @@ void main() {
       expect(find.byKey(const Key('clearDataWrongPin')), findsOneWidget);
       expect(find.byKey(const Key('clearDataConfirm')), findsNothing);
       expect(await ls.area('lists').get('wants'), <Object?>['bike']);
+    });
+
+    testWidgets('once cleared, nothing held in memory is left and the app starts again', (t) async {
+      final LocalServices ls = LocalServices.memory(childId: 'ivy');
+      LocalServices.install(ls);
+      addTearDown(LocalServices.resetForTest);
+      await services.pin.setPin('1234');
+      int again = 0;
+      final GuardianLocalController ctl = GuardianLocalController(services, family: family(), onDataCleared: () => again++);
+      await t.binding.setSurfaceSize(const Size(500, 5200));
+      addTearDown(() => t.binding.setSurfaceSize(null));
+      await openWipe(t, ctl: ctl);
+      t.widget<ClearLocalDataScreen>(find.byType(ClearLocalDataScreen)).onCleared!();
+      expect(again, 0, reason: 'the page still has its result to show');
+      t.state<NavigatorState>(find.byType(Navigator).first).pop();
+      await t.pumpAndSettle();
+      expect(again, 1);
+      expect(ctl.family, isNull);
+    });
+
+    testWidgets('the PIN is read again after a clear, not remembered', (t) async {
+      final MemoryLocalPinRepository repo = MemoryLocalPinRepository();
+      final LocalPinService pin = LocalPinService(repo, iterations: 500);
+      await t.runAsync(() => pin.setPin('1234'));
+      await repo.clear();
+      pin.forget();
+      expect(await pin.isSet(), isFalse);
     });
 
     testWidgets('with a local PIN and no session: a wrong PIN clears nothing; the right PIN clears everything',
@@ -430,6 +484,31 @@ void main() {
       await openSettings(t);
       expect(find.byType(GuardianSettingsHubScreen), findsOneWidget);
       expect(find.byKey(const Key('settingsRow_connect')), findsNothing);
+    });
+
+    testWidgets('a phone that opened offline can ask the server again', (t) async {
+      int asked = 0;
+      await pumpMore(t, ctl: GuardianLocalController(services, family: family(), onReconnect: () => asked++));
+      await openSettings(t);
+      await t.scrollUntilVisible(find.byKey(const Key('settingsRow_reconnect')), 300, scrollable: find.byType(Scrollable).first);
+      await t.tap(find.byKey(const Key('settingsRow_reconnect')));
+      expect(asked, 1);
+    });
+
+    testWidgets('changing the PIN of a connected account asks for the current one', (t) async {
+      await t.binding.setSurfaceSize(const Size(800, 2400));
+      addTearDown(() => t.binding.setSurfaceSize(null));
+      final MockClient server = MockClient((http.Request r) async => http.Response(
+          jsonEncode(<String, Object?>{'token': 'tok', 'hasPin': true, 'windows': <Object?>[], 'overrides': <Object?>[]}), 200));
+      await t.pumpWidget(MaterialApp(home: GuardianMoreScreen(
+          childName: 'Ivy', baseUrl: 'http://127.0.0.1:9', guardianId: 'g-1', availabilityHttpClient: server)));
+      await t.pumpAndSettle();
+      await openSettings(t);
+      t.widget<GuardianSettingsHubScreen>(find.byType(GuardianSettingsHubScreen))
+          .groups.expand((g) => g.rows).firstWhere((r) => r.id == 'pin').onTap();
+      await t.pump();
+      await t.pump(const Duration(seconds: 1));
+      expect(t.widget<GuardianSetupScreen>(find.byType(GuardianSetupScreen)).changeGuardianPin, isNotNull);
     });
 
     testWidgets('the preview (no scope) has no such row either', (t) async {

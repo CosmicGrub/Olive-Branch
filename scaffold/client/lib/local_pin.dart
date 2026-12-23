@@ -268,6 +268,12 @@ class LocalPinService {
     return _cache;
   }
 
+  /// The phone's data was cleared: read the record again next time instead of trusting the copy held here.
+  void forget() {
+    _cache = null;
+    _loaded = false;
+  }
+
   Future<bool> isSet() async => (await _record()) != null;
 
   Future<List<int>> _derive(String pin, List<int> salt, int rounds) {
