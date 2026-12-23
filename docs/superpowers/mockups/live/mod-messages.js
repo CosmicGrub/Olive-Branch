@@ -130,8 +130,10 @@ function nights(){var out=[],h=homeTz(),p0=L.parts(T(),h),hb=hmOf(sched().bed);
   return out;}
 function ruleName(r){return r.type==="wake"?"When she wakes":r.type==="night"?"On a night chosen":"At her bedtime";}
 
-function pushToKid(at){var m=M(),ok=!m.sim.pushFail;
-  m.pushLog.push({to:"k",at:at,ok:ok,text:"Something new is waiting",why:ok?null:"push_rejected"});if(m.pushLog.length>60)m.pushLog.shift();return ok;}
+/* a tablet that was never connected, was removed or is signed out cannot confirm anything */
+function kidReady(){var k=S().dev.k;return !!(k.paired&&k.sessionOk&&!k.revoked);}
+function pushToKid(at){var m=M(),ok=!m.sim.pushFail&&kidReady();
+  m.pushLog.push({to:"k",at:at,ok:ok,text:"Something new is waiting",why:ok?null:kidReady()?"push_rejected":"no_device"});if(m.pushLog.length>60)m.pushLog.shift();return ok;}
 
 function confirmDelivery(it,at,via){var m=M();it.state="delivered";it.deliveredT=at;it.lease=null;it.nextAt=0;it.failWhy=null;
   logI(it,via==="pull"?"She opened her tablet and it fetched the message":"Her tablet confirmed it holds the video",at);
@@ -143,6 +145,7 @@ function failIntent(it,at,why){it.state="failed";it.failT=at;it.failWhy=why;it.l
   notifyG("failed",at,it.by);L.emit("msg:failed",{id:it.id,why:why});}
 
 function attempt(it,at){
+  if(!kidReady()){if(it.failWhy!=="no_device")logI(it,"Waiting: no tablet is connected for her yet",at);it.state="delivering";it.lease=null;it.failWhy="no_device";it.nextAt=T()+10*MS.min;return;}
   it.attempts++;it.lease={owner:"worker-1",until:at+2*MS.min};
   logI(it,"Try "+it.attempts+": claimed it, sent a quiet notification with no content",at);
   var pushOk=pushToKid(at),kidOn=online("k");
@@ -167,7 +170,7 @@ function worker(){
   callMaintenance(now);expirySweep(now);}
 
 /* her tablet checks in (opens the app, comes back online): delivers whatever is waiting */
-function pull(at,opened){var m=M(),n=0;
+function pull(at,opened){var m=M(),n=0;if(!kidReady())return 0;
   m.intents.forEach(function(it){
     if(it.state!=="delivering"&&it.state!=="failed"&&it.state!=="ready")return;
     if(it.readyAt>at)return;
@@ -504,7 +507,7 @@ function housekeeping(){var m=M(),s=S();
   if(m.outbox.length&&online("g")&&s.dev.g.sessionOk)flushOutbox();
   if(online("k")&&s.dev.k.sessionOk){
     if(m.kidQ.length)flushKidQ();
-    if(m.intents.some(function(it){return (it.state==="delivering"||it.state==="failed")&&it.failWhy==="device_offline";}))kidSync(false);}}
+    if(m.intents.some(function(it){return (it.state==="delivering"||it.state==="failed")&&(it.failWhy==="device_offline"||it.failWhy==="no_device");}))kidSync(false);}}
 
 /* ---- the media clock: recording and playback advance with virtual time (capped at 8x so it stays watchable) ---- */
 var lastReal=Date.now();
