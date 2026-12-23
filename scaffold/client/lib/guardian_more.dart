@@ -330,7 +330,10 @@ class GuardianMoreScreen extends StatelessWidget {
     }
   }
 
-  void _open(BuildContext context, Widget screen) =>
+  void _open(BuildContext context, Widget screen) => unawaited(_visit(context, screen));
+
+  /// [_open] for a caller that acts when the screen is left again.
+  Future<void> _visit(BuildContext context, Widget screen) =>
       Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => screen));
 
   /// Real call-start — POST OliveApi.calls (server/routes.mjs's real
@@ -904,32 +907,32 @@ class GuardianMoreScreen extends StatelessWidget {
     final CompassService compass = CompassService.local(LocalServices.current, childId: childId, ports: suitePortsFor(
         rhythmVoice: RhythmVoiceService.forChild(childId), village: VillageService.forChild(childId),
         growingCare: GrowingCareStores.forChild(childId: childId), principal: me));
-    _open(context, HerSuitesScreen(childName: childName, service: compass, principal: me, open: (String key) {
+    _open(context, HerSuitesScreen(childName: childName, service: compass, principal: me, open: (String key) async {
       switch (key) {
         case 'rhythm':
-          _open(context, RhythmGuardianHubScreen(childName: childName,
+          await _visit(context, RhythmGuardianHubScreen(childName: childName,
             service: RhythmVoiceService.forChild(childId), principal: me, yearsOld: childAge));
         case 'voice':
-          _open(context, VoiceGuardianHubScreen(childName: childName,
+          await _visit(context, VoiceGuardianHubScreen(childName: childName,
             service: RhythmVoiceService.forChild(childId), principal: me, yearsOld: childAge));
         case 'growing':
-          _open(context, GrowingCareHubScreen(care: false, childName: childName, stores: GrowingCareStores.forChild(childId: childId), guardianId: guardianId ?? 'local-guardian'));
+          await _visit(context, GrowingCareHubScreen(care: false, childName: childName, stores: GrowingCareStores.forChild(childId: childId), guardianId: guardianId ?? 'local-guardian'));
         case 'care':
-          _open(context, GrowingCareHubScreen(care: true, childName: childName, stores: GrowingCareStores.forChild(childId: childId),
+          await _visit(context, GrowingCareHubScreen(care: true, childName: childName, stores: GrowingCareStores.forChild(childId: childId),
             guardianId: guardianId ?? 'local-guardian', emergency: EmergencyCardService.forChild(childId),
             medicines: _localCare(context), openEmergencyCard: _openEmergencyCard));
         case 'village':
-          _openVillage(context);
+          await _openVillage(context);
         case 'compass':
-          _open(context, CompassHubScreen(childName: childName, principal: me, service: compass,
+          await _visit(context, CompassHubScreen(childName: childName, principal: me, service: compass,
             hints: () => builderHintsFor(me, childAge)));
       }
     }));
   }
 
-  void _openVillage(BuildContext context) {
+  Future<void> _openVillage(BuildContext context) {
     final FamilyPrincipal me = FamilyPrincipal(roleName: 'guardian', userId: guardianId ?? 'local-guardian');
-    _open(context, VillageGuardianHubScreen(childName: childName,
+    return _visit(context, VillageGuardianHubScreen(childName: childName,
       service: VillageService.forChild(childId), principal: me, yearsOld: childAge,
       routineLines: () async {
         final RhythmDoc d = await RhythmVoiceService.forChild(childId).loadRhythm(me);

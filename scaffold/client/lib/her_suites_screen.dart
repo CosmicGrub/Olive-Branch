@@ -13,6 +13,8 @@
 //
 // Compass is a guardian-only page with no child side, so it has no shelf switch: its chip says "For you".
 // The page shows on or off only, never how much a suite has been used (P1).
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import 'compass_repositories.dart';
@@ -47,8 +49,8 @@ class HerSuitesScreen extends StatefulWidget {
   final CompassService service;
   final FamilyPrincipal principal;
 
-  /// Opens a suite's own page, by [HerSuite.key].
-  final void Function(String key) open;
+  /// Opens a suite's own page, by [HerSuite.key]. Completes when that page is left: its switch may have changed there.
+  final FutureOr<void> Function(String key) open;
   @override
   State<HerSuitesScreen> createState() => _HerSuitesState();
 }
@@ -87,6 +89,11 @@ class _HerSuitesState extends State<HerSuitesScreen> {
     await _load();
   }
 
+  Future<void> _openSuite(HerSuite s) async {
+    await widget.open(s.key);
+    if (mounted) await _load();
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(title: const Text('Her suites')),
@@ -117,7 +124,7 @@ class _HerSuitesState extends State<HerSuitesScreen> {
       child: Column(children: <Widget>[
         InkWell(
           key: Key('suiteOpen_${s.key}'),
-          onTap: () => widget.open(s.key),
+          onTap: () => _openSuite(s),
           child: Padding(
             padding: const EdgeInsets.fromLTRB(16, 12, 8, 4),
             child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: <Widget>[

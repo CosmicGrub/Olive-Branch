@@ -77,10 +77,18 @@ class _WantsNeedsScreenState extends State<WantsNeedsScreen> {
   final _wantController = TextEditingController();
   final _needController = TextEditingController();
 
+  /// False until her saved lists were read. Nothing is written before that: a save replaces the whole list, and what is
+  /// on the screen until then is only the starting state.
+  bool _hydrated = false;
+  Future<void>? _reading;
+
+  /// What she did before the read finished, to be done again on top of what was saved.
+  final List<(String, void Function(List<_Item>))> _early = <(String, void Function(List<_Item>))>[];
+
   @override
   void initState() {
     super.initState();
-    unawaited(_hydrate());
+    unawaited(_reading = _hydrate());
   }
 
   /// Her saved lists replace the starting ones (seeds or empty) as soon as they
@@ -89,26 +97,54 @@ class _WantsNeedsScreenState extends State<WantsNeedsScreen> {
     try {
       final wants = await _repo.load('wants');
       final needs = await _repo.load('needs');
-      if (!mounted) return;
-      setState(() {
-        if (wants != null) {
-          _wants..clear()..addAll([for (final w in wants) _Item(w.text)..done = w.done]);
-        }
-        if (needs != null) {
-          _needs..clear()..addAll([for (final n in needs) _Item(n.text)..done = n.done]);
-        }
-      });
+      _takeSaved('wants', _wants, wants);
+      _takeSaved('needs', _needs, needs);
+      _early.clear();
+      _hydrated = true;
+      if (mounted) setState(() {});
     } catch (_) {
-      // An unreadable file was quarantined by the store; start from the
-      // starting state rather than failing a child's list screen.
+      // A damaged file was set aside by the store and reads as "never saved". This is a read that did not work at all:
+      // the starting state stays on screen, and the next change reads again before it writes.
+    } finally {
+      _reading = null;
     }
   }
+
+  void _takeSaved(String list, List<_Item> items, List<({String text, bool done})>? saved) {
+    if (saved == null) return;
+    items..clear()..addAll([for (final s in saved) _Item(s.text)..done = s.done]);
+    for (final (String l, void Function(List<_Item>) edit) in _early) {
+      if (l == list) edit(items);
+    }
+  }
+
+  /// One change she made: on the screen at once, kept as soon as it safely can be.
+  void _change(String list, void Function(List<_Item>) edit) {
+    final List<_Item> items = list == 'wants' ? _wants : _needs;
+    setState(() => edit(items));
+    if (!_hydrated) _early.add((list, edit));
+    _persist(list, items);
+  }
+
+  static void Function(List<_Item>) _adding(String text) => (List<_Item> l) => l.add(_Item(text));
+
+  /// The same words twice are kept once.
+  static void Function(List<_Item>) _addingOnce(String text) => (List<_Item> l) {
+        if (!l.any((_Item i) => i.text.toLowerCase() == text.toLowerCase())) l.add(_Item(text));
+      };
+
+  static void Function(List<_Item>) _toggling(_Item item) => (List<_Item> l) {
+        final int at = l.contains(item) ? l.indexOf(item) : l.indexWhere((_Item i) => i.text == item.text);
+        if (at >= 0) l[at].done = !l[at].done;
+      };
 
   /// Fire-and-forget: her tap never waits on the disk. A failed write leaves
   /// the list on screen for this visit and says so gently.
   void _persist(String list, List<_Item> items) {
     unawaited(() async {
       try {
+        if (!_hydrated) await (_reading ??= _hydrate());
+        if (!_hydrated) throw StateError('her saved list has not been read');
         await _repo.save(list, [for (final i in items) (text: i.text, done: i.done)]);
       } catch (_) {
         if (!mounted) return;
@@ -122,15 +158,15 @@ class _WantsNeedsScreenState extends State<WantsNeedsScreen> {
   void _addWant() {
     final text = _wantController.text.trim();
     if (text.isEmpty) return;
-    setState(() { _wants.add(_Item(text)); _wantController.clear(); });
-    _persist('wants', _wants);
+    _wantController.clear();
+    _change('wants', _adding(text));
   }
 
   void _addNeed() {
     final text = _needController.text.trim();
     if (text.isEmpty) return;
-    setState(() { _needs.add(_Item(text)); _needController.clear(); });
-    _persist('needs', _needs);
+    _needController.clear();
+    _change('needs', _adding(text));
   }
 
   /// A picture is a second way to say the same thing: it adds the picture's plain
@@ -139,26 +175,18 @@ class _WantsNeedsScreenState extends State<WantsNeedsScreen> {
   void _pickWant(PictureChoice c) {
     final String text = wordsFor(c);
     if (_wants.any((_Item i) => i.text.toLowerCase() == text.toLowerCase())) return;
-    setState(() => _wants.add(_Item(text)));
-    _persist('wants', _wants);
+    _change('wants', _addingOnce(text));
   }
 
   void _pickNeed(PictureChoice c) {
     final String text = wordsFor(c);
     if (_needs.any((_Item i) => i.text.toLowerCase() == text.toLowerCase())) return;
-    setState(() => _needs.add(_Item(text)));
-    _persist('needs', _needs);
+    _change('needs', _addingOnce(text));
   }
 
-  void _toggleWant(int i) {
-    setState(() => _wants[i].done = !_wants[i].done);
-    _persist('wants', _wants);
-  }
+  void _toggleWant(int i) => _change('wants', _toggling(_wants[i]));
 
-  void _toggleNeed(int i) {
-    setState(() => _needs[i].done = !_needs[i].done);
-    _persist('needs', _needs);
-  }
+  void _toggleNeed(int i) => _change('needs', _toggling(_needs[i]));
 
   @override
   void dispose() {

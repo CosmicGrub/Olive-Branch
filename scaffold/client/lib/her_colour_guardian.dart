@@ -78,7 +78,7 @@ class _HerColourGuardianScreenState extends State<HerColourGuardianScreen> {
   }
 
   Future<void> _save(Map<String, dynamic> patch) async {
-    final r = await _store.saveArt(patch);
+    final r = await _store.saveArt(patch, ageYears: widget.childAge);
     if (!mounted) return;
     setState(() {
       if (r.ok) {
@@ -207,7 +207,7 @@ class _StyleThumb extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return Semantics(
-      button: true, selected: selected, inMutuallyExclusiveGroup: true, label: '$label style', excludeSemantics: true,
+      button: true, selected: selected, inMutuallyExclusiveGroup: true, label: '$label style', excludeSemantics: true, onTap: onTap,
       child: InkWell(
         borderRadius: BorderRadius.circular(16), onTap: onTap,
         child: Container(

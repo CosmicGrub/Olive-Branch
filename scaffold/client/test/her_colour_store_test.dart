@@ -74,6 +74,10 @@ void main() {
       expect(await s.clearColourDay(), isTrue);
       final t = await s.today();
       expect(t.ask, isTrue);
+      expect(t.colourId, 'sea', reason: 'her own answer is still there');
+      expect(t.chosenBy, 'child');
+      clock = clock.add(const Duration(minutes: 1));
+      expect((await s.answer('sunny')).colourId, 'sunny');
     });
   });
 

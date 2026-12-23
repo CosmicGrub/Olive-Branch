@@ -26,12 +26,15 @@
 // a grown-up), and lets them allow 30 more minutes for today. The total is per device: families
 // sharing one total across both homes needs the network, which is not built yet, and so does telling
 // the other guardian about a raise. The card says both. It never fakes either.
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'colour_day_logic.dart';
 import 'daily_time_logic.dart';
 import 'daily_time_store.dart';
 import 'her_colour_store.dart';
 import 'home_plan_store.dart';
+import 'play_window_gate.dart' show playWindowRecheck;
 import 'ui/olive_ui.dart';
 
 /// 930 -> "3:30 PM".
@@ -63,7 +66,7 @@ class PlayWindowScreen extends StatefulWidget {
   State<PlayWindowScreen> createState() => _PlayWindowScreenState();
 }
 
-class _PlayWindowScreenState extends State<PlayWindowScreen> {
+class _PlayWindowScreenState extends State<PlayWindowScreen> with WidgetsBindingObserver {
   late final GuardianColourStore _store = widget.store ?? sharedColourStore;
   late final HomePlanRepository _planRepo = widget.plan ?? LocalStoreHomePlanRepository.shared();
   late final DayUseRepository _usageRepo = widget.usage ?? LocalStoreDayUseRepository.shared();
@@ -76,10 +79,50 @@ class _PlayWindowScreenState extends State<PlayWindowScreen> {
   HomePlan _plan = HomePlan.defaults;
   String? _dailyMsg;
 
+  Timer? _timer;
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _timer = Timer.periodic(playWindowRecheck, (_) => _refresh());
     _load();
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _refresh();
+  }
+
+  String get _today => localDayKey((widget.clock ?? DateTime.now)());
+
+  /// Time has passed: says again what the SAVED window means right now, and what day it is. Nothing on the form moves.
+  Future<void> _refresh() async {
+    if (!_loaded) return;
+    final i = await _store.playWindow();
+    await _useToday();
+    if (mounted && i.state != _state) setState(() => _state = i.state);
+  }
+
+  /// Today's use. A screen left open over midnight must not add extra time to yesterday.
+  Future<DayUse?> _useToday() async {
+    final u = _use;
+    if (u == null || u.day == _today) return u;
+    DayUse next;
+    try {
+      next = await _usageRepo.load(_today);
+    } catch (_) {
+      next = DayUse(day: _today);
+    }
+    if (mounted) setState(() => _use = next);
+    return next;
   }
 
   Future<void> _load() async {
@@ -87,7 +130,7 @@ class _PlayWindowScreenState extends State<PlayWindowScreen> {
     final p = await _planRepo.load();
     DayUse? u;
     try {
-      u = await _usageRepo.load(localDayKey((widget.clock ?? DateTime.now)()));
+      u = await _usageRepo.load(_today);
     } catch (_) {
       u = null;
     }
@@ -147,8 +190,8 @@ class _PlayWindowScreenState extends State<PlayWindowScreen> {
   }
 
   Future<void> _allowMore() async {
-    final u = _use;
-    if (u == null || !canAllowMore(u.bonusMinutes)) return;
+    final u = await _useToday();
+    if (!mounted || u == null || !canAllowMore(u.bonusMinutes)) return;
     final next = u.copyWith(bonusMinutes: nextBonusMinutes(u.bonusMinutes));
     setState(() { _use = next; _dailyMsg = null; });
     try {

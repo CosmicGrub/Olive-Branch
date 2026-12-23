@@ -15,12 +15,13 @@
 // only. Read-aloud is the optional `speak` seam (see picture_icons.dart).
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'family_structure_logic.dart' show FamilyPrincipal;
 import 'picture_icons.dart';
-import 'read_aloud.dart' show ReadAloudScope;
+import 'read_aloud.dart' show ReadAloudController, ReadAloudScope;
 import 'rhythm_logic.dart';
 import 'rhythm_voice_repositories.dart';
 
@@ -62,12 +63,31 @@ class SensoryScope extends StatefulWidget {
 
 class _SensoryScopeState extends State<SensoryScope> {
   SensoryProfile _profile = const SensoryProfile();
+  ReadAloudController? _voice;
+
+  /// The guardian's sound level, applied to whatever is read aloud while this screen is up.
+  void _applySound() => _voice?.limitVolume(this, sensoryDefaults(_profile).volume);
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _voice = ReadAloudScope.maybeOf(context);
+    _applySound();
+  }
+
+  @override
+  void dispose() {
+    _voice?.limitVolume(this, 1);
+    super.dispose();
+  }
 
   @override
   void initState() {
     super.initState();
     widget.service.loadRhythm(childPrincipalFor(widget.service)).then((RhythmDoc d) {
-      if (mounted) setState(() => _profile = d.sensory);
+      if (!mounted) return;
+      setState(() => _profile = d.sensory);
+      _applySound();
     }).catchError((Object _) {});
   }
 
@@ -98,7 +118,8 @@ class _SensoryInherited extends InheritedWidget {
   @override
   bool updateShouldNotify(_SensoryInherited old) =>
       old.defaults.volume != defaults.volume || old.defaults.animate != defaults.animate ||
-      old.defaults.haptics != defaults.haptics || old.defaults.maxBrightness != defaults.maxBrightness;
+      old.defaults.haptics != defaults.haptics || old.defaults.maxBrightness != defaults.maxBrightness ||
+      !listEquals(old.defaults.headsUp, defaults.headsUp);
 }
 
 /// Page chrome every child screen of B and C shares. The screens wrap

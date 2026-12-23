@@ -21,6 +21,17 @@ Color _scrim() => Colors.black.withValues(alpha: 0.48);
 /// Half-height or nearly full-height sheet.
 enum SheetDetent { half, full }
 
+/// A sheet or a dialog is its own route, built above whatever set the audience and the text size on the calling screen.
+/// This carries both over, so a layer opened from a child's screen keeps her target sizes and her text size.
+Widget Function(Widget) _asSeenFrom(BuildContext context) {
+  final audience = OliveAudienceScope.of(context);
+  final scaler = MediaQuery.textScalerOf(context);
+  return (child) => Builder(
+      builder: (ctx) => MediaQuery(
+          data: MediaQuery.of(ctx).copyWith(textScaler: scaler),
+          child: OliveAudienceScope(audience: audience, child: child)));
+}
+
 /// Kit `K.bottomSheet`. Render it directly, or call [OliveBottomSheet.show].
 class OliveBottomSheet extends StatelessWidget {
   const OliveBottomSheet({
@@ -49,6 +60,7 @@ class OliveBottomSheet extends StatelessWidget {
     SheetDetent detent = SheetDetent.half,
     bool showClose = false,
   }) {
+    final keep = _asSeenFrom(context);
     return showModalBottomSheet<T>(
       context: context,
       isScrollControlled: true,
@@ -60,13 +72,13 @@ class OliveBottomSheet extends StatelessWidget {
         reverseDuration: OliveTiming.base(context),
         curve: OliveTiming.spring,
       ),
-      builder: (ctx) => OliveBottomSheet(
+      builder: (_) => keep(Builder(builder: (ctx) => OliveBottomSheet(
         title: title,
         detent: detent,
         actions: actions,
         onClose: showClose ? () => Navigator.of(ctx).maybePop() : null,
         child: builder(ctx),
-      ),
+      ))),
     );
   }
 
@@ -160,6 +172,7 @@ class OliveDialog extends StatelessWidget {
     bool stackActions = false,
     bool barrierDismissible = true,
   }) {
+    final keep = _asSeenFrom(context);
     return showDialog<T>(
       context: context,
       barrierDismissible: barrierDismissible,
@@ -169,14 +182,14 @@ class OliveDialog extends StatelessWidget {
         reverseDuration: OliveTiming.base(context),
         curve: OliveTiming.spring,
       ),
-      builder: (ctx) => OliveDialog(
+      builder: (_) => keep(Builder(builder: (ctx) => OliveDialog(
         title: title,
         body: body,
         icon: icon,
         tone: tone,
         stackActions: stackActions,
         actions: actions(ctx),
-      ),
+      ))),
     );
   }
 

@@ -125,7 +125,20 @@ class _TeenTodayState extends State<TeenToday> {
   @override
   void initState() {
     super.initState();
+    TeenRepository.changes.addListener(_load);
     unawaited(_load());
+  }
+
+  @override
+  void didUpdateWidget(TeenToday old) {
+    super.didUpdateWidget(old);
+    if (!DateUtils.isSameDay(old.now, widget.now)) unawaited(_load());
+  }
+
+  @override
+  void dispose() {
+    TeenRepository.changes.removeListener(_load);
+    super.dispose();
   }
 
   Future<void> _load() async {
@@ -173,8 +186,11 @@ class _TeenTodayState extends State<TeenToday> {
 
 // =============================================================== calendar ===
 class TeenCalendarScreen extends StatefulWidget {
-  const TeenCalendarScreen({super.key, required this.age, this.repository, this.clock});
+  const TeenCalendarScreen({super.key, required this.age, this.repository, this.clock, this.ladder});
   final int age;
+
+  /// Where a step both guardians moved later is kept (the same record "What is yours" reads).
+  final LadderRepository? ladder;
   final TeenRepository? repository;
   final DateTime Function()? clock;
 
@@ -186,6 +202,9 @@ class _TeenCalendarState extends State<TeenCalendarScreen> {
   late final TeenRepository _repo = widget.repository ?? TeenRepository.forChild();
   late int _y, _m, _d;
   List<TeenEvent> _events = const <TeenEvent>[];
+
+  /// The age this step opens at for her. Null until it has been read; until then the calendar is look-only.
+  int? _opensAt;
 
   /// The grown-ups she said yes to sharing her calendar with: new events start shared with them (she can still pick
   /// only herself on each one).
@@ -201,6 +220,18 @@ class _TeenCalendarState extends State<TeenCalendarScreen> {
     _m = n.month;
     _d = n.day;
     unawaited(_load());
+    unawaited(_loadStep());
+  }
+
+  Future<void> _loadStep() async {
+    int at = kOwnCalendarAge;
+    try {
+      final int? later = (await (widget.ladder ?? LadderRepository.forChild()).load())?.agesLater[Grant.ownCalendar];
+      if (later != null && later > at) at = later; // a step only ever moves later
+    } catch (_) {
+      // An unreadable record leaves the step at its usual age, as the ladder screen does.
+    }
+    if (mounted) setState(() => _opensAt = at);
   }
 
   Future<void> _load() async {
@@ -263,7 +294,8 @@ class _TeenCalendarState extends State<TeenCalendarScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final bool edit = canEditOwnCalendar(widget.age);
+    final int? opensAt = _opensAt;
+    final bool edit = opensAt != null && canEditOwnCalendar(widget.age) && widget.age >= opensAt;
     final List<(String, String)> people = teenGrownUps(context);
     final DateTime n = _now();
     final Map<int, DayMark> marks = <int, DayMark>{
@@ -271,9 +303,9 @@ class _TeenCalendarState extends State<TeenCalendarScreen> {
     };
     final List<TeenEvent> day = eventsOn(_events, _y, _m, _d);
     return TeenPage(title: 'My calendar', bodyKey: const Key('teenCalendar'), children: <Widget>[
-      if (!edit)
-        const OliveBanner('You can look at the calendar now. You can add your own things from 14.',
-            icon: 'calendar', key: Key('teenCalendarLookOnly')),
+      if (!edit && opensAt != null)
+        OliveBanner('You can look at the calendar now. You can add your own things from $opensAt.',
+            icon: 'calendar', key: const Key('teenCalendarLookOnly')),
       OliveCard(child: MonthCalendar(
         year: _y, month: _m, today: n.year == _y && n.month == _m ? n.day : null, selected: _d, marks: marks,
         showLegend: false, onSelect: (int d) => setState(() => _d = d), onPrevious: () => _shift(-1), onNext: () => _shift(1),
@@ -675,7 +707,8 @@ class _TeenJournalState extends State<TeenJournalScreen> {
     try {
       on = widget.lock != null && await widget.lock!.isOn();
     } catch (_) {
-      // An unreadable lock record behaves as no lock; the pages are sealed regardless.
+      // Nobody can say whether there is a lock. The younger journal's gate asks again, and stays closed until it knows.
+      on = true;
     }
     if (mounted) setState(() => _locked = on);
   }
@@ -752,7 +785,7 @@ class _TeenJournalState extends State<TeenJournalScreen> {
             if (i > 0) const Divider(height: 20),
             Column(key: Key('journalEntry.${_entries[i].id}'), crossAxisAlignment: CrossAxisAlignment.start, children: <Widget>[
               Text(friendlyDate(_entries[i].createdAt), style: OliveText.strong(context)),
-              Text(_entries[i].body, maxLines: 4, overflow: TextOverflow.ellipsis, style: OliveText.body(context)),
+              Text(_entries[i].body, style: OliveText.body(context)),
             ]),
           ],
         ])),

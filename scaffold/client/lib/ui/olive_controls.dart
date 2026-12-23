@@ -602,8 +602,11 @@ class OliveFormField extends StatefulWidget {
 }
 
 class _OliveFormFieldState extends State<OliveFormField> {
-  late final FocusNode _node = widget.focusNode ?? FocusNode();
-  late final TextEditingController _ctl = widget.controller ?? TextEditingController(text: widget.initialValue);
+  // Ours only while the parent gives none; the parent's own are never kept and never disposed here.
+  FocusNode? _ownNode;
+  TextEditingController? _ownCtl;
+  FocusNode get _node => widget.focusNode ?? (_ownNode ??= FocusNode());
+  TextEditingController get _ctl => widget.controller ?? (_ownCtl ??= TextEditingController(text: widget.initialValue));
   bool _focus = false;
 
   @override
@@ -612,13 +615,40 @@ class _OliveFormFieldState extends State<OliveFormField> {
     _node.addListener(_onFocus);
   }
 
+  @override
+  void didUpdateWidget(OliveFormField old) {
+    super.didUpdateWidget(old);
+    if (old.focusNode != widget.focusNode) {
+      (old.focusNode ?? _ownNode)?.removeListener(_onFocus);
+      if (widget.focusNode != null) {
+        _retire(_ownNode);
+        _ownNode = null;
+      }
+      _node.addListener(_onFocus);
+      _focus = _node.hasFocus;
+    }
+    if (old.controller != widget.controller) {
+      if (widget.controller != null) {
+        _retire(_ownCtl);
+        _ownCtl = null;
+      } else {
+        _ownCtl = TextEditingController(text: old.controller!.text); // what is in the field stays in it
+      }
+    }
+  }
+
+  /// The text field below lets go of the old one when it rebuilds, so it is thrown away after this frame.
+  void _retire(ChangeNotifier? n) {
+    if (n != null) WidgetsBinding.instance.addPostFrameCallback((_) => n.dispose());
+  }
+
   void _onFocus() => setState(() => _focus = _node.hasFocus);
 
   @override
   void dispose() {
     _node.removeListener(_onFocus);
-    if (widget.focusNode == null) _node.dispose();
-    if (widget.controller == null) _ctl.dispose();
+    _ownNode?.dispose();
+    _ownCtl?.dispose();
     super.dispose();
   }
 
