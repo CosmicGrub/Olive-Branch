@@ -24,6 +24,7 @@
 //    the preview before boot), so a screen built without any setup works and
 //    simply does not survive a restart; `main*.dart` installs the real,
 //    directory-backed one with [LocalServices.boot].
+import 'dart:convert' show jsonEncode;
 import 'dart:io';
 
 import 'package:path_provider/path_provider.dart';
@@ -481,6 +482,59 @@ class LocalServices {
       : LocalServices(
           store: store, childId: id, guardianId: guardianId, isLive: isLive, demoSeeds: demoSeeds, keyring: keyring);
 
+  /// Brings what was kept for ONE child under several ids ([from]) together under [into], area by area, and empties the
+  /// others, so it happens once and there is a single copy from then on. Where two of them hold the same thing the one
+  /// written last wins; if nobody can tell, [into] wins, then the order of [from]. A copy that loses is set aside in
+  /// quarantine first, never just dropped. An area that cannot be read or written is left exactly as it was.
+  Future<void> gatherChildData({required String into, required List<String> from}) async {
+    final Set<String> held = (await store.namespaces()).toSet();
+    for (final LocalDataEntry e in localDataCatalogue) {
+      if (!_movesWithChild(e)) continue;
+      final List<String> sources = <String>[
+        for (final String o in from)
+          if (o != into && held.contains(namespaceName(e, ownerId: o))) o,
+      ];
+      if (sources.isEmpty) continue;
+      try {
+        await _gatherArea(e, into, sources);
+      } catch (_) {
+        // Left where it is; the next launch tries again.
+      }
+    }
+  }
+
+  Future<void> _gatherArea(LocalDataEntry e, String into, List<String> sources) async {
+    final LocalNamespace target = area(e.area, ownerId: into);
+    final List<(LocalNamespace, Map<String, Object?>)> copies = <(LocalNamespace, Map<String, Object?>)>[];
+    final Map<String, Object?> merged = <String, Object?>{};
+    final Map<String, DateTime?> wrote = <String, DateTime?>{};
+    for (final String owner in <String>[into, ...sources]) {
+      final LocalNamespace ns = area(e.area, ownerId: owner);
+      final DateTime? at = await store.modified(ns.spec.name);
+      final Map<String, Object?> data = <String, Object?>{for (final String k in await ns.list()) k: await ns.get(k)};
+      // A file that could not be read is already in quarantine, and is not ours to remove.
+      if (data.isEmpty && ns.recovery != RecoveryKind.none) continue;
+      copies.add((ns, data));
+      for (final String k in data.keys) {
+        final DateTime? best = wrote[k];
+        if (merged.containsKey(k) && (at == null || best == null || !at.isAfter(best))) continue;
+        merged[k] = data[k];
+        wrote[k] = at;
+      }
+    }
+    for (final (LocalNamespace ns, Map<String, Object?> data) in copies) {
+      if (data.keys.any((String k) => jsonEncode(data[k]) != jsonEncode(merged[k]))) await store.setAside(ns.spec.name);
+    }
+    if (merged.isNotEmpty) await target.putAll(merged);
+    for (final (LocalNamespace ns, _) in copies) {
+      if (!identical(ns, target)) await ns.clear();
+    }
+  }
+
+  /// Waiting to send, or waiting for a device: these belong to one run of one device, not to the child.
+  static bool _movesWithChild(LocalDataEntry e) =>
+      e.scope == LocalScope.child && e.area != 'outbox' && e.area != 'onboarding';
+
   /// Copies what is kept for child [from] to child [to], area by area, where [to] has none yet. For a grown-up's phone
   /// whose notes were written before the child had her real id. An area that ANY other child already has is left alone
   /// ([placeholders] are not children), so one child's notes can never arrive under a second one. Nothing is deleted.
@@ -489,8 +543,7 @@ class LocalServices {
     final Set<String> held = (await store.namespaces()).toSet();
     final Set<String> notChildren = <String>{from, ...placeholders};
     for (final LocalDataEntry e in localDataCatalogue) {
-      // Waiting to send, or waiting for a device: these belong to one run of one device, not to the child.
-      if (e.scope != LocalScope.child || e.area == 'outbox' || e.area == 'onboarding') continue;
+      if (!_movesWithChild(e)) continue;
       final String source = namespaceName(e, ownerId: from);
       final Set<String> not = <String>{for (final String p in notChildren) namespaceName(e, ownerId: p)};
       if (!held.contains(source)) continue;

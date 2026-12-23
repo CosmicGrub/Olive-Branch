@@ -5513,6 +5513,11 @@ in the preview build. A one-line band says it is on this device only and, when t
 opens the same code screen; a successful redeem stores the identity first and boots the connected guardian shell exactly as before.
 Signing out of a connected device with a local family returns to the offline home instead of a bare code screen.
 
+**One place for her data while she has no id.** The offline home, everything under More and the phone's own storage all use the owner
+`guardian-device` (`kOfflineChildScope`). Earlier builds also kept the same child's notes under `pending-device` and under the seeded
+default child id; each boot brings what is still there into the scope being shown (`LocalServices.gatherChildData`), once: the newest copy
+of each item wins, a copy that loses is set aside in quarantine (§8.16.1), and the old scope is emptied. `onboarding` and `outbox` stay put.
+
 ### 8.5.10 Her locked age, and "My people"
 
 **The age lock, wired.** On the Kid's first run the age picker offers **5 to 15** and says "A grown-up can change this later."; what she
@@ -7085,6 +7090,9 @@ versioned.
   missing migration step) is copied to `quarantine/` — kept, never deleted, so
   it can be recovered by hand — and the namespace starts empty. The app keeps
   running; nothing here throws on a damaged file.
+- **Two copies of one thing.** When documents kept for one child under several
+  ids are brought together, a copy that is not the one shown goes to
+  `quarantine/` too (reason `conflict`) before it is replaced.
 - **Bounded.** Each namespace has a byte ceiling; a write past it is refused
   (`LocalStoreFull`) and the stored data is untouched. Nothing is ever silently
   evicted to make room, and a single stored picture is capped separately so one

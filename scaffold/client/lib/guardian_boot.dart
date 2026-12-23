@@ -54,6 +54,7 @@ import 'local_guardian_home.dart';
 import 'local_pin.dart' show kLocalGuardianScope;
 import 'local_pin_screens.dart';
 import 'local_services.dart';
+import 'onboarding_draft.dart' show kPendingDeviceScope;
 import 'pairing_redeem_screen.dart';
 import 'theme.dart';
 import 'theme_data.dart';
@@ -136,11 +137,17 @@ Future<bool> Function() _liveCheckExistingPin({required String guardianId}) {
   return () async => (await _fetchServerHasPin(guardianId)) ?? false;
 }
 
-/// Whose data a grown-up's phone keeps for her while it has no id for her (no server yet).
+/// Whose data a grown-up's phone keeps for her while it has no id for her (no server yet). The offline home, everything
+/// under More and [LocalServices.current] all use this one.
 const String kOfflineChildScope = 'guardian-device';
 
-/// The id the offline More page used to keep the same child's notes under, before Home and More agreed.
+/// The id the offline More page used to keep the same child's notes under, before Home and More agreed. It is also the
+/// seeded default a phone connected with a code looks at ([kLiveChildId]).
 const String kOldOfflineMoreScope = 'aaaaaaaa-0000-4000-8000-000000000001';
+
+/// Every id that has meant "the child of this phone, whose real id we do not have". None of them is another child.
+/// [kPendingDeviceScope] is where the unified entry left storage open before the offline home had its own scope.
+const List<String> _noIdYet = <String>[kOldOfflineMoreScope, kOfflineChildScope, kPendingDeviceScope];
 
 /// Points this phone's on-device storage at [childId], so every screen that asks for "this device's child" gets the child
 /// being shown and never another one's notes. What was written earlier on this phone for the same child comes along.
@@ -148,12 +155,11 @@ Future<void> _showChild(String childId) async {
   final LocalServices s = LocalServices.current.withChild(childId);
   LocalServices.install(s);
   try {
-    await s.adoptChildData(
-        from: childId == kOfflineChildScope ? kOldOfflineMoreScope : kOfflineChildScope,
-        to: childId,
-        placeholders: const <String>{kOfflineChildScope, kOldOfflineMoreScope});
+    final String home = _noIdYet.contains(childId) ? childId : kOfflineChildScope;
+    await s.gatherChildData(into: home, from: _noIdYet);
+    await s.adoptChildData(from: home, to: childId, placeholders: _noIdYet.toSet());
   } catch (_) {
-    // Nothing was removed: the older notes are still where they were.
+    // Nothing was lost: the older notes are still where they were.
   }
 }
 
@@ -269,23 +275,6 @@ Future<void> _startUpdater() async {
   }
 }
 
-/// The home's own Emergency card, Meds, Handover and Expenses tiles used to save under the device's scope while More
-/// used [kLiveChildId]. They share one now: a document that exists only under the device's scope is copied across once,
-/// so nothing a grown-up wrote disappears. One already under [kLiveChildId] is never overwritten.
-Future<void> adoptHomeTileDocuments(LocalServices s) async {
-  for (final String area in const <String>['emergencycard', 'coordination']) {
-    try {
-      final from = s.area(area), to = s.area(area, ownerId: kLiveChildId);
-      if ((await to.list()).isNotEmpty) continue;
-      for (final String k in await from.list()) {
-        await to.put(k, await from.get(k));
-      }
-    } catch (_) {
-      // Left where it is; the next launch tries again.
-    }
-  }
-}
-
 /// A grown-up role with no identity: the local family. Runs the guardian onboarding when there
 /// is no local family and PIN yet, otherwise opens the offline home. [reuseStorage] keeps the
 /// already-open store (the unified entry opened it to read the role).
@@ -297,12 +286,12 @@ Future<void> bootGuardianFlow(DeviceRole role, {bool reuseStorage = false}) asyn
   final bool pinSet = await _safe(local.pin.isSet, false);
   if (family != null && pinSet) {
     unawaited(_startUpdater());
-    await adoptHomeTileDocuments(LocalServices.current);
     final GuardianLocalController controller =
         GuardianLocalController(local, family: family, onConnect: _openConnect, onAccount: _openAccount,
             // Storage is opened again too: the key that sealed it was erased with it.
             onCleared: () => unawaited(bootGuardianFlow(role)));
-    runApp(OliveLocalGuardian(initialTheme: defaultAppTheme, controller: controller));
+    runApp(OliveLocalGuardian(
+        initialTheme: defaultAppTheme, controller: controller, childId: kOfflineChildScope));
     return;
   }
   // A family saved by a run that was stopped before the PIN was chosen: reopen on "Choose your PIN" (nothing asked again).
@@ -501,7 +490,7 @@ class _OliveLiveGuardianState extends State<OliveLiveGuardian> {
 /// The offline guardian: the local family's home, no server and no session. Same theme handling
 /// as [OliveLiveGuardian].
 class OliveLocalGuardian extends StatefulWidget {
-  const OliveLocalGuardian({super.key, this.initialTheme = defaultAppTheme, required this.controller, this.childId = kLiveChildId});
+  const OliveLocalGuardian({super.key, this.initialTheme = defaultAppTheme, required this.controller, required this.childId});
   final AppTheme initialTheme;
   final String childId;
   final GuardianLocalController controller;

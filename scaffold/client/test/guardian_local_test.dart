@@ -19,7 +19,6 @@ import 'package:olive_client/guardian_more.dart';
 import 'package:olive_client/guardian_settings_hub.dart';
 import 'package:olive_client/guardian_setup.dart';
 import 'package:olive_client/live_boot_plan.dart';
-import 'package:olive_client/live_common.dart' show kLiveChildId;
 import 'package:olive_client/local_family.dart';
 import 'package:olive_client/local_guardian_home.dart';
 import 'package:olive_client/local_pin.dart';
@@ -82,7 +81,7 @@ void main() {
     testWidgets('the home and everything under More are about the same child', (t) async {
       await t.binding.setSurfaceSize(const Size(800, 3000));
       addTearDown(() => t.binding.setSurfaceSize(null));
-      await t.pumpWidget(OliveLocalGuardian(controller: controller));
+      await t.pumpWidget(OliveLocalGuardian(controller: controller, childId: kOfflineChildScope));
       await t.pumpAndSettle();
       final String? homeChild = t.widget<GuardianHome>(find.byType(GuardianHome)).childId;
       expect(homeChild, isNotNull);
@@ -92,21 +91,11 @@ void main() {
       expect(t.widget<GuardianMoreScreen>(find.byType(GuardianMoreScreen)).childId, homeChild);
     });
 
-    test('a card saved from the home tile before that is carried over, and never overwrites one', () async {
-      final LocalServices s = LocalServices.memory(childId: 'pending-device', isLive: true, demoSeeds: false);
-      await s.area('emergencycard').put('doc', <String, Object?>{'v': 'home'});
-      await s.area('coordination').put('doc', <String, Object?>{'v': 'home'});
-      await s.area('coordination', ownerId: kLiveChildId).put('doc', <String, Object?>{'v': 'more'});
-      await adoptHomeTileDocuments(s);
-      expect(await s.area('emergencycard', ownerId: kLiveChildId).get('doc'), <String, Object?>{'v': 'home'});
-      expect(await s.area('coordination', ownerId: kLiveChildId).get('doc'), <String, Object?>{'v': 'more'});
-    });
-
     testWidgets('OliveLocalGuardian shows the local family\'s home: her name, this phone\'s clock, no server error',
         (t) async {
       await t.binding.setSurfaceSize(const Size(800, 2000));
       addTearDown(() => t.binding.setSurfaceSize(null));
-      await t.pumpWidget(OliveLocalGuardian(controller: controller));
+      await t.pumpWidget(OliveLocalGuardian(controller: controller, childId: kOfflineChildScope));
       await t.pumpAndSettle();
       expect(find.byType(LocalGuardianHome), findsOneWidget);
       expect(find.byType(GuardianHome), findsOneWidget);
@@ -123,7 +112,7 @@ void main() {
       final GuardianLocalController ctl =
           GuardianLocalController(services, family: family(), onRetry: () => tries++);
       await t.pumpWidget(MaterialApp(
-          home: GuardianLocalScope(controller: ctl, child: LocalGuardianHome(family: family()))));
+          home: GuardianLocalScope(controller: ctl, child: LocalGuardianHome(childId: kOfflineChildScope, family: family()))));
       await t.pumpAndSettle();
       await t.tap(find.byKey(const Key('localHomeRetry')));
       expect(tries, 1);
@@ -134,7 +123,7 @@ void main() {
           GuardianLocalController(services, family: family(), onConnect: (BuildContext _) {});
       await t.binding.setSurfaceSize(const Size(800, 2000));
       addTearDown(() => t.binding.setSurfaceSize(null));
-      await t.pumpWidget(OliveLocalGuardian(controller: withConnect));
+      await t.pumpWidget(OliveLocalGuardian(controller: withConnect, childId: kOfflineChildScope));
       await t.pumpAndSettle();
       expect(find.textContaining('connect it in Settings, under Account'), findsOneWidget);
     });
@@ -143,19 +132,19 @@ void main() {
         (t) async {
       await t.binding.setSurfaceSize(const Size(800, 2000));
       addTearDown(() => t.binding.setSurfaceSize(null));
-      await t.pumpWidget(MaterialApp(home: LocalGuardianHome(family: family(), nowHhmm: '14:05')));
+      await t.pumpWidget(MaterialApp(home: LocalGuardianHome(childId: kOfflineChildScope, family: family(), nowHhmm: '14:05')));
       await t.pumpAndSettle();
       expect(find.text('2:05 PM'), findsWidgets);
       final LocalFamily london = LocalFamily.fromAnswers(
           guardianName: 'Sam', guardianLabel: 'Dad', guardianKind: GrownupKind.dad, childName: 'Ivy', age: 7,
           homeZone: 'Europe/London');
-      await t.pumpWidget(MaterialApp(home: LocalGuardianHome(family: london, nowHhmm: '14:05')));
+      await t.pumpWidget(MaterialApp(home: LocalGuardianHome(childId: kOfflineChildScope, family: london, nowHhmm: '14:05')));
       await t.pumpAndSettle();
       expect(find.text('London'), findsOneWidget);
     });
 
     testWidgets('the local app has no pairing screen, no PIN setup and no Live banner on its way in', (t) async {
-      await t.pumpWidget(OliveLocalGuardian(controller: controller));
+      await t.pumpWidget(OliveLocalGuardian(controller: controller, childId: kOfflineChildScope));
       await t.pumpAndSettle();
       expect(find.textContaining('Live:'), findsNothing);
       expect(find.byKey(const Key('pairingCodeField')), findsNothing);
@@ -348,7 +337,7 @@ void main() {
       addTearDown(() => t.binding.setSurfaceSize(null));
       await t.pumpWidget(MaterialApp(
         builder: (BuildContext c, Widget? child) => GuardianLocalScope(controller: controller, child: child!),
-        home: LocalGuardianHome(family: family(age: 13)),
+        home: LocalGuardianHome(childId: kOfflineChildScope, family: family(age: 13)),
       ));
       await t.pumpAndSettle();
       await controller.saveFamily(family(age: 13));

@@ -135,6 +135,9 @@ abstract class StoreBackend {
   Future<void> writeAtomic(String name, Uint8List bytes);
   Future<void> delete(String name);
   Future<List<String>> names();
+
+  /// When [name] was last written, or null if there is none or nobody knows.
+  Future<DateTime?> modified(String name);
   Future<void> quarantine(String name, Uint8List bytes, String reason);
   Future<int> quarantineCount();
   /// Removes EVERY document, including quarantined copies.
@@ -144,6 +147,7 @@ abstract class StoreBackend {
 /// Holds everything in a map. For tests and for the offline preview build.
 class MemoryStoreBackend implements StoreBackend {
   final Map<String, Uint8List> _files = <String, Uint8List>{};
+  final Map<String, DateTime> _written = <String, DateTime>{};
   final List<Uint8List> _quarantine = <Uint8List>[];
 
   /// Test hook: what is actually "on disk" for [name] (for ciphertext checks).
@@ -155,10 +159,19 @@ class MemoryStoreBackend implements StoreBackend {
   @override
   Future<Uint8List?> read(String name) async => _files[name];
   @override
-  Future<void> writeAtomic(String name, Uint8List bytes) async =>
-      _files[name] = Uint8List.fromList(bytes);
+  Future<void> writeAtomic(String name, Uint8List bytes) async {
+    _files[name] = Uint8List.fromList(bytes);
+    _written[name] = DateTime.now();
+  }
+
   @override
-  Future<void> delete(String name) async => _files.remove(name);
+  Future<void> delete(String name) async {
+    _files.remove(name);
+    _written.remove(name);
+  }
+
+  @override
+  Future<DateTime?> modified(String name) async => _written[name];
   @override
   Future<List<String>> names() async => _files.keys.toList()..sort();
   @override
@@ -169,6 +182,7 @@ class MemoryStoreBackend implements StoreBackend {
   @override
   Future<void> deleteEverything() async {
     _files.clear();
+    _written.clear();
     _quarantine.clear();
   }
 }
@@ -188,6 +202,12 @@ class DirectoryStoreBackend implements StoreBackend {
     final File f = _file(name);
     if (!await f.exists()) return null;
     return f.readAsBytes();
+  }
+
+  @override
+  Future<DateTime?> modified(String name) async {
+    final FileStat s = await _file(name).stat();
+    return s.type == FileSystemEntityType.notFound ? null : s.modified;
   }
 
   @override
@@ -317,11 +337,22 @@ class LocalNamespace {
 
   /// Stores [value] (plain JSON only) under [key]. Refused with
   /// [LocalStoreFull] — leaving the stored data untouched — past the ceiling.
-  Future<void> put(String key, Object? value) => _locked(() async {
-        _checkKey(key);
-        final Object? plain = _plainJson(key, value);
+  Future<void> put(String key, Object? value) => _putAll(<String, Object?>{key: value});
+
+  /// [put] for several keys in ONE write: all of them are stored, or none. An object that keeps its own copy of what it
+  /// read is told to read again ([epoch]).
+  Future<void> putAll(Map<String, Object?> values) async {
+    await _putAll(values);
+    _epoch++;
+  }
+
+  Future<void> _putAll(Map<String, Object?> values) => _locked(() async {
+        values.keys.forEach(_checkKey);
+        final Map<String, Object?> plain = <String, Object?>{
+          for (final MapEntry<String, Object?> e in values.entries) e.key: _plainJson(e.key, e.value),
+        };
         final Map<String, Object?> data = await _load();
-        final Map<String, Object?> next = <String, Object?>{...data, key: plain};
+        final Map<String, Object?> next = <String, Object?>{...data, ...plain};
         final String json = jsonEncode(next);
         if (utf8.encode(json).length > spec.maxBytes) {
           throw LocalStoreFull(spec.name, spec.maxBytes);
@@ -375,7 +406,7 @@ class LocalNamespace {
     return out;
   }
 
-  /// Goes up each time what is stored was removed from under this namespace (a wipe, a forgotten profile, [clear]), so
+  /// Goes up each time what is stored changed under this namespace (a wipe, a forgotten profile, [clear], [putAll]), so
   /// an object that keeps its own copy of what it read knows to read again.
   int get epoch => _epoch;
   int _epoch = 0;
@@ -442,7 +473,16 @@ class LocalStore {
   /// Every namespace that currently has a document on disk.
   Future<List<String>> namespaces() => backend.names();
 
-  /// How many damaged documents are held in quarantine.
+  /// When the document [name] was last written, or null if there is none or nobody knows.
+  Future<DateTime?> modified(String name) => backend.modified(name);
+
+  /// Keeps a copy of the document [name], as it is now, in quarantine: it is about to be replaced by another one.
+  Future<void> setAside(String name) async {
+    final Uint8List? raw = await backend.read(name);
+    if (raw != null) await backend.quarantine(name, raw, 'conflict');
+  }
+
+  /// How many damaged or set-aside documents are held in quarantine.
   Future<int> quarantined() => backend.quarantineCount();
 
   /// Deletes every document whose name starts with [prefix] (for example
