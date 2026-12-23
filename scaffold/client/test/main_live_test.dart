@@ -57,6 +57,7 @@ void main() {
       expect(find.byType(KioskShell), findsOneWidget);
       final home = tester.widget<LiveChildHomeScreen>(find.byType(LiveChildHomeScreen));
       expect(home.childId, 'redeemed-child-42');
+      expect(home.calls, isNotNull, reason: 'calls are owned above the kiosk shell, which replaces her home');
     });
 
     testWidgets('a locally paired tablet (localHome) reaches her home with no session and asks no server at all', (tester) async {
@@ -73,6 +74,7 @@ void main() {
         await tester.pump(const Duration(seconds: 30));
         final home = tester.widget<LiveChildHomeScreen>(find.byType(LiveChildHomeScreen));
         expect(home.localOnly, isTrue);
+        expect(home.calls, isNull);
         expect(home.localName, 'Ivy');
         expect(home.localAge, 6);
         expect(find.byKey(const Key('childOfflineIcon')), findsNothing);

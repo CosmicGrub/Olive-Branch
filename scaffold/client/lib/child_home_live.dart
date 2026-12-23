@@ -75,12 +75,10 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'activity_overrides.dart';
-import 'api_client.dart';
 import 'auth_session.dart';
-import 'call_knock.dart' show KnockEnd;
-import 'call_knock_screen.dart' show CallKnockScreen;
 import 'calendar_day_logic.dart' show DayPartLite, clockSkewMinutes, hhmmAt;
 import 'call_screen.dart';
+import 'child_calls.dart';
 import 'child_home.dart';
 import 'child_receive.dart' show drainOpenedReceipts;
 import 'child_home_bands_ui.dart' show LocalMidnightWatch;
@@ -89,13 +87,10 @@ import 'family_structure_logic.dart' show FamilyPrincipal;
 import 'family_structure_store.dart';
 import 'access_settings.dart' show kChildTarget, sharedAccess;
 import 'access_shell.dart' show sharedReadAloud;
-import 'game_logic.dart' show neutralGrownUp;
 import 'local_repositories.dart';
 import 'local_services.dart';
-import 'incoming_call.dart';
 import 'incoming_call_channel.dart';
 import 'push_channel.dart';
-import 'push_config.dart';
 import 'push_service.dart';
 import 'wear_sync_channel.dart';
 
@@ -111,6 +106,7 @@ class LiveChildHomeScreen extends StatefulWidget {
     this.pushChannel,
     this.pushService,
     this.incomingCallChannel,
+    this.calls,
     this.navigatorKey,
     this.familyService,
     this.clock,
@@ -142,6 +138,10 @@ class LiveChildHomeScreen extends StatefulWidget {
 
   /// Injectable for tests: the phone's own ring surface (incoming_call_channel.dart). Null = the real bridge.
   final IncomingCallChannel? incomingCallChannel;
+
+  /// Push and incoming calls, owned by the app's root so that they go on while the kiosk shows its PIN gate in place
+  /// of this screen (child_calls.dart). Null = this screen owns its own for as long as it is up.
+  final ChildCalls? calls;
   /// The real, previously-missing wire call_knock_screen.dart's own header
   /// named directly: "a `call_incoming` push carries only kind/ref/
   /// callHandle — buildCallIncomingHandler is real, tested wiring ready to
@@ -189,6 +189,9 @@ class _LiveChildHomeScreenState extends State<LiveChildHomeScreen> {
   // end of the catalogue so a young child never meets an older child's games
   // or screens — the age gate must never fail open.
   static const int _failClosedAge = 5;
+  // A tablet with no server that was never told an age: the youngest age Olive supports, so it opens the 3 to 4 home
+  // and none of the older ones' games. Nothing later corrects it there until a grown-up connects it again.
+  static const int _unknownLocalAge = 3;
   int _childAge = _failClosedAge;
   // C-10: today's real day parts in HER zone, from GET /now's `dayParts`.
   List<DayPartLite> _dayParts = const <DayPartLite>[];
@@ -221,8 +224,8 @@ class _LiveChildHomeScreenState extends State<LiveChildHomeScreen> {
   String? _sessionToken;
   late final WearSyncChannel _wearSync = widget.wearSync ?? WearSyncChannel();
   PushChannel? _pushChannel;
-  PushService? _pushService;
-  IncomingCallController? _calls;
+  // The app's own (it outlives this screen), else one this screen makes and puts away itself.
+  ChildCalls? _calls;
   // Her derived home (age band, My people, birthday line) from the local family structure.
   // Null (never loaded, or the local read failed) renders the home exactly as before.
   FamilyChildSnapshot? _family;
@@ -280,15 +283,21 @@ class _LiveChildHomeScreenState extends State<LiveChildHomeScreen> {
     super.initState();
     // Registered before `_load()` resolves on purpose -- see file header.
     _wearSync.listenForCallDad(_handleWatchCallDad);
-    _attachCalls();
+    // Same gates as ever: a connected device (not a locally paired tablet) and no injected test channel.
+    if (!widget.localOnly && widget.pushChannel == null) {
+      _calls = widget.calls ??
+          ChildCalls(
+            baseUrl: widget.baseUrl, childId: widget.childId, navigatorKey: widget.navigatorKey,
+            httpClient: widget.httpClient, pushService: widget.pushService, channel: widget.incomingCallChannel);
+      _calls!.attach();
+    }
     _load();
   }
 
   @override
   void dispose() {
     _pushChannel?.dispose();
-    _pushService?.dispose();
-    _calls?.dispose();
+    if (widget.calls == null) _calls?.dispose();
     super.dispose();
   }
 
@@ -309,7 +318,7 @@ class _LiveChildHomeScreenState extends State<LiveChildHomeScreen> {
     final int? knownAge = (cached?.ageLocked ?? false)
         ? (cached?.yearsOld ?? widget.localAge)
         : sameAsBefore ? (cached?.yearsOld ?? widget.localAge) : (widget.localAge ?? cached?.yearsOld);
-    final int age = knownAge ?? _failClosedAge;
+    final int age = knownAge ?? _unknownLocalAge;
     try {
       family = await (widget.familyService ?? localFamilyService).childSnapshot(
           FamilyPrincipal(roleName: 'child', childId: widget.childId),
@@ -414,6 +423,8 @@ class _LiveChildHomeScreenState extends State<LiveChildHomeScreen> {
         );
         _overrides = overridesJson == null ? null : decodeActivityOverrides(overridesJson);
         _sessionToken = api.sessionToken;
+        _calls?.childName = _childName;
+        _calls?.callerName = _presence?.name;
         _family = family;
         _state = _LoadState.ready;
       });
@@ -519,38 +530,9 @@ class _LiveChildHomeScreenState extends State<LiveChildHomeScreen> {
       builder: (_) => CallScreen(who: 'ivy', displayName: _childName)));
   }
 
-  // The knock, wired as soon as this screen opens and NOT behind the server load. A ring that opened the app from
-  // a closed state (the phone posted it natively) is waiting in IncomingCallBridge for exactly one "attach"; if
-  // that waited for fetchMe/inbox/presence to succeed, a slow or unreachable server would lose the ring (it ages
-  // past the knock's ninety seconds, or the load fails and attach never runs). Only the push-token registration
-  // (_initPush) needs a session. Same gates as before: a connected device (not a locally paired tablet), a build
-  // with push on, no injected test channel, and a navigator to knock on.
-  void _attachCalls() {
-    if (widget.localOnly || widget.pushChannel != null) return;
-    final GlobalKey<NavigatorState>? navKey = widget.navigatorKey;
-    if (navKey == null) return;
-    if (widget.pushService == null && FcmConfig.fromEnvironment() == null) return; // push is off in this build
-    Future<OliveApi> freshApi() => apiFor(widget.baseUrl, childId: widget.childId, client: widget.httpClient);
-    final IncomingCallController calls = IncomingCallController(
-      navigatorKey: navKey,
-      channel: widget.incomingCallChannel ?? IncomingCallChannel(),
-      childId: widget.childId,
-      apiProvider: freshApi,
-      // The caller's name is not in the push (it is content-free); a neutral phrase until the home knows who is free.
-      buildKnock: (String ref, void Function(KnockEnd) ended, Future<void> Function() callEnded) =>
-          CallKnockScreen(
-            from: _presence?.name ?? neutralGrownUp, who: 'ivy',
-            displayName: _childName.isEmpty ? 'there' : _childName,
-            sessionId: ref, childId: widget.childId,
-            apiProvider: freshApi, onEnded: ended, onCallEnded: callEnded),
-    );
-    _calls = calls;
-    unawaited(calls.attach());
-  }
-
   // Push and calls for a CONNECTED child device (§11, §7.18). Runs after this screen has a real session, and is
   // never allowed to fail this screen's own readiness or to show her anything:
-  //  * a build with no Firebase settings does nothing here at all (push_service.dart, push_config.dart);
+  //  * a build with no Firebase settings does nothing here at all (child_calls.dart, push_config.dart);
   //  * a locally paired tablet never reaches this method (it has no session, `_load` returns early);
   //  * an injected [PushChannel] (tests) is used exactly as it always was.
   // What each push means once it arrives is push_service.dart's PushDispatcher: a ring becomes a knock
@@ -568,22 +550,7 @@ class _LiveChildHomeScreenState extends State<LiveChildHomeScreen> {
       }
       return;
     }
-    final PushService service = widget.pushService ?? PushService();
-    if (widget.pushService == null && FcmConfig.fromEnvironment() == null) return; // push is off in this build
-    // A reload of this screen starts push again: put the earlier listener away first. The knock controller is NOT
-    // recreated: it was attached when the screen opened (_attachCalls), so a reload cannot knock twice.
-    _pushService?.dispose();
-    _pushService = service;
-    final IncomingCallController? calls = _calls;
-    final PushDispatcher dispatcher = PushDispatcher(
-      onCallIncoming: calls == null ? null : (String ref) => calls.onRing(ref),
-      onCallCancelled: calls == null ? null : (String ref) => calls.onCancel(ref),
-      // message_ready is deliberately not wired here (MASTERFILE 7.19 and 7.20): her home carries no dot or count,
-      // so there is nothing for it to refresh. The Messages screen reads her inbox itself, on open, on return to
-      // the app and every minute, and the system banner has already told a closed app that something is waiting.
-    );
-    final OliveApi api = OliveApi(widget.baseUrl, token, client: widget.httpClient, session: AuthSession.current);
-    await service.start(api: api, onPointer: dispatcher.handle);
+    await _calls?.startPush(token);
   }
 
   /// The no-signal home. See the file header: pictures only, never raw text.

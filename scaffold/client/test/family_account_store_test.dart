@@ -26,6 +26,8 @@ class _Broken implements AccountRecordStore {
   Future<void> clear() async => throw StateError('store is damaged');
 }
 
+Future<List<String>> noServer() async => throw StateError('no signal');
+
 void main() {
   group('the account record (device.account)', () {
     test('is catalogued, sealed, small, and holds no name and no secret', () {
@@ -113,18 +115,39 @@ void main() {
     test('a build that names a child keeps it', () async {
       final AccountRecordStore s = MemoryAccountRecordStore();
       await s.save(AccountRecord(stage: AccountStage.childAdded, childId: _id, at: DateTime.utc(2026)));
-      expect(await resolveLiveChildId(fallback: fallback, buildNamesChild: true, record: s), fallback);
+      expect(await resolveLiveChildId(fallback: fallback, buildNamesChild: true, record: s, childIds: noServer), fallback);
     });
 
     test('otherwise the child added to this phone\'s account', () async {
       final AccountRecordStore s = MemoryAccountRecordStore();
       await s.save(AccountRecord(stage: AccountStage.childAdded, childId: _id, at: DateTime.utc(2026)));
-      expect(await resolveLiveChildId(fallback: fallback, buildNamesChild: false, record: s), _id);
+      expect(await resolveLiveChildId(fallback: fallback, buildNamesChild: false, record: s, childIds: noServer), _id);
     });
 
     test('with no account, the default; a damaged store never stops the shell opening', () async {
-      expect(await resolveLiveChildId(fallback: fallback, buildNamesChild: false, record: MemoryAccountRecordStore()), fallback);
-      expect(await resolveLiveChildId(fallback: fallback, buildNamesChild: false, record: _Broken()), fallback);
+      expect(await resolveLiveChildId(fallback: fallback, buildNamesChild: false, record: MemoryAccountRecordStore(), childIds: noServer), fallback);
+      expect(await resolveLiveChildId(fallback: fallback, buildNamesChild: false, record: _Broken(), childIds: noServer), fallback);
+    });
+  });
+
+  group('an account that has no child on record', () {
+    const String fallback = 'aaaaaaaa-0000-4000-8000-000000000001';
+    Future<AccountRecordStore> signedUp() async {
+      final AccountRecordStore s = MemoryAccountRecordStore();
+      await s.save(AccountRecord(stage: AccountStage.signedUp, at: DateTime.utc(2026)));
+      return s;
+    }
+
+    test('made and left before a child was added: there is no child to open on, with or without a server', () async {
+      expect(await resolveLiveChildId(fallback: fallback, buildNamesChild: false, record: await signedUp(), childIds: noServer), isNull);
+      expect(await resolveLiveChildId(fallback: fallback, buildNamesChild: false, record: await signedUp(), childIds: () async => <String>[]), isNull);
+    });
+
+    test('a child the server lists (an invite said yes to, an account recovered) is opened on and kept', () async {
+      final AccountRecordStore s = await signedUp();
+      expect(await resolveLiveChildId(fallback: fallback, buildNamesChild: false, record: s, childIds: () async => <String>['../x', _id]), _id);
+      expect((await s.load())!.childId, _id);
+      expect(await resolveLiveChildId(fallback: fallback, buildNamesChild: false, record: s, childIds: noServer), _id);
     });
   });
 
@@ -138,7 +161,7 @@ void main() {
       await forgetAccountOnThisPhone(record: rec, pending: pend);
       expect(await rec.load(), isNull);
       expect(await pend.load(), isNull);
-      expect(await resolveLiveChildId(fallback: fallback, buildNamesChild: false, record: rec), fallback);
+      expect(await resolveLiveChildId(fallback: fallback, buildNamesChild: false, record: rec, childIds: noServer), fallback);
     });
 
     test('a store that cannot be cleared never stops it, and the other one is still cleared', () async {

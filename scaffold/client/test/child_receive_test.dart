@@ -1,6 +1,7 @@
 // No longer UNVERIFIED — verified by CI (this file). OLIVE BRANCH — child_receive.dart: the child's receive path.
 // MASTERFILE §7.19. Parsing what the delivery worker made ready, the global child-payload sweep, and the receipt
 // queue that rides on the existing offline outbox.
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -224,6 +225,34 @@ void main() {
       await mem.queue.record('m1', (String id) async => sent.add(id));
       expect(sent, <String>['m1']);
       expect(mem.items, isEmpty);
+    });
+
+    test('the receipt is written down before the server is asked, so an app closed meanwhile still has it', () async {
+      final _Mem mem = _Mem();
+      final Completer<void> never = Completer<void>();
+      unawaited(mem.queue.record('m1', (String id) => never.future));
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+      expect(mem.items.single.payload, <String, Object?>{'messageId': 'm1'});
+      // The next start of the app, over what was kept, sends it straight away.
+      final _Mem next = _Mem()..items = List<OutboxItem>.of(mem.items);
+      final List<String> heard = <String>[];
+      await next.queue.drain((String id) async => heard.add(id));
+      expect(heard, <String>['m1']);
+      expect(next.items, isEmpty);
+      never.complete();
+    });
+
+    testWidgets('a server that never answers holds nobody up: the try ends, and the receipt waits', (t) async {
+      final _Mem mem = _Mem()..items = <OutboxItem>[_receipt('old')];
+      Future<void> stalls(String id) => Completer<void>().future;
+      bool done = false;
+      unawaited(mem.queue.record('m1', stalls).then((_) => mem.queue.drain(stalls)).then((_) => done = true));
+      await t.pump(ReceiptQueue.sendLimit);
+      await t.pump(ReceiptQueue.sendLimit);
+      await t.pump();
+      expect(done, isTrue);
+      expect(mem.items, hasLength(2));
+      expect(mem.items.map((OutboxItem i) => i.lastError), everyElement('network'));
     });
 
     test('no signal: the receipt waits (a plain id, nothing else), is never thrown, and is never duplicated', () async {

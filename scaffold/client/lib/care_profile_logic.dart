@@ -833,6 +833,9 @@ String cpDoctorSheetText({
     b.writeln('EMERGENCY CARD (as written by a guardian)');
     if (card.allergies.isNotEmpty) b.writeln('Allergies: ${card.allergies.join('; ')}');
     if (card.conditions.isNotEmpty) b.writeln('Conditions: ${card.conditions.join('; ')}');
+    if (card.medicines.isNotEmpty) {
+      b.writeln('Medicines: ${card.medicines.map((m) => m.dose.isEmpty ? m.name : '${m.name}, ${m.dose}').join('; ')}');
+    }
     if (!card.doctor.isEmpty) {
       b.writeln(
         'Doctor: ${<String>[
@@ -851,7 +854,8 @@ String cpDoctorSheetText({
   b.writeln('MEDICINES (from the medicines log, as written)');
   final List<CpMedLine> lines = cpMedicineLines(meds);
   if (lines.isEmpty) {
-    b.writeln('(none written)');
+    // The emergency card keeps its own list: never say "none" when it names some.
+    b.writeln((card?.medicines ?? const []).isEmpty ? '(none written)' : '(none written in the log; see the emergency card above)');
   } else {
     for (final CpMedLine m in lines) {
       b.writeln('- ${m.text}');
