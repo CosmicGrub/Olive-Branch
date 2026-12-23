@@ -9,8 +9,9 @@
 // Words in curly braces are filled in at render time: {name} is her first name, or "her" when there is none.
 import 'package:flutter/material.dart';
 
-import 'child_home_bands.dart' show BandTile, kBandTiles;
+import 'child_home_bands.dart' show BandTile, homeLayoutFor, kBandTiles, kTilesWithDestination, bandTileTitle;
 import 'child_home_bands_ui.dart' show bandIcon;
+import 'child_home_growth.dart' show protoBandOfAge;
 
 /// Raised by one every time the script gains an entry (extension step 3 in the script document).
 const int kGuidedScriptVersion = 1;
@@ -369,3 +370,39 @@ final List<GuidedEntry> kBaseGuidedEntries = <GuidedEntry>[
     action: "Let's go",
   ),
 ];
+
+/// [cards], resolved against her ACTUAL age-band home: the base icon cards (c.day, c.messages, c.stories,
+/// c.colour, c.more) are written to t57's layout, but each band's home is genuinely different (t812 has no "My
+/// day" or "Colour" at all; t1317 renames "Play together" to "Downtime"), and main_live.dart's real home is
+/// given her age while her welcome, until now, was not. A label is only ever touched when its title names one of
+/// [kBandTiles] (c.extra's own labels, registered per feature by guided_registry.dart, never do, and pass through
+/// unchanged): checked against the SAME per-band layout and naming her real home itself draws from
+/// ([homeLayoutFor], [bandTileTitle]) — never a second, hand-kept notion of which band has which tile. A band-tile
+/// label whose tile is not on her actual home is dropped; a card left with none of its labels is dropped entirely
+/// (its title and words still name them, and nothing stands in for a label that is not there); a kept one is
+/// renamed for her band, same as the tile she will meet afterward.
+List<GuidedEntry> childWelcomeCardsForAge(List<GuidedEntry> cards, int? age) {
+  if (age == null) return cards;
+  final String band = protoBandOfAge(age);
+  final Set<String> present = homeLayoutFor(band, age: age).all.where(kTilesWithDestination.contains).toSet();
+  final Map<String, String> idByTitle = <String, String>{for (final BandTile t in kBandTiles.values) t.title: t.id};
+
+  final List<GuidedEntry> out = <GuidedEntry>[];
+  for (final GuidedEntry e in cards) {
+    if (e.labels.isEmpty) {
+      out.add(e);
+      continue;
+    }
+    final List<GuidedLabel> kept = <GuidedLabel>[];
+    for (final GuidedLabel l in e.labels) {
+      final String? id = idByTitle[l.label];
+      if (id == null) {
+        kept.add(l);
+      } else if (present.contains(id)) {
+        kept.add(GuidedLabel(l.icon, bandTileTitle(id, band), l.line));
+      }
+    }
+    if (kept.isNotEmpty) out.add(e.withLabels(kept));
+  }
+  return out;
+}

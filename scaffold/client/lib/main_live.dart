@@ -838,6 +838,7 @@ class _OliveLiveState extends State<OliveLive> {
           child: ChildWelcomeHost(
             enabled: widget.localHome,
             name: widget.localName,
+            childAge: widget.localAge,
             child: LiveChildHomeScreen(
               baseUrl: _dartDefineBaseUrl,
               childId: widget.childId,

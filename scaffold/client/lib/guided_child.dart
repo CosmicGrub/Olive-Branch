@@ -40,6 +40,7 @@ class ChildWelcomeHost extends StatefulWidget {
     this.scriptVersion = kGuidedScriptVersion,
     this.simulate = kSimOnboarding,
     this.prove,
+    this.childAge,
   });
 
   final Widget child;
@@ -47,6 +48,11 @@ class ChildWelcomeHost extends StatefulWidget {
 
   /// False for a tablet that is not locally paired (the connected build): nothing is ever shown.
   final bool enabled;
+
+  /// Her age, sealed into the credential (pairing_protocol.dart); null = not known yet. Resolves which icon labels
+  /// her welcome shows and what they are called, the same as her real home ([childWelcomeCardsForAge]) — with no
+  /// age the cards show as written (t57's), same as before this existed.
+  final int? childAge;
   final GuidedProgressStore? store;
   final Set<String> features;
   final List<GuidedEntry> registered;
@@ -106,10 +112,12 @@ class _ChildWelcomeHostState extends State<ChildWelcomeHost> {
     if (offer) setState(() => _stage = _Stage.offer);
   }
 
-  /// Her cards: everything after the grown-up's two (the offer and the "ready" card).
+  /// Her cards: everything after the grown-up's two (the offer and the "ready" card), resolved against her real
+  /// age-band home so a label never names a tile she will not actually find afterward.
   List<GuidedEntry> _herCards({required bool delta}) {
     final List<GuidedEntry> all = _resolve(seen: delta ? _p.seenVersion : null);
-    return all.where((GuidedEntry e) => e.id != 'c.offer' && e.id != 'c.start').toList();
+    final List<GuidedEntry> hers = all.where((GuidedEntry e) => e.id != 'c.offer' && e.id != 'c.start').toList();
+    return childWelcomeCardsForAge(hers, widget.childAge);
   }
 
   Future<void> _homeNow() async {
