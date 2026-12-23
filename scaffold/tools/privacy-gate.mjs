@@ -435,9 +435,16 @@ function git(args) {
 const DIFF_OPTS = ['--no-color', '--no-ext-diff', '-U0', '--diff-filter=ACMR', '--no-renames', '--binary'];
 function stripBinaryBlobs(diff) {
   // --binary emits base85 "literal" blocks; we only want the headers for those.
-  const out = []; let skip = false;
+  // A binary patch has no "+++" line, so its path is kept as one: the sensitive-file rule
+  // (keystores, .p12) must still see it. --no-renames makes both sides of the header equal.
+  const out = []; let skip = false, head = '';
   for (const l of diff.split('\n')) {
-    if (l.startsWith('GIT binary patch')) { skip = true; continue; }
+    if (l.startsWith('diff --git ')) head = l.slice(11);
+    if (l.startsWith('GIT binary patch')) {
+      const right = head.startsWith('"') ? /"((?:[^"\\]|\\.)*)"$/.exec(head)?.[0] : head.slice((head.length + 1) / 2);
+      out.push(`+++ ${right || head}`);
+      skip = true; continue;
+    }
     if (skip) { if (l.startsWith('diff --git ')) skip = false; else continue; }
     out.push(l);
   }
