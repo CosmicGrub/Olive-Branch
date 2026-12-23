@@ -154,4 +154,25 @@ void main() {
     expect(c.hasProof, isTrue);
     expect(await t.runAsync(c.proofValid), isTrue);
   });
+
+  testWidgets('a phone-only tablet can still be disconnected: the picture then asks the phone to forget it', (t) async {
+    final DeviceKey ak = (await t.runAsync(_key))!, ck = (await t.runAsync(_key))!;
+    final ChildUnlockHost host = ChildUnlockHost(childKey: ck, adultKey: ak.publicKey);
+    UnlockPurpose shown() => UnlockChallenge.parse(
+        (t.widget(find.byKey(const Key('adultGateChallengeQr'))) as dynamic).data as String)!.purpose;
+    await t.pumpWidget(MaterialApp(home: AdultGate(digits: 4, onPin: (_) {}, phone: PhoneUnlock(host: host, phoneOnly: true))));
+    await t.tap(find.byKey(const Key('adultGateGrownUp')));
+    await _settle(t);
+    expect(shown(), UnlockPurpose.unlock);
+    await t.tap(find.byKey(const Key('adultGateDisconnect')));
+    await _settle(t);
+    expect(shown(), UnlockPurpose.forget);
+    expect(find.byType(PinGate), findsNothing);
+    // Backing out and coming in again is an ordinary unlock, not a disconnect.
+    await t.tap(find.byKey(const Key('adultGateBack')));
+    await _settle(t);
+    await t.tap(find.byKey(const Key('adultGateGrownUp')));
+    await _settle(t);
+    expect(shown(), UnlockPurpose.unlock);
+  });
 }

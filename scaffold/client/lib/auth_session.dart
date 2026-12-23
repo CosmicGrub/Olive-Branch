@@ -195,6 +195,9 @@ class AuthSession {
         )
         .timeout(const Duration(seconds: 10));
     final body = _decodeBody(res);
+    // The session ended while this was in the air (a sign-out, a revocation): a late answer never revives it, and
+    // never puts the identity back on this device.
+    if (_ended) throw DeviceRevokedException();
     if (res.statusCode == 200) {
       final t = body['sessionToken'] as String;
       _token = t;
@@ -203,6 +206,13 @@ class AuthSession {
       try {
         await _store!.save(id.withSessionToken(t));
       } catch (_) {}
+      if (_ended) {
+        // Ended during the save, which may have landed after the clear.
+        try {
+          await _store!.clear();
+        } catch (_) {}
+        throw DeviceRevokedException();
+      }
       return t;
     }
     final error = body['error'] as String? ?? 'error';

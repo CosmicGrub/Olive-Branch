@@ -42,6 +42,28 @@ class AccessScope extends InheritedNotifier<AccessController> {
       context.dependOnInheritedWidgetOfExactType<AccessScope>()?.notifier?.ageYears;
 }
 
+/// Her phone's own text scaler, then the app's text size on top. The phone's scaler need not be linear (Android 14
+/// grows large text less than small text), so it is asked about each size rather than flattened to one number.
+@immutable
+class TextSizeScaler extends TextScaler {
+  const TextSizeScaler(this.base, this.factor);
+  final TextScaler base;
+  final double factor;
+
+  @override
+  double scale(double fontSize) => base.scale(fontSize) * factor;
+
+  @override
+  // ignore: deprecated_member_use
+  double get textScaleFactor => base.textScaleFactor * factor;
+
+  @override
+  bool operator ==(Object other) => other is TextSizeScaler && other.base == base && other.factor == factor;
+
+  @override
+  int get hashCode => Object.hash(base, factor);
+}
+
 /// Installs the scope and applies the settings that have to be applied from
 /// above: reduced motion (as MediaQuery.disableAnimations, so Flutter's own
 /// widgets and ours agree) and roomier reading (as the theme's text styles).
@@ -73,13 +95,15 @@ class _AccessHostState extends State<AccessHost> {
           builder: (BuildContext context, Widget? _) {
             final AccessSettings s = widget.controller.value;
             Widget out = widget.child;
-            if (s.roomierReading) {
-              final ThemeData t = Theme.of(context);
-              out = Theme(data: t.copyWith(textTheme: roomierTextTheme(t.textTheme),
-                  primaryTextTheme: roomierTextTheme(t.primaryTextTheme)), child: out);
-            }
-            if (s.largerTargets) {
-              out = Theme(data: largerTargetsTheme(Theme.of(context), childTargetFor(s)), child: out);
+            if (s.roomierReading || s.largerTargets) {
+              // One theme for both: two nested ones would each start from the outer theme, and the inner would win.
+              ThemeData t = Theme.of(context);
+              if (s.roomierReading) {
+                t = t.copyWith(textTheme: roomierTextTheme(t.textTheme),
+                    primaryTextTheme: roomierTextTheme(t.primaryTextTheme));
+              }
+              if (s.largerTargets) t = largerTargetsTheme(t, childTargetFor(s));
+              out = Theme(data: t, child: out);
             }
             if (s.reduceMotion) {
               final MediaQueryData mq = MediaQuery.of(context);
@@ -89,7 +113,7 @@ class _AccessHostState extends State<AccessHost> {
               // On top of her phone's own text size, never instead of it.
               final MediaQueryData mq = MediaQuery.of(context);
               out = MediaQuery(
-                  data: mq.copyWith(textScaler: TextScaler.linear(mq.textScaler.scale(1) * s.textSize.scale)),
+                  data: mq.copyWith(textScaler: TextSizeScaler(mq.textScaler, s.textSize.scale)),
                   child: out);
             }
             return out;

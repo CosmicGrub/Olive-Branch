@@ -49,6 +49,13 @@ class _AccessScreenState extends State<AccessScreen> {
     if (!_c.loaded) _c.load();
   }
 
+  /// What she will read: this phone's own text size with the choice on top. An [AccessHost] above has already put
+  /// the app's size on, so only what is under it counts.
+  static TextScaler _previewScaler(BuildContext context, double scale) {
+    final TextScaler here = MediaQuery.textScalerOf(context);
+    return TextSizeScaler(here is TextSizeScaler ? here.base : here, scale);
+  }
+
   Future<void> _set(AccessSettings Function(AccessSettings) change) async {
     final bool kept = await _c.update(change);
     if (!mounted) return;
@@ -86,7 +93,7 @@ class _AccessScreenState extends State<AccessScreen> {
                     Text('Preview', style: Theme.of(context).textTheme.labelMedium),
                     const SizedBox(height: 6),
                     Text('$name’s story is ready at bedtime.',
-                        textScaler: TextScaler.linear(s.textSize.scale),
+                        textScaler: _previewScaler(context, s.textSize.scale),
                         style: s.roomierReading
                             ? roomierStyle(Theme.of(context).textTheme.titleMedium)
                             : Theme.of(context).textTheme.titleMedium),

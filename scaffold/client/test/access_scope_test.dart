@@ -25,6 +25,19 @@ Widget app(AccessController c, Widget child, {bool osReduce = false}) => Materia
       home: Scaffold(body: child),
     );
 
+/// Like Android 14's: twice the size for small text, only a little more for large.
+class _Curved extends TextScaler {
+  const _Curved();
+  @override
+  double scale(double fontSize) => fontSize < 20 ? fontSize * 2 : fontSize + 10;
+  @override
+  double get textScaleFactor => 2;
+}
+
+final AccessController _large = AccessController(
+    repository: MemoryAccessRepository(const AccessSettings(textSize: AccessTextSize.large)))
+  ..update((AccessSettings s) => s.copyWith(textSize: AccessTextSize.large));
+
 void main() {
   group('reduce motion — one helper', () {
     testWidgets('off: a consequence keeps its duration (capped at the 400ms budget)', (WidgetTester t) async {
@@ -274,6 +287,37 @@ void main() {
       expect(n.flagsCollection.isLiveRegion, isTrue);
       expect(n.label, 'Your turn');
       h.dispose();
+    });
+  });
+
+  group('settings together, and the phone\'s own scaler', () {
+    testWidgets('roomier reading and larger targets both apply at once', (WidgetTester t) async {
+      late ThemeData theme;
+      await t.pumpWidget(app(await loaded(const AccessSettings(roomierReading: true, largerTargets: true)),
+          Builder(builder: (BuildContext c) {
+        theme = Theme.of(c);
+        return const SizedBox();
+      })));
+      expect(theme.textTheme.bodyMedium!.letterSpacing,
+          closeTo(theme.textTheme.bodyMedium!.fontSize! * roomyLetterSpacingEm, 0.001));
+      expect(theme.filledButtonTheme.style!.minimumSize!.resolve(<WidgetState>{}), const Size(80, 80));
+    });
+
+    testWidgets('a phone scaler that grows small text more than large keeps its shape under Large', (WidgetTester t) async {
+      late TextScaler seen;
+      await t.pumpWidget(MaterialApp(
+        builder: (BuildContext context, Widget? w) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(textScaler: const _Curved()),
+          child: AccessHost(controller: _large, loadOnStart: false, child: w!),
+        ),
+        home: Builder(builder: (BuildContext c) {
+          seen = MediaQuery.textScalerOf(c);
+          return const SizedBox();
+        }),
+      ));
+      final double f = AccessTextSize.large.scale;
+      expect(seen.scale(10), closeTo(20 * f, 0.001));
+      expect(seen.scale(40), closeTo(50 * f, 0.001));
     });
   });
 }

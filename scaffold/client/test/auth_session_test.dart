@@ -7,6 +7,7 @@
 // in. Mock http clients only — the server half is
 // server/test/auth_session_route_test.mjs and packages/db/test/
 // device_credential.test.mjs.
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -316,6 +317,19 @@ void main() {
       expect(await s.signOut(), isFalse);
       expect(await store.load(), isNull);
       expect(signedOut, 1);
+    });
+
+    test('a refresh still in the air when the session ends never brings the identity back', () async {
+      final expired = identity(token: tokenExp(t0.subtract(const Duration(minutes: 1))));
+      await store.save(expired);
+      final answer = Completer<http.Response>();
+      final s = deviceSession(MockClient((r) => answer.future), id: expired);
+      final late = expectLater(s.token(), throwsA(isA<DeviceRevokedException>()));
+      await s.handleRevoked();
+      expect(await store.load(), isNull);
+      answer.complete(json(200, {'sessionToken': tokenExp(t0.add(const Duration(hours: 1)), tag: 'late')}));
+      await late;
+      expect(await store.load(), isNull);
     });
 
     test('an expired session refreshes first so the revoke can authenticate', () async {
