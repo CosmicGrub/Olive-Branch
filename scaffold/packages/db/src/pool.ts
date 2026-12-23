@@ -6588,7 +6588,8 @@ async function otherParentsOf(
   const rows = await q(
     `SELECT DISTINCT u.id, u.display_name,
             EXISTS (SELECT 1 FROM paired_device d
-                     WHERE d.role = 'guardian' AND d.target_id = u.id AND d.revoked_at IS NULL) AS live
+                     WHERE d.role = 'guardian' AND d.target_id = u.id
+                       AND d.revoked_at IS NULL AND d.paused_at IS NULL) AS live
        FROM effective_guardianship a
        JOIN effective_guardianship b ON b.child_id = a.child_id AND b.user_id <> a.user_id
        JOIN app_user u ON u.id = b.user_id AND u.deactivated_at IS NULL
