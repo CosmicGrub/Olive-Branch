@@ -95,3 +95,20 @@ export function fakeApksigner(dir, certHex, { fail = false } = {}) {
   chmodSync(p, 0o755);
   return p;
 }
+
+/** A stand-in aapt2. By default reports a `dump badging` that parses cleanly with the given pkg/versionCode/
+ * versionName; with `fail: true` it exits non-zero with no usable badging line at all (aapt2 IS available but
+ * could not read the file — distinct from the tool being missing entirely). */
+export function fakeAapt2(dir, { pkg = 'com.olivebranch.olive_client', versionCode = 1, versionName = '0.0.0', fail = false } = {}) {
+  mkdirSync(dir, { recursive: true });
+  const line = `package: name='${pkg}' versionCode='${versionCode}' versionName='${versionName}'`;
+  if (process.platform === 'win32') {
+    const p = join(dir, 'aapt2.cmd');
+    writeFileSync(p, fail ? '@echo off\r\necho ERROR: dump failed 1>&2\r\nexit /b 1\r\n' : `@echo off\r\necho ${line}\r\n`);
+    return p;
+  }
+  const p = join(dir, 'aapt2');
+  writeFileSync(p, fail ? '#!/bin/sh\necho "ERROR: dump failed" >&2\nexit 1\n' : `#!/bin/sh\necho "${line}"\n`);
+  chmodSync(p, 0o755);
+  return p;
+}

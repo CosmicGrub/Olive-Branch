@@ -15,7 +15,7 @@ import { join } from 'node:path';
 import { download } from '../update/net_lib.mjs';
 import { run as verifyCli, verifyRelease } from '../update/verify-update-release.mjs';
 import * as L from '../update/manifest_lib.mjs';
-import { NOW, apkEntry, clone, fakeApk, fakeApksigner, hx, keypair, noise, payload, serve, zip } from './update_testkit.mjs';
+import { NOW, apkEntry, clone, fakeAapt2, fakeApk, fakeApksigner, hx, keypair, noise, payload, serve, zip } from './update_testkit.mjs';
 
 let pass = 0, fail = 0; const rows = [];
 const check = (g, n, a, e) => { const ok = JSON.stringify(a) === JSON.stringify(e); ok ? pass++ : fail++; rows.push({ g, n, ok, a: JSON.stringify(a), e: JSON.stringify(e) }); };
@@ -243,6 +243,23 @@ const site = await serve((req, res) => { if (req.url === '/update-manifest.json'
   r = await verifyRelease(base({ manifest: site.url('/update-manifest.json'), allowUnchecked: false, installedApk: installed }), { ...noSdk, OLIVE_APKSIGNER: otherSigner });
   check(g, 'an installed build with another certificate than the pinned one is a failure', r.ok, false);
   void mixed;
+}
+
+// ================================================================ the package/version badging (with a stand-in aapt2)
+{
+  const g = 'badging';
+  const goodSigner = fakeApksigner(join(dir, 'tools-badging-signer'), hx('b'));
+  manifestText = JSON.stringify(signedDoc(payload([entry])));
+  const run = (aapt2, extra = {}) => verifyRelease(base({ manifest: site.url('/update-manifest.json'), allowUnchecked: false, ...extra }), { ...noSdk, OLIVE_APKSIGNER: goodSigner, OLIVE_AAPT2: aapt2 });
+  const matching = fakeAapt2(join(dir, 'tools-aapt2-good'), { pkg: L.APP_ID, versionCode: 5200, versionName: '0.52.0' });
+  let r = await run(matching);
+  check(g, 'aapt2 confirms the package/version inside a genuine file: pass', [r.checks.find((c) => /package and version inside/.test(c.name))?.status, r.ok], ['pass', true]);
+  const mismatching = fakeAapt2(join(dir, 'tools-aapt2-mismatch'), { pkg: L.APP_ID, versionCode: 1, versionName: '0.0.1' });
+  r = await run(mismatching);
+  check(g, 'aapt2 reading a different package/version than the manifest claims: refused', [r.checks.find((c) => /package and version inside/.test(c.name))?.status, r.ok], ['fail', false]);
+  const broken = fakeAapt2(join(dir, 'tools-aapt2-broken'), { fail: true });
+  r = await run(broken);
+  check(g, 'aapt2 IS AVAILABLE but cannot read the file: a real failure, not a mere warning', [r.checks.find((c) => /package and version inside/.test(c.name))?.status, r.ok], ['fail', false]);
 }
 
 await Promise.all([primary.close(), mirror.close(), site.close()]);

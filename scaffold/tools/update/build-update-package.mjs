@@ -263,7 +263,8 @@ async function measure(path, fileName, abi, { versionName, versionCode, o, log, 
     if (badge.pkg !== APP_ID) die(`${fileName} is package ${badge.pkg}, not ${APP_ID}`);
     if (badge.versionCode !== versionCode) die(`${fileName} carries versionCode ${badge.versionCode}, the version ${versionName} derives ${versionCode}`);
     if (badge.versionName !== versionName) die(`${fileName} carries versionName ${badge.versionName}, expected ${versionName}`);
-  } else log('  note  aapt2 not found: the package and version inside the file were NOT cross-checked');
+  } else if (badge.missing) log('  note  aapt2 not found: the package and version inside the file were NOT cross-checked');
+  else die(`${fileName}: ${badge.detail}`);
   const chunkSize = chooseChunkSize(size);
   const h = await hashFile(path, chunkSize);
   return { abi, fileName, size: h.size, sha256: h.sha256, signerSha256, chunkSize, chunks: h.chunks };

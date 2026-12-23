@@ -148,7 +148,8 @@ export async function verifyRelease(o, env = process.env) {
         }
         const b = apkBadging(dest, env);
         if (b.ok) add(`${label} package and version inside the file`, b.pkg === m.app && b.versionCode === m.versionCode && b.versionName === m.versionName ? 'pass' : 'fail', `${b.pkg} ${b.versionName} (${b.versionCode})`);
-        else add(`${label} package and version inside the file`, 'warn', 'aapt2 not found: NOT CHECKED');
+        else if (b.missing) add(`${label} package and version inside the file`, 'warn', 'aapt2 not found: NOT CHECKED');
+        else add(`${label} package and version inside the file`, 'fail', b.detail);
       }
     }
   } finally { rmSync(work, { recursive: true, force: true }); }
