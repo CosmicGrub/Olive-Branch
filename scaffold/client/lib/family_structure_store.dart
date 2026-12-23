@@ -189,12 +189,16 @@ class FamilyOverview {
 /// What the child shell is given: her derived view (no role words), the quiet birthday
 /// facts if a guardian left them on, and a recent released story.
 class FamilyChildSnapshot {
-  const FamilyChildSnapshot({required this.view, this.birthday, this.story, this.heroName});
+  const FamilyChildSnapshot({required this.view, this.birthday, this.story, this.heroName, this.ageMonthDay});
   /// The label of the person the youngest band's big call tile is for (a name a guardian chose).
   final String? heroName;
   final ChildView view;
   final ChildBirthday? birthday;
   final ChildStory? story;
+
+  /// 'MM-DD' of the next birthday on file, for moving her age at midnight ONLY. It is here even when a grown-up has
+  /// switched the birthday line off; nothing may draw it (what she sees is [birthday]).
+  final String? ageMonthDay;
 }
 
 class ChildBirthday {
@@ -422,7 +426,8 @@ class FamilyService {
     for (final Person p in released.people) {
       if (p.id == view.heroPersonId) heroName = p.label.trim();
     }
-    return FamilyChildSnapshot(view: view, birthday: birthday, story: story, heroName: heroName);
+    return FamilyChildSnapshot(view: view, birthday: birthday, story: story, heroName: heroName,
+        ageMonthDay: info?.nextOn.substring(5));
   }
 }
 

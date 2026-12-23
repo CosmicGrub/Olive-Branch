@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:olive_client/api_client.dart';
 import 'package:olive_client/call_screen.dart';
+import 'package:olive_client/child_home.dart';
 import 'package:olive_client/child_home_live.dart';
 import 'package:olive_client/push_channel.dart';
 import 'package:olive_client/wear_sync_channel.dart';
@@ -125,6 +126,26 @@ void main() {
       // still an absence, but now a REAL fetched one, not an unfetched field.
       expect(find.textContaining('sleeps until'), findsNothing);
       expect(find.textContaining('sleep until'), findsNothing);
+    });
+
+    testWidgets('the day is read on her clock, not the clock of a device in another zone', (t) async {
+      final mock = MockClient((req) async {
+        if (req.url.path == '/v1/auth/dev-login') return http.Response(jsonEncode({'token': 'tok'}), 200);
+        if (req.url.path == '/v1/me') return http.Response(jsonEncode({'displayName': 'Ivy', 'yearsOld': 7}), 200);
+        if (req.url.path.endsWith('/now')) {
+          return http.Response(jsonEncode({'childLocalTime': '9:10 AM', 'zone': 'America/New_York',
+            'dayParts': [
+              {'kind': 'school', 'startsLocal': '08:00', 'endsLocal': '15:00', 'reachable': false},
+              {'kind': 'dinner', 'startsLocal': '15:00', 'endsLocal': '19:00', 'reachable': true},
+            ]}), 200);
+        }
+        return http.Response('not found', 404);
+      });
+      await t.pumpWidget(wrap(LiveChildHomeScreen(
+        baseUrl: 'http://api.test', childId: 'child-a', httpClient: mock,
+        clock: () => DateTime(2026, 11, 9, 15, 10), pushChannel: _FakePushChannel())));
+      await t.pumpAndSettle();
+      expect(t.widget<ChildHome>(find.byType(ChildHome)).dayClock!(), '09:10');
     });
 
     testWidgets('renders a real, fetched sleepsUntilHandover — and forwards '

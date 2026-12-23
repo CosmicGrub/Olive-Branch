@@ -10,7 +10,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:olive_client/api_client.dart';
+import 'package:olive_client/child_home.dart';
 import 'package:olive_client/child_home_live.dart';
+import 'package:olive_client/family_structure_logic.dart';
+import 'package:olive_client/family_structure_store.dart';
 import 'package:olive_client/local_repositories.dart';
 import 'package:olive_client/local_services.dart';
 import 'package:olive_client/push_channel.dart';
@@ -119,6 +122,44 @@ void main() {
     expect(c.yearsOld, 4);
     expect(c.ageLocked, isTrue);
     expect(net.requests, isEmpty);
+  });
+
+  testWidgets('a birthday counted here survives a restart with the same old pairing; a changed pairing age still wins', (t) async {
+    final ProfileCacheRepository repo = ProfileCacheRepository(LocalServices.current.area('profile', ownerId: 'kid-1'));
+    final _Tripwire net = _Tripwire();
+    await t.pumpWidget(_local(net, age: 7));
+    await t.pumpAndSettle();
+    await repo.rememberHome(yearsOld: 8); // what the midnight of her birthday writes
+    await t.pumpWidget(const SizedBox());
+    await t.pumpWidget(_local(net, age: 7));
+    await t.pumpAndSettle();
+    expect((await repo.load())!.yearsOld, 8);
+    await t.pumpWidget(const SizedBox());
+    await t.pumpWidget(_local(net, age: 6));
+    await t.pumpAndSettle();
+    expect((await repo.load())!.yearsOld, 6);
+  });
+
+  testWidgets('her age moves at midnight with the birthday line switched off, and the line stays off', (t) async {
+    final FamilyService family = FamilyService(MemoryFamilyStore(), clock: () => DateTime(2026, 11, 9, 23, 59));
+    const FamilyPrincipal guardian = FamilyPrincipal(roleName: 'guardian', userId: 'g1');
+    await family.setBirthDate(guardian, '2019-11-10', yearsOld: 6);
+    await family.addChange(guardian, actorName: 'Dad', yearsOld: 6,
+        op: <String, Object?>{'op': 'set_birthday_visible', 'visible': false}, timing: Timing.now.toJson());
+    final FamilyChildSnapshot s = await family.childSnapshot(
+        const FamilyPrincipal(roleName: 'child', childId: 'kid-1'), childId: 'kid-1', yearsOld: 6);
+    expect(s.birthday, isNull);
+    expect(s.ageMonthDay, '11-10');
+    DateTime now = DateTime(2026, 11, 9, 23, 59, 50);
+    await t.pumpWidget(MaterialApp(home: LiveChildHomeScreen(
+        baseUrl: 'http://api.test', childId: 'kid-1', httpClient: _Tripwire().client, wearSync: _NoWear(), pushChannel: _NoPush(),
+        localOnly: true, localName: 'Ivy', localAge: 6, familyService: family, clock: () => now)));
+    await t.pumpAndSettle();
+    now = DateTime(2026, 11, 10, 0, 0, 1);
+    await t.pump(const Duration(seconds: 15));
+    await t.pumpAndSettle();
+    expect(t.widget<ChildHome>(find.byType(ChildHome)).childAge, 7);
+    expect(find.byKey(const Key('birthdayLine')), findsNothing);
   });
 
   testWidgets('a newly delivered age and name replace what an unlocked device remembered (re-pairing after a correction)', (t) async {

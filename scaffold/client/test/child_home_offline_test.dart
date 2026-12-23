@@ -15,6 +15,7 @@ import 'package:olive_client/local_services.dart';
 import 'package:olive_client/local_store.dart';
 import 'package:olive_client/push_channel.dart';
 import 'package:olive_client/wear_sync_channel.dart';
+import 'package:olive_client/access_settings.dart' show sharedAccess;
 import 'package:olive_client/api_client.dart';
 
 class _NoPush extends PushChannel {
@@ -87,8 +88,10 @@ void main() {
     await t.pumpAndSettle();
     await t.pumpWidget(const SizedBox());
 
+    sharedAccess.setAge(5);
     await t.pumpWidget(_home(_server(up: false))); // same phone, no signal
     await t.pumpAndSettle();
+    expect(sharedAccess.ageYears, 8, reason: 'read-aloud follows the remembered age with no signal too');
 
     expect(_ivyGreeting, findsOneWidget, reason: 'her name, from the cache');
     expect(find.byKey(const Key('childOfflineIcon')), findsOneWidget);

@@ -8,6 +8,22 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:olive_client/calendar_day_logic.dart';
 
 void main() {
+  group('her clock when this device is in another zone', () {
+    final DateTime device = DateTime(2026, 11, 9, 23, 30);
+    test('the difference comes from the server\'s own reading of her time', () {
+      expect(clockSkewMinutes('11:30 PM', device), 0);
+      expect(hhmmAt(device, skewMinutes: clockSkewMinutes('8:30 PM', device)!), '20:30');
+      expect(hhmmAt(device, skewMinutes: clockSkewMinutes('2:30 AM', device)!), '02:30');
+      expect(hhmmAt(DateTime(2026, 11, 10, 0, 45), skewMinutes: clockSkewMinutes('2:30 AM', device)!), '03:45');
+      expect(clockSkewMinutes('12:05 AM', DateTime(2026, 11, 9, 0, 5)), 0);
+    });
+    test('an unreadable time is no answer, not a guess', () {
+      for (final Object? bad in <Object?>[null, 7, '', '25:00 PM', '4:15', '4:75 PM']) {
+        expect(clockSkewMinutes(bad, device), isNull);
+      }
+    });
+  });
+
   group('scheduleStrip — §8.2.2', () {
     const List<DayPartLite> parts = <DayPartLite>[
       DayPartLite(kind: 'asleep', startsLocal: '20:00', endsLocal: '06:30'),

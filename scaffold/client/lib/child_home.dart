@@ -107,7 +107,7 @@ class ChildHome extends StatelessWidget {
   const ChildHome({super.key, required this.childName, required this.presence,
     required this.sleepsUntilHandover, this.unreadCount = 0,
     this.baseUrl, this.childId, this.sessionToken, this.httpClient,
-    this.childAge = 7, this.overrides, this.dayParts, this.guardianName,
+    this.childAge = 7, this.overrides, this.dayParts, this.dayClock, this.guardianName,
     this.family, this.speak, this.growth, this.clock, this.nicknames, this.teenRepository, this.handoverPurge});
 
   final String childName;
@@ -152,6 +152,9 @@ class ChildHome extends StatelessWidget {
   /// demo hours, while a live build with none supplied shows an honest empty
   /// day rather than invented hours.
   final List<DayPartLite>? dayParts;
+
+  /// "HH:mm" on the clock [dayParts] are written in (hers, which may not be this device's). Null = the device clock.
+  final String Function()? dayClock;
 
   /// The real display name of the grown-up the child talks to (C-13), when a
   /// live session knows one. Null falls back to who is free right now
@@ -241,6 +244,7 @@ class ChildHome extends StatelessWidget {
   Set<String> _hiddenIdsFor(BuildContext context) => <String>{
         for (final MapEntry<String, String> e in kTileOverrideKey.entries)
           if (!isTileVisible(overrides, e.value) && tileHideable(e.key)) e.key,
+        if (!isTileVisible(overrides, 'activity:doodle') && !isTileVisible(overrides, 'activity:colouring')) 'draw',
         // "My weeks" needs two named grown-ups; with no family it would print placeholders, so it waits for one.
         if (!GrownupLabelScope.of(context).hasFamily) 'weeks',
       };
@@ -275,7 +279,7 @@ class ChildHome extends StatelessWidget {
         return MyDayScreen(
             childName: childName,
             parts: dayParts ?? (baseUrl == null ? demoDayParts : const <DayPartLite>[]),
-            nowLocal: hhmmNow());
+            nowLocal: (dayClock ?? hhmmNow)());
       case 'play':
         return _playScreen(context);
       case 'msgs':
@@ -323,7 +327,9 @@ class ChildHome extends StatelessWidget {
             childName: childName, childAge: childAge, parentName: _grownUpIn(context), overrides: overrides);
       case 'draw':
         return DrawChoiceScreen(
-            title: bandTileTitle('draw', band), doodle: DoodleDesk(childName: childName), colouring: const ColouringScreen(),
+            title: bandTileTitle('draw', band), 
+            doodle: isTileVisible(overrides, 'activity:doodle') ? DoodleDesk(childName: childName) : null,
+            colouring: isTileVisible(overrides, 'activity:colouring') ? const ColouringScreen() : null,
             pictures: AppGalleryScreen(gallery: demoAppGallery));
       case 'birthday':
         final ChildBirthday? b = f.birthday;
@@ -374,6 +380,11 @@ class ChildHome extends StatelessWidget {
             BandMoreExtra(
               key: 'moreMyDay', icon: Icons.wb_sunny_outlined, label: 'My day',
               build: (BuildContext c) => _bandDestination(c, 'day', f, band)!),
+          // At 5 to 7 neither the home nor the More table carries My list, so a list a grown-up switched on stays here.
+          if (band == 't57' && isTileVisible(overrides, 'tile:myList') && _fam('myList'))
+            BandMoreExtra(
+              key: 'moreMyList', icon: Icons.star_border, label: 'My list',
+              build: (BuildContext c) => _bandDestination(c, 'list', f, band)!),
           if (isTileVisible(overrides, 'tile:homework') && _fam('homework'))
             BandMoreExtra(
               key: 'moreHomework', icon: Icons.edit, label: 'Homework',
@@ -461,6 +472,8 @@ class ChildHome extends StatelessWidget {
             builder: (_) => StorytellerScreen(childName: childName))),
         onColour: (BuildContext c) => Navigator.of(c).push(MaterialPageRoute<void>(
             builder: (_) => const ColouringScreen())),
+        showStories: isTileVisible(overrides, 'tile:storyteller') && _fam('stories'),
+        showColour: isTileVisible(overrides, 'activity:colouring') && _fam('colour'),
       );
     }
     final String? band = _bandHomeBand;
@@ -527,7 +540,7 @@ class ChildHome extends StatelessWidget {
           builder: (_) => MyDayScreen(
             childName: childName,
             parts: dayParts ?? (baseUrl == null ? demoDayParts : const <DayPartLite>[]),
-            nowLocal: hhmmNow()))),
+            nowLocal: (dayClock ?? hhmmNow)()))),
       );
 
       final Widget full = SingleChildScrollView(padding: const EdgeInsets.all(16),
