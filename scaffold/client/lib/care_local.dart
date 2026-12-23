@@ -244,7 +244,7 @@ MedState medState(CareMedication m, DateTime now) {
   final List<DateTime> all = _slotsAround(m, now);
   // A slot is the one in hand from [careEarlyGrace] before its time: a dose logged then is for IT, not for the slot before.
   final List<DateTime> past = all.where((DateTime s) => !s.subtract(careEarlyGrace).isAfter(now)).toList();
-  final DateTime? slot = past.isEmpty ? null : past.last;
+  DateTime? slot = past.isEmpty ? null : past.last;
   CareDose? dose;
   if (slot != null) {
     for (final CareDose d in m.doses) {
@@ -252,6 +252,19 @@ MedState medState(CareMedication m, DateTime now) {
         dose = d;
         break;
       }
+    }
+  }
+  if (dose == null && past.length > 1 && slot!.isAfter(now)) {
+    // A late dose for the slot before, given less than half the way to this one ago: that slot stays in hand until this
+    // one's own time, so a second dose minutes later is refused with who gave the first and when.
+    final DateTime before = past[past.length - 2];
+    CareDose? last;
+    for (final CareDose d in m.doses) {
+      if (last == null || d.at.isAfter(last.at)) last = d;
+    }
+    if (last != null && now.difference(last.at) < slot.difference(before) ~/ 2) {
+      slot = before;
+      dose = last;
     }
   }
   DateTime? next;
