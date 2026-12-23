@@ -379,6 +379,20 @@ void main() {
       expect(find.byKey(const Key('pinGateConfirm')), findsOneWidget);
     });
 
+    testWidgets('once a window is chosen, the picture time limit no longer clears the screen', (t) async {
+      final _ChildRig rig = await pumpChild(t, helloFor: const Duration(seconds: 2));
+      await _act(t, () => t.tap(find.byKey(const Key('childConnectShowPicture'))));
+      final PairingPicture p = _shownPayload(t, const Key('childHelloCard'))!;
+      final AdultWindow w = await window(t);
+      final Uint8List tag = (await t.runAsync(() => rendezvousTag(p.salt, w.discoveryHandle)))!;
+      rig.finder.emit(NearbyWindow(handle: w.discoveryHandle, host: 'x', port: 1, tag: tag));
+      await _settle(t);
+      expect(find.byKey(const Key('pinGateConfirm')), findsOneWidget);
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 2100)));
+      await t.pump(const Duration(seconds: 3));
+      expect(find.byKey(const Key('pinGateConfirm')), findsOneWidget);
+    });
+
     testWidgets('the picture card goes away on its own', (t) async {
       await pumpChild(t, helloFor: const Duration(milliseconds: 900));
       await _act(t, () => t.tap(find.byKey(const Key('childConnectShowPicture'))));
