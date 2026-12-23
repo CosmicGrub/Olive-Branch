@@ -244,10 +244,11 @@ class FamilyService {
 
   List<HistoryEntry> _entries(FamilySnapshot s) => <HistoryEntry>[for (final FamilyRecord r in s.records) r.entry];
 
-  Future<FamilySnapshot> _ensureBaseline(FamilySnapshot s, int yearsOld, String today) async {
+  Future<FamilySnapshot> _ensureBaseline(FamilySnapshot s, int yearsOld, String today, {bool keep = true}) async {
     if (s.baselineBand != null) return s;
     final FamilySnapshot n = s.copyWith(baselineBand: _natural(s, yearsOld, today));
-    await store.save(n);
+    // A stand-in age is good enough to draw with, never to keep: the kept band is what later birthdays are held against.
+    if (keep || s.birthDate != null) await store.save(n);
     return n;
   }
 
@@ -256,10 +257,12 @@ class FamilyService {
           pattern: order.pattern, exchangeDay: order.exchangeDay, exchangeTime: order.exchangeTime, source: 'court_order'));
 
   /// The guardian's whole picture. [order] is a court-ordered rhythm, when one is known: shown locked.
-  Future<FamilyOverview> overview(FamilyPrincipal? principal, {required int yearsOld, Rhythm? order}) async {
+  /// [ageKnown] false: [yearsOld] is a stand-in, and nothing is remembered because of it.
+  Future<FamilyOverview> overview(FamilyPrincipal? principal,
+      {required int yearsOld, Rhythm? order, bool ageKnown = true}) async {
     _guardian(principal);
     final String t = today();
-    final FamilySnapshot s = await _ensureBaseline(await store.load(), yearsOld, t);
+    final FamilySnapshot s = await _ensureBaseline(await store.load(), yearsOld, t, keep: ageKnown);
     final List<HistoryEntry> entries = _entries(s);
     final FamilyStructure base = _base(s);
     final FamilyStructure released = _withOrder(foldReleased(base, entries, t), order);

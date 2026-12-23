@@ -129,7 +129,7 @@ class _GuardiansOnly extends StatelessWidget {
 class FamilyContext {
   const FamilyContext({
     required this.service, required this.principal, this.actorName = 'A guardian',
-    this.childName = 'Ivy', this.yearsOld = 7, this.order,
+    this.childName = 'Ivy', this.yearsOld = 7, this.ageKnown = true, this.order,
   });
   final FamilyService service;
   final FamilyPrincipal principal;
@@ -139,7 +139,10 @@ class FamilyContext {
   /// A court-ordered rhythm, when one is known on this device (shown locked).
   final Rhythm? order;
 
-  Future<FamilyOverview> overview() => service.overview(principal, yearsOld: yearsOld, order: order);
+  /// False when [yearsOld] is only a stand-in: looking at the builder must then not fix the band her home started at.
+  final bool ageKnown;
+
+  Future<FamilyOverview> overview() => service.overview(principal, yearsOld: yearsOld, order: order, ageKnown: ageKnown);
 }
 
 void _push(BuildContext context, Widget w, VoidCallback reload) =>
@@ -659,10 +662,11 @@ class _ChangePreviewState extends State<ChangePreviewScreen> {
               Text(describeOp(widget.op, 'You'), key: const Key('previewSummary'), style: Theme.of(context).textTheme.titleMedium),
               _gap(),
               Builder(builder: (BuildContext context) {
-                final Map<String, Object?> pv = previewChange(o.released, widget.op, _timing(), o.effectiveBand, null, o.rungs, widget.ctx.service.today());
+                final Map<String, Object?> pv = previewChange(o.released, full, _timing(), o.effectiveBand, null, o.rungs, widget.ctx.service.today());
                 final bool differs = pv['differs']! as bool;
                 final ChildView before = deriveChildView(o.released, o.effectiveBand, null, o.rungs);
-                final ChildView after = deriveChildView(applyOp(o.released, full), o.effectiveBand, null, o.rungs);
+                final Map<String, Object?>? reaches = opForReleased(o.released, full);
+                final ChildView after = deriveChildView(reaches == null ? o.released : applyOp(o.released, reaches), o.effectiveBand, null, o.rungs);
                 return Card(child: Padding(padding: const EdgeInsets.all(AppSpacing.lg), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: <Widget>[
                   Row(crossAxisAlignment: CrossAxisAlignment.start, children: <Widget>[
                     _miniHome(context, 'Now', before, key: const Key('previewBefore')),

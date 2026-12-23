@@ -136,15 +136,36 @@ Future<bool> Function() _liveCheckExistingPin({required String guardianId}) {
   return () async => (await _fetchServerHasPin(guardianId)) ?? false;
 }
 
+/// Whose data a grown-up's phone keeps for her while it has no id for her (no server yet).
+const String kOfflineChildScope = 'guardian-device';
+
+/// The id the offline More page used to keep the same child's notes under, before Home and More agreed.
+const String kOldOfflineMoreScope = 'aaaaaaaa-0000-4000-8000-000000000001';
+
+/// Points this phone's on-device storage at [childId], so every screen that asks for "this device's child" gets the child
+/// being shown and never another one's notes. What was written earlier on this phone for the same child comes along.
+Future<void> _showChild(String childId) async {
+  final LocalServices s = LocalServices.current.withChild(childId);
+  LocalServices.install(s);
+  try {
+    await s.adoptChildData(
+        from: childId == kOfflineChildScope ? kOldOfflineMoreScope : kOfflineChildScope,
+        to: childId,
+        placeholders: const <String>{kOfflineChildScope, kOldOfflineMoreScope});
+  } catch (_) {
+    // Nothing was removed: the older notes are still where they were.
+  }
+}
+
 /// Opens this device's on-device storage. If the platform storage cannot be opened the app
 /// runs in memory (nothing persists that run) rather than failing to boot.
 Future<void> _openLocalStorage(String guardianId) async {
   try {
-    await LocalServices.boot(childId: 'guardian-device', guardianId: guardianId, isLive: true);
+    await LocalServices.boot(childId: kOfflineChildScope, guardianId: guardianId, isLive: true);
   } catch (e) {
     debugPrint('[olive.localStore] on-device storage unavailable, running in memory: $e');
     LocalServices.install(LocalServices.memory(
-        childId: 'guardian-device', guardianId: guardianId, isLive: true, demoSeeds: false));
+        childId: kOfflineChildScope, guardianId: guardianId, isLive: true, demoSeeds: false));
   }
 }
 
@@ -160,14 +181,18 @@ Future<void> bootLiveGuardian({required String guardianId, required AuthSession 
   // connecting.
   await _openLocalStorage(guardianId);
   unawaited(_startUpdater());
-  final GuardianLocalServices local = GuardianLocalServices.from(LocalServices.current);
   final String childId = await _liveChildId();
+  await _showChild(childId);
+  final GuardianLocalServices local = GuardianLocalServices.from(LocalServices.current);
   final initialTheme = await _fetchInitialTheme(guardianId, childId);
   final bool? serverHasPin = await _fetchServerHasPin(guardianId);
   final bool localPinSet = await _safe(local.pin.isSet, false);
   final GuardianEntry entry = resolveGuardianEntry(serverHasPin: serverHasPin, localPinSet: localPinSet);
   final LocalFamily? family = await _safe(local.families.load, null);
-  final GuardianLocalController controller = GuardianLocalController(local, family: family);
+  void again() => unawaited(bootLiveGuardian(guardianId: guardianId, session: session));
+  // A server that could not be asked can be asked again from the local home; a connected home has its own retry.
+  final GuardianLocalController controller = GuardianLocalController(local,
+      family: family, onRetry: serverHasPin == null ? again : null, onCleared: again);
   // Offline (the server could not be asked) with a local family: its own home, not an error.
   if (serverHasPin == null && entry == GuardianEntry.home && family != null) {
     runApp(OliveLocalGuardian(initialTheme: initialTheme, controller: controller));
@@ -247,13 +272,16 @@ Future<void> _startUpdater() async {
 /// already-open store (the unified entry opened it to read the role).
 Future<void> bootGuardianFlow(DeviceRole role, {bool reuseStorage = false}) async {
   if (!reuseStorage) await _openLocalStorage(kLocalGuardianScope);
+  await _showChild(kOfflineChildScope);
   final GuardianLocalServices local = GuardianLocalServices.from(LocalServices.current);
   final LocalFamily? family = await _safe(local.families.load, null);
   final bool pinSet = await _safe(local.pin.isSet, false);
   if (family != null && pinSet) {
     unawaited(_startUpdater());
     final GuardianLocalController controller =
-        GuardianLocalController(local, family: family, onConnect: _openConnect, onAccount: _openAccount);
+        GuardianLocalController(local, family: family, onConnect: _openConnect, onAccount: _openAccount,
+            // Storage is opened again too: the key that sealed it was erased with it.
+            onCleared: () => unawaited(bootGuardianFlow(role)));
     runApp(OliveLocalGuardian(initialTheme: defaultAppTheme, controller: controller));
     return;
   }

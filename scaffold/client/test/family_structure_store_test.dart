@@ -276,11 +276,44 @@ void main() {
       expect((await svc.overview(guardian, yearsOld: 7)).released.homes.length, 1);
       expect(s.saves, greaterThan(0));
     });
+    test('a stand-in age draws the picture but is never kept as her band', () async {
+      final MemoryFamilyStore m = MemoryFamilyStore();
+      final FamilyService svc = FamilyService(m, clock: () => DateTime(2026, 11, 7, 9));
+      await svc.overview(guardian, yearsOld: 9, ageKnown: false);
+      expect((await m.load()).baselineBand, isNull);
+      await svc.overview(guardian, yearsOld: 6);
+      expect((await m.load()).baselineBand, isNotNull);
+    });
     test('a snapshot handed out cannot alias the stored one', () async {
       final MemoryFamilyStore m = MemoryFamilyStore();
       await m.save(const FamilySnapshot(birthDate: '2019-04-02'));
       final FamilySnapshot a = await m.load();
       expect(identical(a, await m.load()), isFalse);
+    });
+  });
+
+  group('a later edit never releases a held change', () {
+    test('a held person stays unseen when their label is edited, and arrives with the edit', () async {
+      final Rig r = await Rig.make();
+      await r.add(putHome(home('h1', 'A')));
+      final FamilyWrite held = await r.add(putPerson(person('p1', 'Pat', 'relative', 'h1', <String>['message'])), hold);
+      final FamilyWrite edit = await r.add(putPerson(person('p1', 'Patricia', 'relative', 'h1', <String>['message'])));
+      expect(edit.ok, isTrue);
+      expect(names(await r.kid()), isEmpty);
+      await r.svc.release(guardian, actorName: 'Dad', yearsOld: 7, changeId: held.id!);
+      expect(names(await r.kid()), <String>['Patricia']);
+    });
+    test('a new label reaches her while the held home move does not', () async {
+      final Rig r = await Rig.make();
+      await r.add(putHome(home('h1', 'A')));
+      await r.add(putHome(home('h2', 'B')));
+      await r.add(putPerson(person('p1', 'Pat', 'relative', 'h1', <String>['message'])));
+      await r.add(putPerson(person('p1', 'Pat', 'relative', 'h2', <String>['message'])), hold);
+      await r.add(putPerson(person('p1', 'Patricia', 'relative', 'h2', <String>['message'])));
+      final FamilyStructure seen = (await r.ov()).released;
+      expect(seen.people.single.label, 'Patricia');
+      expect(seen.people.single.homeId, 'h1');
+      expect((await r.ov()).intended.people.single.homeId, 'h2');
     });
   });
 }

@@ -475,6 +475,36 @@ class LocalServices {
         maxBytes: e.maxBytes));
   }
 
+  /// The same storage, showing child [id].
+  LocalServices withChild(String id) => id == childId
+      ? this
+      : LocalServices(
+          store: store, childId: id, guardianId: guardianId, isLive: isLive, demoSeeds: demoSeeds, keyring: keyring);
+
+  /// Copies what is kept for child [from] to child [to], area by area, where [to] has none yet. For a grown-up's phone
+  /// whose notes were written before the child had her real id. An area that ANY other child already has is left alone
+  /// ([placeholders] are not children), so one child's notes can never arrive under a second one. Nothing is deleted.
+  Future<void> adoptChildData({required String from, required String to, Set<String> placeholders = const <String>{}}) async {
+    if (from == to) return;
+    final Set<String> held = (await store.namespaces()).toSet();
+    final Set<String> notChildren = <String>{from, ...placeholders};
+    for (final LocalDataEntry e in localDataCatalogue) {
+      // Waiting to send, or waiting for a device: these belong to one run of one device, not to the child.
+      if (e.scope != LocalScope.child || e.area == 'outbox' || e.area == 'onboarding') continue;
+      final String source = namespaceName(e, ownerId: from);
+      final Set<String> not = <String>{for (final String p in notChildren) namespaceName(e, ownerId: p)};
+      if (!held.contains(source)) continue;
+      if (held.any((String n) =>
+          n.startsWith('child.') && n.endsWith('.${e.area}') && (n == namespaceName(e, ownerId: to) || !not.contains(n)))) {
+        continue;
+      }
+      final LocalNamespace src = area(e.area, ownerId: from), dst = area(e.area, ownerId: to);
+      for (final String k in await src.list()) {
+        await dst.put(k, await src.get(k));
+      }
+    }
+  }
+
   /// Everything this device holds for one child profile.
   Future<void> forgetChild(String id) => store.deleteWithPrefix('child.${scopeChild(id)}.');
 

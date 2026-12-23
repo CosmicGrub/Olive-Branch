@@ -128,8 +128,8 @@ String _ageNote(String childName, int? yearsOld) =>
 /// (id, label) pairs a child would see (background roles left out). Injectable.
 typedef PeopleSource = Future<List<({String id, String label})>> Function();
 
-Future<List<({String id, String label})>> familyBuilderPeople(FamilyPrincipal principal, int yearsOld) async {
-  final o = await localFamilyService.overview(principal, yearsOld: yearsOld);
+Future<List<({String id, String label})>> familyBuilderPeople(FamilyPrincipal principal, int yearsOld, {bool ageKnown = true}) async {
+  final o = await localFamilyService.overview(principal, yearsOld: yearsOld, ageKnown: ageKnown);
   return <({String id, String label})>[
     for (final Person p in o.intended.people) if (shownToChild(p)) (id: p.id, label: p.label.trim()),
   ];
@@ -138,13 +138,14 @@ Future<List<({String id, String label})>> familyBuilderPeople(FamilyPrincipal pr
 // ================================================================== HUB ======
 class VillageGuardianHubScreen extends StatefulWidget {
   const VillageGuardianHubScreen({
-    super.key, required this.childName, required this.service, required this.principal, this.yearsOld, this.people,
+    super.key, required this.childName, required this.service, required this.principal, this.yearsOld, this.ageKnown = true, this.people,
     this.routineLines,
   });
   final String childName;
   final VillageService service;
   final FamilyPrincipal principal;
   final int? yearsOld;
+  final bool ageKnown;
   final PeopleSource? people;
 
   /// Reads the step names of the Rhythm routine, for the sitter pass's copy button.
@@ -190,7 +191,8 @@ class _VillageHubState extends State<VillageGuardianHubScreen> with _Reporter<Vi
       _Row(key: const Key('rowFaces'), icon: Icons.diversity_3_outlined, title: 'Her people, in pictures',
           subtitle: 'Choose a face for each person in your family builder',
           onTap: () => _push(FacesEditorScreen(childName: n, service: s, principal: p,
-              people: widget.people ?? () => familyBuilderPeople(p, villageAgeOrFive(widget.yearsOld))))),
+              people: widget.people ?? () => familyBuilderPeople(p, villageAgeOrFive(widget.yearsOld),
+                  ageKnown: widget.ageKnown && widget.yearsOld != null)))),
       _Row(key: const Key('rowStories'), icon: Icons.auto_stories_outlined, title: 'A story for her',
           subtitle: 'A picture story you write, shown to her only when you release it',
           onTap: () => _push(StoriesScreen(childName: n, service: s, principal: p))),

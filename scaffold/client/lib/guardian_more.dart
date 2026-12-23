@@ -211,6 +211,7 @@ class GuardianMoreScreen extends StatelessWidget {
     super.key,
     this.childName = 'Ivy',
     this.childAge = 9,
+    this.childAgeKnown = true,
     this.baseUrl,
     this.guardianId,
     // seed-dev.mjs's own seeded "Ivy" — the same real id main_live.dart's
@@ -231,6 +232,10 @@ class GuardianMoreScreen extends StatelessWidget {
   });
   final String childName;
   final int childAge;
+
+  /// False when nobody could say how old she is, and [childAge] is only a stand-in: nothing may then be hidden, claimed
+  /// or remembered on the strength of it.
+  final bool childAgeKnown;
   /// G-12: whether the tiles that render INVENTED family content (a hard-
   /// coded colour history, a made-up Year book/Gallery/The book, and the
   /// "(demo)" call-feature walkthroughs) are listed. Null (the default) means
@@ -330,8 +335,10 @@ class GuardianMoreScreen extends StatelessWidget {
     }
   }
 
-  void _open(BuildContext context, Widget screen) =>
+  /// Completes when [screen] is left, for a caller that has something to read again then.
+  Future<void> _push(BuildContext context, Widget screen) =>
       Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => screen));
+  void _open(BuildContext context, Widget screen) => unawaited(_push(context, screen));
 
   /// Real call-start — POST OliveApi.calls (server/routes.mjs's real
   /// handler), then opens the real [CallScreen] already joined to the room
@@ -536,11 +543,11 @@ class GuardianMoreScreen extends StatelessWidget {
         emergencyCard: (_) => EmergencyCardScreen(childName: childName, baseUrl: baseUrl, guardianId: guardianId,
             childId: childId, httpClient: availabilityHttpClient, localService: card, principal: _careMe),
         hospital: (_) => HospitalModeScreen(childName: childName, emergency: card, principal: _careMe,
-            medicines: svc, openEmergencyCard: _openEmergencyCard),
+            medicines: svc, openEmergencyCard: _openEmergencyCard, stores: GrowingCareStores.forChild(childId: childId)),
         exchange: (_) => ExchangeScreen(childName: childName, baseUrl: baseUrl, guardianId: guardianId,
             childId: childId, httpClient: availabilityHttpClient),
-        binder: (_) => CareBinderScreen(childName: childName),
-        appointments: (_) => AppointmentPrepScreen(childName: childName),
+        binder: (_) => CareBinderScreen(childName: childName, stores: GrowingCareStores.forChild(childId: childId)),
+        appointments: (_) => AppointmentPrepScreen(childName: childName, stores: GrowingCareStores.forChild(childId: childId)),
         schedule: (_) => FamilyHomesScreen(ctx: _familyCtx()),
         aboutChild: (BuildContext c) => _aboutChildScreen(c, svc),
       ),
@@ -727,7 +734,7 @@ class GuardianMoreScreen extends StatelessWidget {
   FamilyContext _familyCtx() => FamilyContext(
     service: familyService ?? localFamilyService,
     principal: FamilyPrincipal(roleName: 'guardian', userId: guardianId ?? 'local-guardian'),
-    childName: childName, yearsOld: childAge);
+    childName: childName, yearsOld: childAge, ageKnown: childAgeKnown);
 
   /// The Settings hub: every row opens the real screen that already exists for
   /// it (or one of the small screens this wave added: "Ivy calls you", Adults and
@@ -759,7 +766,7 @@ class GuardianMoreScreen extends StatelessWidget {
         SettingsRow(id: 'age', icon: Icons.cake_outlined, title: 'Age band',
           subtitle: lockedAge != null
             ? '$childName is $lockedAge. Locked: your PIN changes it'
-            : '$childName is $childAge',
+            : childAgeKnown ? '$childName is $childAge' : 'Her age is not known on this phone yet',
           onTap: () => _open(context, AgeBandsScreen(ctx: _familyCtx(),
             onChangeAge: local?.family != null ? () => changeLockedAgeFlow(context, local!) : null))),
         SettingsRow(id: 'access', icon: Icons.accessibility_new_outlined, title: 'Accessibility for her device',
@@ -774,7 +781,7 @@ class GuardianMoreScreen extends StatelessWidget {
         SettingsRow(id: 'growing', icon: Icons.eco_outlined, title: 'Growing',
           subtitle: 'Time capsule, first times, growing marks. Kept on this device',
           onTap: () => _open(context, GrowingCareHubScreen(care: false, childName: childName,
-            guardianId: guardianId ?? 'local-guardian'))),
+            stores: GrowingCareStores.forChild(childId: childId), guardianId: guardianId ?? 'local-guardian'))),
         SettingsRow(id: 'rhythm', icon: Icons.checklist_outlined, title: 'Routine and rhythm',
           subtitle: 'Pictures for bedtime, first-then, the bag, a new place. On this device only',
           onTap: () => _open(context, RhythmGuardianHubScreen(childName: childName,
@@ -793,7 +800,7 @@ class GuardianMoreScreen extends StatelessWidget {
               service: CompassService.local(LocalServices.current, childId: childId, ports: suitePortsFor(
                 rhythmVoice: RhythmVoiceService.forChild(childId), village: VillageService.forChild(childId),
                 growingCare: GrowingCareStores.forChild(childId: childId), principal: me)),
-              hints: () => builderHintsFor(me, childAge)));
+              hints: () => builderHintsFor(me, childAge, ageKnown: childAgeKnown)));
           }),
       ]),
       SettingsGroup('Family', [
@@ -828,7 +835,7 @@ class GuardianMoreScreen extends StatelessWidget {
           onTap: () => _openAboutChild(context)),
         SettingsRow(id: 'care', icon: Icons.health_and_safety_outlined, title: 'Care',
           subtitle: 'Care binder, hospital mode, picture stories, appointment prep. Kept on this device',
-          onTap: () => _open(context, GrowingCareHubScreen(care: true, childName: childName,
+          onTap: () => _open(context, GrowingCareHubScreen(care: true, childName: childName, stores: GrowingCareStores.forChild(childId: childId),
             guardianId: guardianId ?? 'local-guardian', emergency: EmergencyCardService.forChild(childId),
             medicines: _localCare(context), openEmergencyCard: _openEmergencyCard))),
       ]),
@@ -857,14 +864,15 @@ class GuardianMoreScreen extends StatelessWidget {
         SettingsRow(id: 'devicedata', icon: Icons.phonelink_erase_outlined, title: 'Data on this phone',
           subtitle: 'What lives here, and clear it',
           onTap: () => _open(context, ClearLocalDataScreen(
-            verifyPin: _wipeVerifier(context)))),
+            verifyPin: _wipeVerifier(context), onCleared: local?.onCleared))),
       ]),
       SettingsGroup('Learn', [
         SettingsRow(id: 'learn', icon: Icons.school_outlined, title: 'Parent Learn',
           subtitle: 'Private to you',
           onTap: () => _open(context, LearnHomeScreen(
             principal: LearnPrincipal('guardian', guardianId ?? 'local-guardian'),
-            store: learnStore ?? LocalStoreLearnStore.forGuardian(guardianId), childAge: childAge))),
+            store: learnStore ?? LocalStoreLearnStore.forGuardian(guardianId),
+            childAge: childAgeKnown ? childAge : null))),
         SettingsRow(id: 'learnchoices', icon: Icons.tune_outlined, title: 'Your Learn choices',
           subtitle: 'Every extra is optional',
           onTap: () => _open(context, LearnSettingsScreen(
@@ -903,33 +911,34 @@ class GuardianMoreScreen extends StatelessWidget {
     final CompassService compass = CompassService.local(LocalServices.current, childId: childId, ports: suitePortsFor(
         rhythmVoice: RhythmVoiceService.forChild(childId), village: VillageService.forChild(childId),
         growingCare: GrowingCareStores.forChild(childId: childId), principal: me));
-    _open(context, HerSuitesScreen(childName: childName, service: compass, principal: me, open: (String key) {
+    _open(context, HerSuitesScreen(childName: childName, service: compass, principal: me, open: (String key) async {
       switch (key) {
         case 'rhythm':
-          _open(context, RhythmGuardianHubScreen(childName: childName,
+          await _push(context, RhythmGuardianHubScreen(childName: childName,
             service: RhythmVoiceService.forChild(childId), principal: me, yearsOld: childAge));
         case 'voice':
-          _open(context, VoiceGuardianHubScreen(childName: childName,
+          await _push(context, VoiceGuardianHubScreen(childName: childName,
             service: RhythmVoiceService.forChild(childId), principal: me, yearsOld: childAge));
         case 'growing':
-          _open(context, GrowingCareHubScreen(care: false, childName: childName, guardianId: guardianId ?? 'local-guardian'));
+          await _push(context, GrowingCareHubScreen(care: false, childName: childName,
+            stores: GrowingCareStores.forChild(childId: childId), guardianId: guardianId ?? 'local-guardian'));
         case 'care':
-          _open(context, GrowingCareHubScreen(care: true, childName: childName,
+          await _push(context, GrowingCareHubScreen(care: true, childName: childName, stores: GrowingCareStores.forChild(childId: childId),
             guardianId: guardianId ?? 'local-guardian', emergency: EmergencyCardService.forChild(childId),
             medicines: _localCare(context), openEmergencyCard: _openEmergencyCard));
         case 'village':
-          _openVillage(context);
+          await _openVillage(context);
         case 'compass':
-          _open(context, CompassHubScreen(childName: childName, principal: me, service: compass,
-            hints: () => builderHintsFor(me, childAge)));
+          await _push(context, CompassHubScreen(childName: childName, principal: me, service: compass,
+            hints: () => builderHintsFor(me, childAge, ageKnown: childAgeKnown)));
       }
     }));
   }
 
-  void _openVillage(BuildContext context) {
+  Future<void> _openVillage(BuildContext context) {
     final FamilyPrincipal me = FamilyPrincipal(roleName: 'guardian', userId: guardianId ?? 'local-guardian');
-    _open(context, VillageGuardianHubScreen(childName: childName,
-      service: VillageService.forChild(childId), principal: me, yearsOld: childAge,
+    return _push(context, VillageGuardianHubScreen(childName: childName,
+      service: VillageService.forChild(childId), principal: me, yearsOld: childAge, ageKnown: childAgeKnown,
       routineLines: () async {
         final RhythmDoc d = await RhythmVoiceService.forChild(childId).loadRhythm(me);
         return <String>[for (final RoutineStep st in d.routine?.steps ?? const <RoutineStep>[]) st.label];
@@ -947,7 +956,7 @@ class GuardianMoreScreen extends StatelessWidget {
         for (final g in f.grownups) '${f.guardianName} (${g.guardianLabel})',
       ],
       onChangePeople: () => _open(context, FamilyPeopleScreen(ctx: _familyCtx())),
-      onHelpers: () => _openVillage(context),
+      onHelpers: () => unawaited(_openVillage(context)),
       onInvitePreview: () => _openInvitationPreview(context),
     ));
   }
@@ -986,7 +995,9 @@ class GuardianMoreScreen extends StatelessWidget {
     if (!context.mounted) return;
     _open(context, GuardianSetupScreen(
       setGuardianPin: _liveSetGuardianPin(baseUrl: baseUrl, guardianId: guardianId, httpClient: availabilityHttpClient),
-      checkExistingPin: _liveCheckExistingPin(baseUrl: baseUrl, guardianId: guardianId, httpClient: availabilityHttpClient)));
+      checkExistingPin: _liveCheckExistingPin(baseUrl: baseUrl, guardianId: guardianId, httpClient: availabilityHttpClient),
+      // An account that has a PIN already must prove it, or the server refuses the new one.
+      changeGuardianPin: _liveChangeGuardianPin(baseUrl: baseUrl, guardianId: guardianId, httpClient: availabilityHttpClient)));
   }
 
   @override
@@ -1026,7 +1037,7 @@ class GuardianMoreScreen extends StatelessWidget {
               // Parent Learn is kept on this device, sealed (LocalStore's
               // encrypted `learn` area), unless a server-backed store is passed.
               store: learnStore ?? LocalStoreLearnStore.forGuardian(guardianId),
-              childAge: childAge))),
+              childAge: childAgeKnown ? childAge : null))),
           // Care guides: renders nothing unless a guide has passed the review gate (none has: see care_guide_gate.dart).
           const CareGuidesHubTile(),
         ]),
@@ -1251,7 +1262,7 @@ class GuardianMoreScreen extends StatelessWidget {
             onTap: () => _open(context, FamilyStructureScreen(ctx: FamilyContext(
               service: familyService ?? localFamilyService,
               principal: FamilyPrincipal(roleName: 'guardian', userId: guardianId ?? 'local-guardian'),
-              childName: childName, yearsOld: childAge)))),
+              childName: childName, yearsOld: childAge, ageKnown: childAgeKnown)))),
         ]),
         HubSection(title: 'Connect a device', children: [
           HubTile(icon: Icons.lock_open_outlined, title: "Unlock a child's device with my phone",
@@ -1375,7 +1386,7 @@ class GuardianMoreScreen extends StatelessWidget {
             title: 'Data on this device',
             subtitle: 'What this phone keeps, and clear it',
             onTap: () => _open(context, ClearLocalDataScreen(
-              verifyPin: _wipeVerifier(context)))),
+              verifyPin: _wipeVerifier(context), onCleared: GuardianLocalScope.maybeOf(context)?.onCleared))),
         ]),
         // Last, so it never moves the tiles above it. The design-parity component gallery: the owner's way to compare Flutter against the
         // prototype. Demo/debug builds only (the same gate as the invented-content tiles above).

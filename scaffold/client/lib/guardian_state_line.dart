@@ -12,17 +12,23 @@ import 'calendar_day_logic.dart' show dayPartLabel;
 
 /// [sentence] is a caller-supplied sentence, if any. [connected] is whether this
 /// home has a live family behind it; [dayPart] is `/now`'s day-part kind, null when
-/// it could not be loaded.
+/// it names none or could not be loaded; [timeLoaded] tells those two apart, and [reachable] is `/now`'s own answer.
 String guardianStateLine({
   required String childName,
   String? sentence,
   required bool connected,
   String? dayPart,
+  bool timeLoaded = false,
+  bool? reachable,
 }) {
   final String? given = sentence?.trim();
   if (given != null && given.isNotEmpty) return given;
   if (!connected) {
     return '$childName’s tablet isn’t connected yet. What you set up here stays on this phone.';
+  }
+  if ((dayPart == null || dayPart.isEmpty) && timeLoaded) {
+    // `/now` answered and names no part: that is an ordinary reachable hour, not a lost connection.
+    return reachable == true ? 'You can reach $childName now.' : 'Nothing is marked on $childName’s day right now.';
   }
   if (dayPart == null || dayPart.isEmpty) {
     return 'You are offline, so $childName’s time is not showing. It will when you reconnect.';

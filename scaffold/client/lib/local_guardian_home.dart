@@ -48,12 +48,21 @@ class LocalGuardianHome extends StatelessWidget {
             child: Row(children: <Widget>[
               Expanded(
                 child: Text(
-                  local?.onConnect != null
+                  local?.onRetry != null
+                      ? 'The server could not be reached, so this is what is on this phone.'
+                      : local?.onConnect != null
                       ? 'On this device only. To share it with your family, connect it in Settings, under Account.'
                       : 'On this device only.',
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(color: scheme.onSecondaryContainer),
                 ),
               ),
+              if (local?.onRetry != null)
+                TextButton(
+                  key: const Key('localHomeRetry'),
+                  style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+                  onPressed: local!.onRetry,
+                  child: const Text('Try again'),
+                ),
               const ShareScreenAction(),
             ]),
           ),

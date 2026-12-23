@@ -345,6 +345,10 @@ void main() {
       expect(guardianStateLine(childName: 'Ivy', connected: true, dayPart: 'after_school'),
           'It is ${dayPartLabel('after_school').toLowerCase()} for Ivy.');
     });
+    test('an answered /now with no named part is not an outage', () {
+      expect(guardianStateLine(childName: 'Ivy', connected: true, timeLoaded: true, reachable: true), 'You can reach Ivy now.');
+      expect(guardianStateLine(childName: 'Ivy', connected: true, timeLoaded: true), isNot(contains('offline')));
+    });
     test('a blank sentence is not a sentence', () {
       expect(guardianStateLine(childName: 'Ivy', sentence: '  ', connected: false), contains('isn’t connected yet'));
     });

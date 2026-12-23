@@ -55,6 +55,35 @@ void main() {
       expect(s.namespaceName(localDataEntry('learn'), ownerId: 'dad'), 'guardian.dad.learn');
     });
 
+    test('withChild points the same storage at another child', () async {
+      final LocalServices s = LocalServices.memory(childId: 'guardian-device', guardianId: 'mom');
+      await s.area('growing').put('k', 'kept');
+      final LocalServices ivy = s.withChild('ivy');
+      expect(ivy.childId, 'ivy');
+      expect(ivy.guardianId, 'mom');
+      expect(await ivy.area('growing').get('k'), isNull, reason: 'one child never opens on another one\'s notes');
+      expect(await ivy.withChild('guardian-device').area('growing').get('k'), 'kept');
+    });
+
+    test('notes written before a child had an id come to her once, and never to a second child', () async {
+      final LocalServices s = LocalServices.memory(childId: 'guardian-device');
+      Future<void> adopt(String to) =>
+          s.adoptChildData(from: 'guardian-device', to: to, placeholders: const <String>{'old-more'});
+      await s.area('growing').put('capsule', 'hello');
+      await s.area('lists', ownerId: 'old-more').put('x', 1);
+      await s.area('lists').put('wants', <Object?>['kite']);
+      await adopt('ivy');
+      expect(await s.area('growing', ownerId: 'ivy').get('capsule'), 'hello');
+      expect(await s.area('lists', ownerId: 'ivy').get('wants'), <Object?>['kite'], reason: 'a placeholder is not a child');
+      expect(await s.area('growing').get('capsule'), 'hello', reason: 'nothing is removed');
+      await s.area('growing', ownerId: 'ivy').put('capsule', 'changed');
+      await adopt('ivy');
+      expect(await s.area('growing', ownerId: 'ivy').get('capsule'), 'changed', reason: 'never overwritten');
+      await adopt('wren');
+      expect(await s.area('growing', ownerId: 'wren').get('capsule'), isNull);
+      expect(await s.area('lists', ownerId: 'wren').get('wants'), isNull);
+    });
+
     test('forgetting one child profile leaves the other', () async {
       final LocalServices s = LocalServices.memory(childId: 'ivy');
       await s.area('lists', ownerId: 'ivy').put('wants', <Object?>['a']);
