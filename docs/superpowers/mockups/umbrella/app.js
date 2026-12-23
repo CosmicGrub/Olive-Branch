@@ -92,16 +92,19 @@ function renderRoadmap(){
  '<h2 style="margin-top:28px">Ideas I would refuse, and why</h2><div class="refuse">'+REFUSED.map(function(r){return '<div><b>'+E(r[0])+'</b><span>'+E(r[1])+'</span></div>';}).join("")+'</div>';
 }
 
+var backTo=null;
+function behind(on){[].forEach.call($("#detail").parentNode.children,function(e){if(e.id!=="detail"&&e.tagName!=="SCRIPT")e.inert=on;});}
 function openDetail(id){
- var s=K.byId(id),m=OB.meta[id];if(!s)return;G.open=id;
+ var s=K.byId(id),m=OB.meta[id];if(!s)return;var fresh=$("#detail").hidden,had=document.activeElement&&$("#detail").contains(document.activeElement)?document.activeElement.dataset.a:null;if(fresh)backTo=document.activeElement;G.open=id;
  var sc=Math.min(1,(Math.min(innerWidth,1100)-(innerWidth<860?80:36+300+22+44))/314);
  var who=(m.for||[]).map(function(k){return MAKEUPS[k];}).concat((m.needs||[]).map(function(k){return NEEDS[k];}));
  $("#detail").innerHTML='<div class="sheet0"><header><div><div class="eyebrow">Suite '+m.suite+' · '+SUITES[m.suite].n+'</div><h2>'+E(s.title)+'</h2></div><div class="grp"><button class="btn0" data-a="ann" aria-pressed="'+K.annotate+'">Notes</button><button class="btn0" data-a="close">Close</button></div></header>'+
   '<div class="dgrid"><div class="dstage">'+K.frame(s,"phone",sc)+'</div><div class="det"><p style="margin:0;font-size:1.02rem">'+E(m.desc)+'</p>'+(s.notes.length?'<h4>On the screen</h4><ol class="notes" style="padding:0;margin:0">'+s.notes.map(function(n){return '<li style="list-style:none;display:grid;grid-template-columns:24px 1fr;gap:8px;margin:6px 0"><span class="nb">'+n[0]+'</span><span>'+E(n[1])+'</span></li>';}).join("")+'</ol>':"")+
   '<h4>What it does</h4><ul>'+(m.funcs||[]).map(function(f){return '<li>'+E(f)+'</li>';}).join("")+'</ul><h4>Who it helps</h4><div>'+(m.all?'<span class="tag2">Every family</span>':who.map(function(w){return '<span class="tag2">'+E(w)+'</span>';}).join(""))+'</div><h4>Builds on</h4><p style="margin:0">'+E(m.builds)+'</p><h4>Rules it keeps</h4><p style="margin:0">'+E(m.rails)+'</p><h4>Size</h4><p style="margin:0">'+eff(m.effort)+'</p><h4>Still open</h4><p style="margin:0;color:var(--warn)">'+E(m.open)+'</p></div></div></div>';
  $("#detail").hidden=false;$("#detail").scrollTop=0;document.body.style.overflow="hidden";
+ behind(true);$('#detail header [data-a="'+(had||"close")+'"]').focus();
 }
-function closeDetail(){$("#detail").hidden=true;document.body.style.overflow="";G.open=null;}
+function closeDetail(){$("#detail").hidden=true;document.body.style.overflow="";G.open=null;behind(false);if(backTo&&backTo.isConnected)backTo.focus();backTo=null;}
 function all(){renderBar();({umbrella:renderUmbrella,ages:function(){OBX.renderAges(G);},family:function(){OBX.renderFamily(G);},compass:renderCompass,suites:renderSuites,bold:renderBold,roadmap:renderRoadmap})[G.tab]();if(G.open&&!$("#detail").hidden)openDetail(G.open);}
 document.addEventListener("click",function(e){
  var el=e.target.closest("[data-a]");if(!el)return;var a=el.dataset.a,v=el.dataset.v;
