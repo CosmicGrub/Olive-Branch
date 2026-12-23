@@ -144,6 +144,22 @@ void main() {
       expect(find.byType(PictureTile), findsNothing);
     });
 
+    testWidgets('a new window on the same screen starts without the last window\'s picture', (t) async {
+      final _Adult a = await _pumpAdult(t);
+      await _act(t, () => t.tap(find.byKey(const Key('connectShowPicture'))));
+      expect(find.byKey(const Key('connectPictureQr')), findsOneWidget);
+      final AdultWindow first = a.opened!;
+      first.close();
+      await t.pump();
+      await t.enterText(find.byKey(const Key('connectPinField')), '4829');
+      await _act(t, () => t.tap(find.byKey(const Key('connectOpen'))));
+      expect(a.opened, isNot(same(first)));
+      expect(find.byKey(const Key('connectWaiting')), findsOneWidget);
+      expect(find.byKey(const Key('connectPictureQr')), findsNothing);
+      await _act(t, () => t.tap(find.byKey(const Key('connectShowPicture'))));
+      expect(a.opened!.hasPicture, isTrue);
+    });
+
     testWidgets('Make a new code: the picture changes (next epoch, new salt), old copies stop matching, history says so', (t) async {
       final _Adult a = await _pumpAdult(t);
       await _act(t, () => t.tap(find.byKey(const Key('connectShowPicture'))));

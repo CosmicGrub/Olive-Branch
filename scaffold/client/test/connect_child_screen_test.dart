@@ -25,6 +25,17 @@ class _FakeHost implements WindowHost {
   Future<void> readvertise() async {}
 }
 
+/// A PIN check that answers only when the test lets it.
+class _SlowPin extends LocalPinService {
+  _SlowPin(super.repo) : super(iterations: 1);
+  final Completer<void> gate = Completer<void>();
+  @override
+  Future<PinCheck> verify(String pin) async {
+    await gate.future;
+    return super.verify(pin);
+  }
+}
+
 class _FakeFinder implements NearbyFinder {
   final StreamController<NearbyWindow> _f = StreamController<NearbyWindow>.broadcast();
   final StreamController<String> _g = StreamController<String>.broadcast();
@@ -122,6 +133,34 @@ void main() {
     expect(r.ok, isTrue);
     expect(find.byKey(const Key('connectDone')), findsOneWidget);
     expect((await kids.load()).single.deviceName, 'Tablet');
+  });
+
+  testWidgets('adult screen: the PIN that was checked is the one the window uses, though the box was cleared meanwhile', (t) async {
+    final _SlowPin pin = _SlowPin(MemoryLocalPinRepository());
+    await t.runAsync(() => pin.setPin('4829'));
+    AdultWindow? opened;
+    await t.pumpWidget(MaterialApp(
+        home: ConnectChildScreen(
+      pin: pin, deviceKeys: MemoryDeviceKeyRepository(), kids: MemoryPairedKidsRepository(), adultName: 'Mom', childName: 'Ivy',
+      makeUnlockVerifier: _cheap, localAddress: () async => '192.168.1.5',
+      startHost: (AdultWindow w) async {
+        opened = w;
+        return _FakeHost();
+      },
+    )));
+    await t.enterText(find.byKey(const Key('connectPinField')), '4829');
+    await t.tap(find.byKey(const Key('connectOpen')));
+    await t.enterText(find.byKey(const Key('connectPinField')), '');
+    await _act(t, () async => pin.gate.complete());
+    expect(opened, isNotNull);
+    final DeviceKey ck = await t.runAsync(() => DeviceKey.loadOrCreate(MemoryDeviceKeyRepository())) as DeviceKey;
+    unawaited(ChildPairingClient(
+            childKey: ck, transport: LoopbackPairingTransport(opened!), deviceName: 'Tablet', pollEvery: const Duration(milliseconds: 20))
+        .pair(sid: opened!.sid, password: '4829'));
+    await _settle(t);
+    expect(find.byKey(const Key('connectMatchStep')), findsOneWidget, reason: 'the right PIN on the tablet gets through');
+    opened!.close();
+    await _settle(t);
   });
 
   testWidgets('child screen: only a card until the grown-up taps; no keypad, digits or error words', (t) async {

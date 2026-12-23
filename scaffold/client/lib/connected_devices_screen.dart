@@ -3,10 +3,10 @@
 // (client/test/connected_devices_screen_test.dart). Spec 2026-11-08-adult-gate-and-simple-pairing-design.md 8.
 //
 // FORGET. Removes the tablet from this phone's list; from then on this phone will not answer that tablet's
-// "use my phone" picture. It says plainly what that does NOT do: the tablet keeps its connection (and, if it was
-// not phone-only, its typed-code check) until it is disconnected from the tablet itself ("Disconnect this
-// tablet" behind the grown-up button, with this phone) or its data is cleared. The connection grants no
-// account or server access by itself.
+// "use my phone" picture, except to tell it, signed, that it is disconnected. It says plainly what that does NOT do:
+// the tablet keeps its connection (and, if it was not phone-only, its typed-code check) until it is next brought near
+// this phone, is disconnected from the tablet itself ("Disconnect this tablet" behind the grown-up button), or its
+// data is cleared. The connection grants no account or server access by itself.
 //
 // PHONE-ONLY. A switch per tablet: the tablet then never accepts a typed code. It reaches the tablet with the
 // next picture this phone answers for it; the tablet deletes its PIN check then. Turning it off again needs the
@@ -123,7 +123,7 @@ class _ConnectedDevicesScreenState extends State<ConnectedDevicesScreen> {
     );
     if (yes != true) return;
     try {
-      await t.stop(k.certId);
+      await t.stop(k.certId, deviceKey: k.childDeviceKey, who: k.deviceName);
       await widget.kids.forget(k.certId);
     } catch (_) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Could not save that. Nothing changed.')));

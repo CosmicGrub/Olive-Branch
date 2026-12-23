@@ -101,6 +101,21 @@ void main() {
     expect(find.byKey(const Key('connectedEmpty')), findsOneWidget);
   });
 
+  testWidgets('stop also turns away a tablet connected before the trust book was kept', (t) async {
+    final _Rig r = await _rig(t);
+    await t.runAsync(() => r.kids.add(PairedKid(certId: 'old', childDeviceKey: _k(7), childId: 'k', deviceName: 'Old tablet', issuedAtMs: 1)));
+    await _show(t, r);
+    await t.ensureVisible(find.byKey(const Key('connectedStop_old')));
+    await t.tap(find.byKey(const Key('connectedStop_old')));
+    await t.pump(const Duration(milliseconds: 400));
+    await t.enterText(find.byKey(const Key('stopPinField')), '4829');
+    await _act(t, () => t.tap(find.byKey(const Key('stopConfirm'))));
+    await t.pump(const Duration(milliseconds: 400));
+    await _pump(t);
+    expect((await r.kids.load()).map((PairedKid k) => k.certId), <String>['c1']);
+    expect(await t.runAsync(() => r.trust.isRefused(_k(7))), isTrue);
+  });
+
   testWidgets('forget also marks the tablet\'s key, so it is told it is disconnected when it next meets this phone', (t) async {
     final _Rig r = await _rig(t);
     await _show(t, r);
