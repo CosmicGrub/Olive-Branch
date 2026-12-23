@@ -337,6 +337,59 @@ void main() {
       expect(await momSvc.flush(), 0);
     });
 
+    test('a picture that was waiting does not go to a grown-up who has since left; a take-back still does', () async {
+      LedgerState st = state;
+      final _Road any = _Road((String k, Uint8List b) async => true)..open = false;
+      final ScreenShareService m = ScreenShareService(
+        box: MemoryShareBoxRepository(),
+        identity: () async => ShareIdentity(device: mom.key, agreement: mom.agree, state: st),
+        transport: any, nowMs: clock);
+      await m.send(png: pngOf(), to: toDad, namesHidden: false);
+      await fam.add(dad, EntryType.guardianLeave, <String, Object?>{'gid': dad.gid});
+      clock0 = t0 + 5 * day;
+      st = await fam.state(clock0);
+      any
+        ..open = true
+        ..to.clear();
+      expect(await m.flush(), 0);
+      expect(any.to, isEmpty, reason: 'nothing was even offered to the road');
+      final OutgoingShare o = (await m.sent()).single;
+      expect(o.status, 'waiting');
+      any.open = false;
+      await m.takeBack(o.idHex);
+      any.open = true;
+      expect(await m.flush(), 1);
+    });
+
+    test('a taken-back picture stays gone however many other notices arrive, until no copy could open', () async {
+      road.open = false;
+      await momSvc.send(png: pngOf(), to: toDad, namesHidden: false, expiryDays: 30);
+      final OutgoingShare o = (await momSvc.sent()).single;
+      final Uint8List copy = o.sealed!;
+      road.open = true;
+      await momSvc.takeBack(o.idHex);
+      for (int i = 0; i < 250; i++) {
+        final Uint8List id = Uint8List(16)
+          ..[0] = i
+          ..[1] = 1;
+        await dadSvc.receive(await sealRetract(sender: mom.key, id: id, toDeviceKey: dad.key.publicKey, nowMs: clock0));
+      }
+      expect(await dadSvc.receive(copy), ShareReceiveOutcome.putAway);
+      clock0 = now + 30 * day - 1;
+      expect(await dadSvc.receive(copy), ShareReceiveOutcome.putAway);
+      clock0 = now + 31 * day;
+      await dadSvc.inbox();
+      expect((await dadSvc.box.load()).gone, isEmpty, reason: 'the marks do not pile up for ever');
+    });
+
+    test('marks written by an older version still count', () async {
+      final ShareBoxState s = ShareBoxState.fromJson(<String, Object?>{'v': 1, 'gone': <Object?>['aa:bb', 3]});
+      expect(s.gone.keys, <String>['aa:bb']);
+      await dadSvc.box.save(s);
+      await dadSvc.inbox();
+      expect((await dadSvc.box.load()).gone['aa:bb'], greaterThan(now + 30 * day));
+    });
+
     test('a road that throws is just "not nearby"', () async {
       final ScreenShareService s = svc(mom, road: _Road((String k, Uint8List b) async => throw StateError('radio')), clock: clock);
       expect(await s.send(png: pngOf(), to: toDad, namesHidden: false), ShareSendOutcome.waiting);

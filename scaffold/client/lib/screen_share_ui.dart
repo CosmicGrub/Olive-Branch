@@ -507,6 +507,7 @@ class ScreenShareViewer extends StatefulWidget {
 
 class _ScreenShareViewerState extends State<ScreenShareViewer> with WidgetsBindingObserver {
   Timer? _expiry;
+  StreamSubscription<void>? _removed;
   bool _gone = false;
 
   @override
@@ -514,13 +515,22 @@ class _ScreenShareViewerState extends State<ScreenShareViewer> with WidgetsBindi
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _checkExpiry();
+    _removed = widget.service.removed.listen((_) => unawaited(_checkTakenBack()));
+    unawaited(_checkTakenBack());
     if (!_gone) unawaited(widget.service.markSeen(widget.share.idHex));
   }
 
   // A timer does not run while the phone sleeps, so look again on the way back.
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) _checkExpiry();
+    if (state != AppLifecycleState.resumed) return;
+    _checkExpiry();
+    unawaited(_checkTakenBack());
+  }
+
+  Future<void> _checkTakenBack() async {
+    if (_gone || !await widget.service.isGone(widget.share) || !mounted) return;
+    setState(() => _gone = true);
   }
 
   void _checkExpiry() {
@@ -539,6 +549,7 @@ class _ScreenShareViewerState extends State<ScreenShareViewer> with WidgetsBindi
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _expiry?.cancel();
+    unawaited(_removed?.cancel());
     super.dispose();
   }
 
