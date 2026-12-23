@@ -352,9 +352,9 @@ let NANA;
   await renew(A.tok, { pin: '4821', accessHours: 2 });
   check('C sitter', 'or makes it shorter', await hoursLeft(), 2);
   check('C sitter', 'only a sitter\'s access is timed', (await renew(A.tok, { pin: '4821', accessHours: 2 }, inv1)).body?.error, 'not_a_sitter');
-  await admin.query(`UPDATE guardianship SET closed_at = now() WHERE child_id = $1 AND user_id = $2`, [CHILD_A, SAM.userId]);
+  await admin.query(`UPDATE guardianship SET closed_at = now(), closed_reason = 'revoked' WHERE child_id = $1 AND user_id = $2`, [CHILD_A, SAM.userId]);
   check('C sitter', 'access that was closed is not brought back by renewing', (await renew(A.tok, { pin: '4821', accessHours: 2 })).body?.error, 'access_closed');
-  await admin.query(`UPDATE guardianship SET closed_at = NULL WHERE child_id = $1 AND user_id = $2`, [CHILD_A, SAM.userId]);
+  await admin.query(`UPDATE guardianship SET closed_at = NULL, closed_reason = NULL WHERE child_id = $1 AND user_id = $2`, [CHILD_A, SAM.userId]);
   check('C invite', 'a sitter cannot invite (not a guardian of the child)',
     (await call('POST', `/v1/children/${CHILD_A}/guardianships`, sitterBoot.body.token, inviteBody(emailFor('z')))).status, 403);
   check('C invite', 'a sitter cannot list the inviter\'s invites', (await call('GET', `/v1/children/${CHILD_A}/guardian-invites`, sitterBoot.body.token)).status, 403);

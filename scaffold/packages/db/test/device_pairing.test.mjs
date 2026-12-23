@@ -260,9 +260,9 @@ let guardianDeviceId;
   // Once the parent who connected a device is no longer a guardian, the other can cut it off at once.
   const aCode = await createDevicePairingCode(pool, 'child', CHILD_A, GUARDIAN_A);
   const aDev = await redeemDevicePairingCode(pool, aCode.numericCode, 'child', new Date());
-  await admin.query(`UPDATE guardianship SET closed_at = now() WHERE child_id = $1 AND user_id = $2`, [CHILD_A, GUARDIAN_A]);
+  await admin.query(`UPDATE guardianship SET closed_at = now(), closed_reason = 'revoked' WHERE child_id = $1 AND user_id = $2`, [CHILD_A, GUARDIAN_A]);
   const alone = await revokePairedDevice(pool, CHILD_A, aDev.deviceId, GUARDIAN_B, new Date());
-  await admin.query(`UPDATE guardianship SET closed_at = NULL WHERE child_id = $1 AND user_id = $2`, [CHILD_A, GUARDIAN_A]);
+  await admin.query(`UPDATE guardianship SET closed_at = NULL, closed_reason = NULL WHERE child_id = $1 AND user_id = $2`, [CHILD_A, GUARDIAN_A]);
   check('E notice', 'no notice when the parent who connected it has gone',
     `${alone.disconnectsAt}|${await isPairedDeviceRevoked(pool, aDev.deviceId)}`, 'undefined|true');
 
