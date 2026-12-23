@@ -123,7 +123,7 @@ class _ConnectedDevicesScreenState extends State<ConnectedDevicesScreen> {
     );
     if (yes != true) return;
     try {
-      await t.stop(k.certId);
+      await t.stop(k.certId, deviceKey: k.childDeviceKey, who: k.deviceName);
       await widget.kids.forget(k.certId);
     } catch (_) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Could not save that. Nothing changed.')));

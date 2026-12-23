@@ -259,6 +259,10 @@ class AdultWindow extends ChangeNotifier {
   String _deviceName = '';
   Uint8List? _tagC;
   Uint8List? _sealed;
+
+  /// The sealed credential was asked for and given. A window that ran out first closes with this still false.
+  bool get handedOver => _handedOver;
+  bool _handedOver = false;
   Uint8List? _pollNonce;
   final List<Uint8List> _helloNonces = <Uint8List>[];
 
@@ -630,6 +634,7 @@ class AdultWindow extends ChangeNotifier {
         if (state == WindowState.awaitingApproval) return <String, dynamic>{'t': 'wait', 'n': b64(_pollNonce!)};
         if (state == WindowState.approved) {
           final Uint8List sealed = _sealed!;
+          _handedOver = true;
           close(); // a credential is handed over once, and only to a device that proved it holds the key
           return <String, dynamic>{'t': 'approved', 'sealed': b64(sealed)};
         }
