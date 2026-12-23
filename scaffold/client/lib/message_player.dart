@@ -394,7 +394,17 @@ class _MessagePlayerScreenState extends State<MessagePlayerScreen> with WidgetsB
     try {
       final MediaTicket? ticket = await widget.loadTicket().timeout(widget.resolveTimeout);
       if (ticket == null) return _calm('no file for this message');
-      final LocalMedia media = await widget.fetchMedia(ticket.uri).timeout(const Duration(minutes: 3));
+      // fetchMedia itself isn't cancelled by timeout() below (Future.timeout only stops waiting on it); if it
+      // finishes after we have given up, dispose of whatever it returns so a slow download never leaves plaintext
+      // child media behind in the temp directory.
+      final Future<LocalMedia> mediaFuture = widget.fetchMedia(ticket.uri);
+      final LocalMedia media = await mediaFuture.timeout(
+        const Duration(minutes: 3),
+        onTimeout: () {
+          unawaited(mediaFuture.then((LocalMedia late) => late.dispose(), onError: (_) {}));
+          throw TimeoutException('media download exceeded the playback timeout');
+        },
+      );
       if (_disposed) {
         await media.dispose();
         return;
