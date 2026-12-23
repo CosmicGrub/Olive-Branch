@@ -119,6 +119,42 @@ void main() {
       expect(m.heads(s).single.idHex, res.idHex);
     });
 
+    test('more ends than one event can name: a choice still follows every one of them, on every phone', () async {
+      final LedgerState nine = await manyPhones(rig, kSyncMaxPrev + 1);
+      final SyncEngine m = rig.engine(rig.mom, clock: clock), d = rig.engine(rig.dad, clock: clock);
+      for (int i = 0; i <= kSyncMaxPrev; i++) {
+        final SyncEngine e = rig.engine(await P.make(40 + i), clock: clock);
+        expect((await write(e, 'card $i', state: nine)).reason, isNull);
+        await send(e, m, state: nine);
+      }
+      expect(m.heads(hexOf(sid)).length, kSyncMaxPrev + 1);
+      final SyncAppend r = await write(m, 'chosen', state: nine);
+      expect(m.heads(hexOf(sid)).single.idHex, r.event!.idHex);
+      expect(m.heldCount, 0);
+      await send(m, d, state: nine);
+      expect(shape(d), shape(m));
+    });
+
+    test('a stream with more than sixteen writers can still be summarised, saved and shared', () async {
+      const int n = 24;
+      final LedgerState many = await manyPhones(rig, n);
+      final MemorySyncRepository repo = MemorySyncRepository();
+      final SyncEngine m = rig.engine(rig.mom, clock: clock, repo: repo);
+      for (int i = 0; i < n; i++) {
+        final SyncEngine e = rig.engine(await P.make(40 + i), clock: clock);
+        await write(e, 'card $i', state: many);
+        await send(e, m, state: many);
+      }
+      final SyncSummary s = m.summary();
+      expect(s.have[hexOf(sid)]!.length, n);
+      expect(SyncSummary.fromValue(s.toValue())?.have, s.have);
+      expect(SyncSummary.fromJson(s.toJson())?.have, s.have);
+      final Map<String, int> tooMany = <String, int>{for (int i = 0; i <= kSyncMaxEvents; i++) i.toRadixString(16).padLeft(64, '0'): 1};
+      final SyncSummary big = SyncSummary(<String, Map<String, int>>{hexOf(sid): tooMany});
+      expect(SyncSummary.fromValue(big.toValue()), isNull);
+      expect(SyncSummary.fromJson(big.toJson()), isNull);
+    });
+
     test('nothing is lost when the writes were not concurrent: a later write by the other phone simply follows', () async {
       final SyncEngine m = rig.engine(rig.mom, clock: clock), d = rig.engine(rig.dad, clock: clock);
       await write(m, '1');
