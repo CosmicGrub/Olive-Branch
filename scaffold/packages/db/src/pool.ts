@@ -1039,6 +1039,51 @@ export async function adoptUntrackedBlobs(pool: pg.Pool, keys: string[]): Promis
   });
 }
 
+/**
+ * The message a retried send already created: same blob, same content. A client whose 201 was
+ * lost re-posts exactly what it sent; it must get that message back, not a refusal.
+ */
+export async function messageForUpload(
+  pool: pg.Pool,
+  m: { storageKey: string; childId: string; durationMs: number; captionKey: string | null;
+       targetLocalDate: string | null; daypart: string },
+): Promise<{ intentId: string; artifactId: string; state: string } | null> {
+  return withSystemSession(pool, async (q) => {
+    const rows = await q(
+      `SELECT di.id, di.payload_ref, di.state
+         FROM media_artifact a JOIN delivery_intent di ON di.payload_ref = a.id
+        WHERE a.storage_key = $1 AND a.child_id = $2 AND a.duration_ms = $3::float8
+          AND a.caption_key IS NOT DISTINCT FROM $4::text
+          AND di.target_local_date::text IS NOT DISTINCT FROM $5::text
+          AND di.target_daypart = $6
+        LIMIT 1`,
+      [m.storageKey, m.childId, m.durationMs, m.captionKey, m.targetLocalDate, m.daypart]);
+    return rows.length
+      ? { intentId: rows[0].id, artifactId: rows[0].payload_ref, state: rows[0].state } : null;
+  });
+}
+
+/**
+ * Deletes one orphan while holding its ledger row, so a message cannot attach the blob between
+ * the check and the delete. Returns null when it is no longer an orphan (or is being attached
+ * right now). A failed blob delete rolls back and keeps the row for the next sweep.
+ */
+export async function sweepOrphanedUpload(
+  pool: pg.Pool, storageKey: string, deleteBlob: (key: string) => Promise<boolean>,
+): Promise<{ existed: boolean } | null> {
+  return withSystemSession(pool, async (q) => {
+    const row = await q(
+      `SELECT 1 FROM media_upload WHERE storage_key = $1 FOR UPDATE SKIP LOCKED`, [storageKey]);
+    if (!row.length) return null;
+    // A separate statement: it sees an artifact committed while we waited for the lock.
+    const used = await q(`SELECT 1 FROM media_artifact WHERE storage_key = $1 LIMIT 1`, [storageKey]);
+    if (used.length) return null;
+    const existed = await deleteBlob(storageKey);
+    await q(`DELETE FROM media_upload WHERE storage_key = $1`, [storageKey]);
+    return { existed };
+  });
+}
+
 /** Orphan sweep, step 2 -- ledger rows older than `olderThanHours` that no media_artifact references. */
 export async function orphanedUploads(
   pool: pg.Pool, olderThanHours = MEDIA_ORPHAN_AGE_HOURS, limit = 500,
@@ -1696,72 +1741,74 @@ export async function deactivateAccount(
  * caller-scoped session, not a second authorization pass.
  */
 export async function childCtxFor(pool: pg.Pool, childId: string): Promise<ChildCtx | null> {
-  return withSystemSession(pool, async (q) => {
-    const child = await q(`SELECT home_tz FROM child WHERE id = $1`, [childId]);
-    if (!child.length) return null;
+  return withSystemSession(pool, (q) => loadChildCtx(q, childId));
+}
 
-    // Bounds are formatted to strict UTC ISO-8601 HERE, in SQL — not left as
-    // a bare `::text` cast. Real bug, found by review and reproduced:
-    // `lower(valid)::text` renders '2026-06-01 00:00:00+00' (a space, not
-    // 'T', and a bare '+00' offset — or '-04' etc., depending on the
-    // session's TimeZone), which Luxon's fromISO() rejects as an invalid
-    // DateTime. resolveZone() then silently found NO matching interval and
-    // fell back to home_tz, so essentially every real child_tz_interval row
-    // was ignored by the delivery gate, materialize() and the messaging
-    // pipeline. A pg type parser would NOT fix this — the explicit ::text
-    // cast means the driver never sees a timestamptz — and AT TIME ZONE
-    // 'UTC' makes the output independent of the connection's TimeZone. A
-    // NULL (open) bound stays NULL, which is what TzInterval's `null =
-    // open` contract expects. Same idiom as loadMessageChain() below.
-    const tzRows = await q(
-      `SELECT tz,
-              to_char(lower(valid) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS start,
-              to_char(upper(valid) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "end"
-         FROM child_tz_interval WHERE child_id = $1 ORDER BY lower(valid)`,
-      [childId],
-    );
-    // EVERY day-part, each with its own effective bounds (S-D10). This used
-    // to filter `effective @> CURRENT_DATE` -- the DATABASE's date, not the
-    // child's, and one frozen context reused for every future date, so a
-    // 60-night batch crossing a schedule change used today's bedtime for all
-    // of it. The engine (materialize.ts partsOn/activeDayPart) now resolves
-    // by the TARGET date. effective is a [) daterange, so the inclusive end
-    // the engine uses is upper - 1; NULL = open. Ordered so ties are
-    // deterministic.
-    // Bounds keep their SECONDS. They used to be cut to 'HH:mm' to match the
-    // engine's old string comparison, which ended a window up to 59 s early:
-    // an all-day window ending 23:59:59 stopped covering 23:59:00-23:59:59
-    // and a child could be rung during quiet hours in the last minute of her
-    // local day. A zero-seconds bound is still emitted as 'HH:mm' (the shape
-    // every other consumer, e.g. zonedWallClock, expects); the engine
-    // normalises both widths (materialize.ts hms()).
-    const dpRows = await q(
-      `SELECT kind,
-              regexp_replace(starts_local::text, ':00$', '') AS starts_local,
-              regexp_replace(ends_local::text, ':00$', '') AS ends_local,
-              days_of_week, reachable,
-              lower(effective)::text AS effective_from,
-              (upper(effective) - 1)::text AS effective_to
-         FROM day_part
-        WHERE child_id = $1
-        ORDER BY lower(effective) NULLS FIRST, starts_local, kind`,
-      [childId],
-    );
+async function loadChildCtx(q: Query, childId: string): Promise<ChildCtx | null> {
+  const child = await q(`SELECT home_tz FROM child WHERE id = $1`, [childId]);
+  if (!child.length) return null;
 
-    return {
-      homeTz: child[0].home_tz,
-      tzIntervals: tzRows.map((r: any) => ({ tz: r.tz, start: r.start, end: r.end })),
-      dayParts: dpRows.map((r: any) => ({
-        kind: r.kind,
-        startsLocal: r.starts_local,
-        endsLocal: r.ends_local,
-        daysOfWeek: r.days_of_week,
-        reachable: r.reachable,
-        effectiveFrom: r.effective_from ?? null,
-        effectiveTo: r.effective_to ?? null,
-      })),
-    };
-  });
+  // Bounds are formatted to strict UTC ISO-8601 HERE, in SQL — not left as
+  // a bare `::text` cast. Real bug, found by review and reproduced:
+  // `lower(valid)::text` renders '2026-06-01 00:00:00+00' (a space, not
+  // 'T', and a bare '+00' offset — or '-04' etc., depending on the
+  // session's TimeZone), which Luxon's fromISO() rejects as an invalid
+  // DateTime. resolveZone() then silently found NO matching interval and
+  // fell back to home_tz, so essentially every real child_tz_interval row
+  // was ignored by the delivery gate, materialize() and the messaging
+  // pipeline. A pg type parser would NOT fix this — the explicit ::text
+  // cast means the driver never sees a timestamptz — and AT TIME ZONE
+  // 'UTC' makes the output independent of the connection's TimeZone. A
+  // NULL (open) bound stays NULL, which is what TzInterval's `null =
+  // open` contract expects. Same idiom as loadMessageChain() below.
+  const tzRows = await q(
+    `SELECT tz,
+            to_char(lower(valid) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS start,
+            to_char(upper(valid) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "end"
+       FROM child_tz_interval WHERE child_id = $1 ORDER BY lower(valid)`,
+    [childId],
+  );
+  // EVERY day-part, each with its own effective bounds (S-D10). This used
+  // to filter `effective @> CURRENT_DATE` -- the DATABASE's date, not the
+  // child's, and one frozen context reused for every future date, so a
+  // 60-night batch crossing a schedule change used today's bedtime for all
+  // of it. The engine (materialize.ts partsOn/activeDayPart) now resolves
+  // by the TARGET date. effective is a [) daterange, so the inclusive end
+  // the engine uses is upper - 1; NULL = open. Ordered so ties are
+  // deterministic.
+  // Bounds keep their SECONDS. They used to be cut to 'HH:mm' to match the
+  // engine's old string comparison, which ended a window up to 59 s early:
+  // an all-day window ending 23:59:59 stopped covering 23:59:00-23:59:59
+  // and a child could be rung during quiet hours in the last minute of her
+  // local day. A zero-seconds bound is still emitted as 'HH:mm' (the shape
+  // every other consumer, e.g. zonedWallClock, expects); the engine
+  // normalises both widths (materialize.ts hms()).
+  const dpRows = await q(
+    `SELECT kind,
+            regexp_replace(starts_local::text, ':00$', '') AS starts_local,
+            regexp_replace(ends_local::text, ':00$', '') AS ends_local,
+            days_of_week, reachable,
+            lower(effective)::text AS effective_from,
+            (upper(effective) - 1)::text AS effective_to
+       FROM day_part
+      WHERE child_id = $1
+      ORDER BY lower(effective) NULLS FIRST, starts_local, kind`,
+    [childId],
+  );
+
+  return {
+    homeTz: child[0].home_tz,
+    tzIntervals: tzRows.map((r: any) => ({ tz: r.tz, start: r.start, end: r.end })),
+    dayParts: dpRows.map((r: any) => ({
+      kind: r.kind,
+      startsLocal: r.starts_local,
+      endsLocal: r.ends_local,
+      daysOfWeek: r.days_of_week,
+      reachable: r.reachable,
+      effectiveFrom: r.effective_from ?? null,
+      effectiveTo: r.effective_to ?? null,
+    })),
+  };
 }
 
 /**
@@ -2365,6 +2412,15 @@ export interface NewIntentBatch {
   endsLocal: string;
 }
 
+/** The one lock every writer of a child's day-parts or time-zone timeline takes. */
+export const lockSchedule = (q: Query, childId: string) =>
+  q(`SELECT pg_advisory_xact_lock(hashtext('day_part:' || $1::text))`, [childId]);
+
+export class UploadClaimError extends Error {
+  code: 'storage_key_unknown' | 'storage_key_in_use';
+  constructor(code: UploadClaimError['code']) { super(code); this.code = code; }
+}
+
 export interface PersistedCapture {
   artifactId: string;
   intentId: string;
@@ -2409,10 +2465,24 @@ export interface PersistedCapture {
 export async function persistCapturedMessage(
   pool: pg.Pool,
   capture: { artifact: ArtifactRow; intent: Omit<IntentRow, 'payloadRef'> },
-  opts: { newBatch?: NewIntentBatch } = {},
+  opts: {
+    newBatch?: NewIntentBatch;
+    /** The schedule the capture was timed against. If it has changed since, the row is left to the sweep. */
+    timedWith?: ChildCtx;
+    /** Attach a blob from the upload ledger; throws UploadClaimError if it is gone or already used. */
+    claimUpload?: boolean;
+  } = {},
 ): Promise<PersistedCapture> {
   return withSystemSession(pool, async (q) => {
     const a = capture.artifact;
+    if (opts.claimUpload) {
+      // The same row lock sweepOrphanedUpload() takes: either the sweep has already removed
+      // this upload, or it will see the artifact inserted below.
+      const up = await q(`SELECT 1 FROM media_upload WHERE storage_key = $1 FOR UPDATE`, [a.storageKey]);
+      if (!up.length) throw new UploadClaimError('storage_key_unknown');
+      const used = await q(`SELECT 1 FROM media_artifact WHERE storage_key = $1 LIMIT 1`, [a.storageKey]);
+      if (used.length) throw new UploadClaimError('storage_key_in_use');
+    }
     const artifactRows = await q(
       `INSERT INTO media_artifact
          (child_id, author_id, author_child_id, kind, storage_key, duration_ms,
@@ -2464,7 +2534,14 @@ export async function persistCapturedMessage(
     // window rolled to the NEXT day (a noon send for an evening bedtime
     // arrived ~24 h late). Both columns together or neither: a ready row
     // without scheduled_at could never be claimed.
-    const preScheduled = Boolean(i.scheduledAt && i.materializedTz);
+    let preScheduled = Boolean(i.scheduledAt && i.materializedTz);
+    if (preScheduled && opts.timedWith) {
+      // A schedule edit that committed after the capture read its context could not reset a
+      // row that did not exist yet. Every schedule writer holds this lock until it commits,
+      // so either we see the edit here or its invalidation trigger sees our row.
+      await lockSchedule(q, i.childId);
+      preScheduled = JSON.stringify(await loadChildCtx(q, i.childId)) === JSON.stringify(opts.timedWith);
+    }
     const intentRows = await q(
       `INSERT INTO delivery_intent
          (child_id, sender_id, sender_child_id, payload_kind, payload_ref,
@@ -3155,6 +3232,7 @@ export async function proposeExpense(
       `SELECT DISTINCT user_id::text AS id FROM effective_guardianship
         WHERE child_id = $1 AND role = 'guardian'`, [childId])).map((r: any) => r.id as string);
     let splitBp: Record<string, number>;
+    let payerSharePercent = input.payerSharePercent;
     if (input.participants) {
       const ids = input.participants.map(p => p.userId);
       if (new Set(ids).size !== ids.length || !ids.every(i => live.includes(i)) ||
@@ -3164,6 +3242,9 @@ export async function proposeExpense(
         return { error: 'bad_participants' as const };
       }
       splitBp = Object.fromEntries(input.participants.map(p => [p.userId, p.bp]));
+      // The explicit split is the truth; the legacy whole-percent field must describe the same
+      // expense, because the Flutter ledger reads only that one.
+      payerSharePercent = Math.round(splitBp[actorUserId] / 100);
     } else {
       // Legacy two-party input: the payer keeps payerSharePercent, the other
       // live guardians share the rest (integer basis points, remainder to the
@@ -3232,7 +3313,6 @@ export const EXPENSE_RESOLUTIONS: Record<string, string> = {
  * child_id check, a guardian holding a live edge to child A (and therefore
  * passing the outer `action:'expense.resolve'` gate) could resolve an
  * expense belonging to child B just by guessing/observing its id --
-    let payerSharePercent = input.payerSharePercent;
  * `expense_no_child`'s RLS only ever excludes the `child` role, it does
  * nothing to scope by child, so this query is the actual lateral-privilege
  * boundary here, the same class of check graph.test.mjs's own "H3 LATERAL
@@ -3242,9 +3322,6 @@ export const EXPENSE_RESOLUTIONS: Record<string, string> = {
  * honest "not found," not a 500, mirroring `recordCallEnd()`'s own
  * `WHERE ended_at IS NULL` idempotent-miss shape.
  */
-      // The explicit split is the truth; the legacy whole-percent field must describe the same
-      // expense, because the Flutter ledger reads only that one.
-      payerSharePercent = Math.round(splitBp[actorUserId] / 100);
 export type ResolveExpenseResult =
   | { ok: true; expense: Expense; selfAccepted?: boolean }
   | { ok: false; reason: 'not_found' }
@@ -3665,6 +3742,9 @@ export async function setMedicalRecord(
   expectedVersion: number,
 ): Promise<number> {
   return withSession(pool, { roleName: actorRole, userId: actorUserId, childId: null }, async (q) => {
+    // The row lock below cannot cover the FIRST write (there is no row yet), so writers
+    // queue on the child first.
+    await q(`SELECT pg_advisory_xact_lock(hashtext('medical_record:' || $1::text))`, [childId]);
     // FOR UPDATE: two concurrent writers with the same expectedVersion
     // serialise here, so exactly one wins and the other sees the bumped
     // version and gets the 409.
@@ -3746,9 +3826,6 @@ export async function bagItemsFor(pool: pg.Pool, childId: string): Promise<BagIt
  * item" affordance anywhere in that screen, so none is built here either).
  * `WHERE id = $1 AND child_id = $2` is the same lateral-privilege guard
  * `resolveExpense()` established: a guardian with a real edge to a
-    // The row lock below cannot cover the FIRST write (there is no row yet), so writers
-    // queue on the child first.
-    await q(`SELECT pg_advisory_xact_lock(hashtext('medical_record:' || $1::text))`, [childId]);
  * DIFFERENT child can never flip a bag item by guessing its id.
  */
 export async function setBagItemStatus(
@@ -5393,6 +5470,11 @@ export async function recoverAccount(
   if (!peek) return { ok: false, reason: 'invalid_recovery' };
   // pin_credential's owner-only policy admits a write only when the actor is that user (see signUpWithAllowance).
   return withSession(pool, { roleName: 'system', userId: peek, childId: null }, async (q) => {
+    // app_user first, then the code: the order issueRecoveryCode() locks them in. The other
+    // way round, issuing a replacement during a redemption deadlocks.
+    const user = await q(
+      `SELECT id FROM app_user WHERE id = $1 AND deactivated_at IS NULL FOR UPDATE`, [peek]);
+    if (!user.length) return { ok: false, reason: 'invalid_recovery' } as const;
     const codes = await q(
       `SELECT id, user_id, expires_at, failed_attempts, revoked_at, redeemed_at
          FROM account_recovery_code WHERE token_hash = $1 FOR UPDATE`, [digest]);
@@ -5460,18 +5542,13 @@ export const DEFAULT_DAY_PARTS: ReadonlyArray<{
 /** Inside the caller's transaction: writes DEFAULT_DAY_PARTS for a brand-new child. */
 async function insertDefaultDayParts(q: Query, childId: string): Promise<void> {
   // The same per-child writer lock the day-parts PUT route takes, so the two can never interleave.
-  await q(`SELECT pg_advisory_xact_lock(hashtext('day_part:' || $1::text))`, [childId]);
+  await lockSchedule(q, childId);
   for (const p of DEFAULT_DAY_PARTS) {
     await q(
       `INSERT INTO day_part (child_id, kind, starts_local, ends_local, days_of_week, reachable, effective)
        VALUES ($1, $2, $3::time, $4::time, '{0,1,2,3,4,5,6}', $5, daterange('2000-01-01', NULL))`,
       [childId, p.kind, p.startsLocal, p.endsLocal, p.reachable]);
   }
-    // app_user first, then the code: the order issueRecoveryCode() locks them in. The other
-    // way round, issuing a replacement during a redemption deadlocks.
-    const user = await q(
-      `SELECT id FROM app_user WHERE id = $1 AND deactivated_at IS NULL FOR UPDATE`, [peek]);
-    if (!user.length) return { ok: false, reason: 'invalid_recovery' } as const;
 }
 
 export interface OwnChild {
@@ -5939,6 +6016,10 @@ export async function learnSettingsFor(pool: pg.Pool, guardianId: string): Promi
   });
 }
 
+/** One writer per guardian across settings and house rules, so an opt-out can never miss a list being written. */
+const lockLearn = (q: Query, guardianId: string) =>
+  q(`SELECT pg_advisory_xact_lock(hashtext('learn:' || $1::text))`, [guardianId]);
+
 /**
  * PUT /v1/learn/settings — partial patch merged onto the current settings
  * (or defaults), re-validated through the pure parseSettings(), upserted.
@@ -5949,6 +6030,7 @@ export async function setLearnSettings(
   pool: pg.Pool, guardianId: string, patch: Partial<LearnSettings>,
 ): Promise<LearnSettings> {
   return withSession(pool, { roleName: 'guardian', userId: guardianId, childId: null }, async (q) => {
+    await lockLearn(q, guardianId);
     const cur = await q(
       `SELECT reflection, framing, rules_list, message_check
          FROM guardian_learn_settings WHERE guardian_id = $1`, [guardianId]);
@@ -6018,10 +6100,6 @@ export async function listReflections(
          FROM guardian_reflection WHERE guardian_id = $1
         ORDER BY day DESC LIMIT $2`, [guardianId, n]);
     return rows.map((r: any) => ({
-/** One writer per guardian across settings and house rules, so an opt-out can never miss a list being written. */
-const lockLearn = (q: Query, guardianId: string) =>
-  q(`SELECT pg_advisory_xact_lock(hashtext('learn:' || $1::text))`, [guardianId]);
-
       day: r.day as string, warmth: Number(r.warmth), expectations: Number(r.expectations),
       createdAt: new Date(r.created_at).toISOString(),
     }));
@@ -6032,7 +6110,6 @@ const lockLearn = (q: Query, guardianId: string) =>
 export async function deleteReflection(
   pool: pg.Pool, guardianId: string, day: string,
 ): Promise<boolean> {
-    await lockLearn(q, guardianId);
   return withSession(pool, { roleName: 'guardian', userId: guardianId, childId: null }, async (q) => {
     const rows = await q(
       `DELETE FROM guardian_reflection WHERE guardian_id = $1 AND day = $2::date RETURNING id`,
@@ -6063,6 +6140,7 @@ export async function setHouseRules(
   pool: pg.Pool, guardianId: string, childId: string, rules: unknown,
 ): Promise<{ ok: true; count: number } | { ok: false; reason: 'rules_list_off' }> {
   return withSession(pool, { roleName: 'guardian', userId: guardianId, childId: null }, async (q) => {
+    await lockLearn(q, guardianId);
     const s = await q(
       `SELECT reflection, framing, rules_list, message_check
          FROM guardian_learn_settings WHERE guardian_id = $1`, [guardianId]);
@@ -6138,4 +6216,3 @@ export function dbPort(pool: pg.Pool): DbPort {
     isDeviceRevoked: (deviceId: string) => isPairedDeviceRevoked(pool, deviceId),
   };
 }
-    await lockLearn(q, guardianId);

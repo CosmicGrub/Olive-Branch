@@ -109,7 +109,7 @@ import { dirname, join } from 'node:path';
 import { DateTime } from 'luxon';
 import { existsSync, mkdirSync, readdirSync, unlinkSync } from 'node:fs';
 import { createPool, withSystemSession, childCtxFor, purgeExpiredChallenges, endStaleCalls,
-         adoptUntrackedBlobs, orphanedUploads, releaseMediaUpload, MEDIA_ORPHAN_AGE_HOURS }
+         adoptUntrackedBlobs, orphanedUploads, sweepOrphanedUpload, MEDIA_ORPHAN_AGE_HOURS }
   from '../packages/db/src/pool.mjs';
 import { materialize, PAST_GRACE_MINUTES } from '../packages/delivery-engine/src/materialize.mjs';
 import { notifyDevices } from '../packages/transport/src/notify.mjs';
@@ -474,9 +474,9 @@ export async function runOrphanMediaSweep(pool, storage, opts = {}) {
                 rowsDeleted: 0, failed: [] };
   for (const key of keys) {
     try {
-      const existed = await storage.delete(key);
-      if (existed) out.blobsDeleted++; else out.blobsAlreadyGone++;
-      await releaseMediaUpload(pool, key);
+      const gone = await sweepOrphanedUpload(pool, key, (k) => storage.delete(k));
+      if (!gone) continue; // a message attached it since the list was read
+      if (gone.existed) out.blobsDeleted++; else out.blobsAlreadyGone++;
       out.rowsDeleted++;
     } catch (e) {
       out.failed.push(key); // row kept: retried next sweep

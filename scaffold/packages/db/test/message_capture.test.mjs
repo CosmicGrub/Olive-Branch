@@ -217,6 +217,14 @@ const edge = (o = {}) => ({ childId: CHILD, userId: DAD, role: 'guardian', scope
   const bareRow = await admin.query(`SELECT state, scheduled_at FROM delivery_intent WHERE id = $1`, [pBare.intentId]);
   check('B persist', 'no probe on the intent -> stays pending with no scheduled_at',
     `${bareRow.rows[0].state}/${bareRow.rows[0].scheduled_at}`, 'pending/null');
+  const same = structuredClone(capture);
+  same.artifact.storageKey = 'device/reply-same-schedule';
+  check('B persist', 'timed against the schedule still in force -> ready',
+    (await persistCapturedMessage(pool, same, { timedWith: ctx })).state, 'ready');
+  const stale = structuredClone(capture);
+  stale.artifact.storageKey = 'device/reply-stale-schedule';
+  check('B persist', 'the schedule was edited after the capture read it -> pending, for the sweep to re-time',
+    (await persistCapturedMessage(pool, stale, { timedWith: { ...ctx, homeTz: 'Asia/Tokyo' } })).state, 'pending');
   const halfRow = structuredClone(capture);
   delete halfRow.intent.materializedTz;               // instant without a zone: not trusted
   halfRow.artifact.storageKey = 'device/reply-half';

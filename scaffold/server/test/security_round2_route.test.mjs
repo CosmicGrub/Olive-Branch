@@ -30,6 +30,7 @@ import { registerRoutes, RP_ID, RP_ORIGIN } from '../routes.mjs';
 import { MissBudget, InFlightLimiter } from '../rate_limit.mjs';
 import { serveSignedMedia } from '../signed_media.mjs';
 import { runOrphanMediaSweep } from '../../tools/scheduler.mjs';
+import { sweepOrphanedUpload } from '../../packages/db/src/pool.mjs';
 
 const DATABASE_URL = process.env.DATABASE_URL;
 const ADMIN_DATABASE_URL = process.env.ADMIN_DATABASE_URL ?? DATABASE_URL;
@@ -443,8 +444,12 @@ let ga1Key, ga2Key, kidKey;
   check('F storageKey', 'positive control: the uploader posting her own key succeeds (201)', good.status, 201);
   check('F storageKey', 'the artifact points at exactly that key',
     (await admin.query(`SELECT storage_key FROM media_artifact WHERE id = $1`, [good.body.artifactId])).rows[0]?.storage_key, ga1Key);
-  const reuse = await err(T.GA1, ga1Key);
-  check('F storageKey', 'the same blob cannot back a second message (409 storage_key_in_use)', reuse, '409/storage_key_in_use');
+  const other = await call('POST', `/v1/children/${CA}/messages`, T.GA1, { storageKey: ga1Key, durationMs: 9900 });
+  check('F storageKey', 'the same blob cannot back a second message (409 storage_key_in_use)', `${other.status}/${other.body.error}`, '409/storage_key_in_use');
+  const retry = await msg(T.GA1, ga1Key);
+  check('F storageKey', 'an identical retry (its 201 was lost) gets the message it already made',
+    `${retry.status}/${retry.body.id === good.body.id}/${retry.body.artifactId === good.body.artifactId}`, '200/true/true');
+  check('F storageKey', '...and creates nothing', (await admin.query(`SELECT 1 FROM media_artifact WHERE storage_key = $1`, [ga1Key])).rowCount, 1);
   const kidGood = await msg(T.KID, kidKey);
   check('F storageKey', 'the child posting her own uploaded key succeeds (201)', kidGood.status, 201);
 }
@@ -478,6 +483,25 @@ let ga1Key, ga2Key, kidKey;
   const r2 = await runOrphanMediaSweep(pool, storage, {});
   check('G sweeper', 'the adopted legacy blob is swept once it is 24 h old and still unreferenced',
     `${await storage.exists(strayKey)}/${r2.blobsDeleted >= 1}`, 'false/true');
+
+  // an upload attached after the orphan list was read is not deleted under the message
+  let blobDeletes = 0;
+  const spared = await sweepOrphanedUpload(pool, refKey, async () => { blobDeletes++; return true; });
+  check('G sweeper', 'the per-blob claim re-checks: a blob that backs a message is never deleted', `${spared}/${blobDeletes}`, 'null/0');
+  // ...and while the sweep holds a blob, a message cannot attach it
+  let attach;
+  const heldKey = `children/${CA}/messages/${randomUUID()}`;
+  await storage.put(heldKey, MP4);
+  await admin.query(`INSERT INTO media_upload (storage_key, child_id, uploader_user_id, uploader_role, mime, byte_size)
+    VALUES ($1,$2,$3,'guardian','video/mp4',1)`, [heldKey, CA, GA1]);
+  const swept = await sweepOrphanedUpload(pool, heldKey, async (k) => {
+    attach = call('POST', `/v1/children/${CA}/messages`, T.GA1, { storageKey: k, durationMs: 4200 });
+    await new Promise((r) => setTimeout(r, 300));
+    return storage.delete(k);
+  });
+  const lost = await attach;
+  check('G sweeper', 'a message racing the sweep is refused, not left pointing at a deleted blob',
+    `${swept.existed}/${lost.status}/${lost.body.error}`, 'true/400/storage_key_unknown');
 
   // served MIME
   const fakeRes = () => { const r = { code: null, headers: null }; r.writeHead = (c, h) => { r.code = c; r.headers = h; }; r.end = () => {}; return r; };
