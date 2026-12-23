@@ -66,7 +66,7 @@ void main() {
     d.listenToEvents(events.stream);
     events.add(BonsoirDiscoveryEvent(
         type: BonsoirDiscoveryEventType.discoveryServiceResolved,
-        service: ResolvedBonsoirService(name: 'Player one', type: '_gp._tcp', port: 1, host: '10.0.0.2',
+        service: ResolvedBonsoirService(name: 'Player one', type: '_gp._tcp', port: 1, host: '10.0.0.2', // privacy-gate: allow ip
             attributes: <String, String>{'s': '1', 'k': 'zzzz'})));
     await pumpEventQueue();
     expect(made, hasLength(1), reason: 'the smaller token gives way and advertises its new seat');

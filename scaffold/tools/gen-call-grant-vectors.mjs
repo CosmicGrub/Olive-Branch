@@ -39,8 +39,15 @@ export async function generate() {
     ],
   };
 }
+/** The file's text. Each signed token is a fixture made with the fixed test secret above, never a live
+ *  credential. JSON has no comments, so the privacy gate's waiver rides on the token's own line as a
+ *  `_fixture` key, which no client reads. */
+export async function render() {
+  const json = JSON.stringify({ generatedBy: 'tools/gen-call-grant-vectors.mjs', ...(await generate()) }, null, 1);
+  return json.replace(/^( *"jwt": "[^"]+"),$/gm, '$1, "_fixture": "test-only token, privacy-gate: allow secret",') + '\n';
+}
 if (process.argv[1]?.endsWith('gen-call-grant-vectors.mjs')) {
-  const out = JSON.stringify({ generatedBy: 'tools/gen-call-grant-vectors.mjs', ...(await generate()) }, null, 1) + String.fromCharCode(10);
+  const out = await render();
   if (process.argv.includes('--print')) process.stdout.write(out);
   else writeFileSync(new URL('../client/test/vectors/call_grant_vectors.json', import.meta.url), out);
 }

@@ -142,7 +142,7 @@ void main() {
     await t.pumpWidget(MaterialApp(
         home: ConnectChildScreen(
       pin: pin, deviceKeys: MemoryDeviceKeyRepository(), kids: MemoryPairedKidsRepository(), adultName: 'Mom', childName: 'Ivy',
-      makeUnlockVerifier: _cheap, localAddress: () async => '192.168.1.5',
+      makeUnlockVerifier: _cheap, localAddress: () async => '192.168.1.5', // privacy-gate: allow ip
       startHost: (AdultWindow w) async {
         opened = w;
         return _FakeHost();
