@@ -153,21 +153,63 @@ class SecurePendingJoinStore implements PendingJoinStore {
 AccountRecordStore accountRecordStoreFor(LocalServices services) =>
     LocalAccountRecordStore(services.area('account'));
 
-/// Which child the connected shell opens on. A build provisioned with a child id (a development build) keeps
-/// it; otherwise the child recorded when this phone's account added one; otherwise [fallback]. Never throws.
-Future<String> resolveLiveChildId({
-  required String fallback,
-  required bool buildNamesChild,
+/// Which child the connected shell opens on.
+sealed class LiveChild {
+  const LiveChild();
+}
+
+class LiveChildKnown extends LiveChild {
+  const LiveChildKnown(this.id);
+  final String id;
+}
+
+/// The account has no child yet: setting it up was not finished. There is nobody for the connected home to show.
+class LiveChildNotAdded extends LiveChild {
+  const LiveChildNotAdded();
+}
+
+/// Not remembered on this phone, and the server could not be asked just now.
+class LiveChildUnknown extends LiveChild {
+  const LiveChildUnknown();
+}
+
+/// Finds the child the connected shell opens on: the one a development build names ([buildChildId]); else the one
+/// recorded when this phone's account added her; else the first the server lists for this account ([askServer]; a phone
+/// connected with a code from another phone has no record of its own), which is then remembered. It never guesses one:
+/// a made-up child would be asked for on the server and would share one place on this phone between accounts.
+/// Never throws.
+Future<LiveChild> findLiveChild({
+  required String? buildChildId,
   required AccountRecordStore record,
+  required Future<List<Map<String, dynamic>>> Function() askServer,
+  DateTime Function() now = DateTime.now,
 }) async {
-  if (buildNamesChild) return fallback;
+  if (buildChildId != null) return LiveChildKnown(buildChildId);
+  AccountRecord? rec;
   try {
-    final String? id = (await record.load())?.childId;
-    if (id != null && isServerId(id)) return id;
+    rec = await record.load();
   } catch (_) {
     // A damaged store must never stop the shell opening.
   }
-  return fallback;
+  final String? id = rec?.childId;
+  if (id != null && isServerId(id)) return LiveChildKnown(id);
+  final List<Map<String, dynamic>> listed;
+  try {
+    listed = await askServer();
+  } catch (_) {
+    return rec?.stage == AccountStage.signedUp ? const LiveChildNotAdded() : const LiveChildUnknown();
+  }
+  for (final Map<String, dynamic> c in listed) {
+    final Object? found = c['id'];
+    if (found is! String || !isServerId(found)) continue;
+    try {
+      await record.save(AccountRecord(stage: AccountStage.childAdded, childId: found, at: now()));
+    } catch (_) {
+      // Asked again next time.
+    }
+    return LiveChildKnown(found);
+  }
+  return const LiveChildNotAdded();
 }
 
 /// Forgets what this phone remembers about an account: the recorded step and child, and any invite being joined.

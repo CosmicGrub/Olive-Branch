@@ -83,6 +83,38 @@ class StoreCipherKeyring {
     return AesGcmStoreCipher(fresh);
   }
 
+  Future<StoreCipher>? _inUse;
+
+  /// The key everything is sealed with right now, made (once) if there is none.
+  Future<StoreCipher> _key() {
+    final Future<StoreCipher> k = _inUse ??= cipher();
+    return k.catchError((Object e) {
+      if (identical(_inUse, k)) _inUse = null; // a keystore that failed is asked again next time
+      throw e;
+    });
+  }
+
+  /// A cipher for a store that outlives [erase]: after it, the next thing written makes and KEEPS a new key. A store
+  /// holding on to the erased key would go on sealing with a key that exists nowhere, and everything written after a
+  /// wipe would be unreadable at the next start. Reads the key once now, so a keystore that does not work is found here.
+  Future<StoreCipher> live() async {
+    await _key();
+    return _LiveCipher(this);
+  }
+
   /// Forgets the key. Everything sealed under it becomes unreadable.
-  Future<void> erase() => _secure.delete(keyName);
+  Future<void> erase() async {
+    _inUse = null;
+    await _secure.delete(keyName);
+    _inUse = null; // and one asked for while it was being deleted, which may have read the old key
+  }
+}
+
+class _LiveCipher implements StoreCipher {
+  _LiveCipher(this._ring);
+  final StoreCipherKeyring _ring;
+  @override
+  Future<Uint8List> seal(Uint8List plain, List<int> aad) async => (await _ring._key()).seal(plain, aad);
+  @override
+  Future<Uint8List> open(Uint8List box, List<int> aad) async => (await _ring._key()).open(box, aad);
 }

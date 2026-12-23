@@ -16,6 +16,19 @@ Silent deletion is a process failure.
 
 ## [Unreleased]
 
+### Automated-review findings still open on main (child safety, privacy, reliability; no migration)
+Every serious finding the automated reviewer left on already-merged pull requests was checked against `main`. These were still true and are fixed, each with a test that covers it. Full account in MASTERFILE 7.25. The lower-priority findings were not checked.
+- **Who may do what.** A sitter's access now ends 14 days after it starts and a new invite renews it (existing open-ended rows are not changed). A view-only guardian can no longer invite, confirm, pair or revoke. Handoff care notes no longer go into the certified court export, because a care note is not evidence (12.5); bundles exported earlier still verify.
+- **Calls.** Call tokens are signed with the key the self-hosted call server really uses, and only a token's moderator claim gives control of a call. **Operators: run `calls-on.sh --recreate` once** on a stack that already exists. An emergency call that the call app could not start pins the tablet again. Her calls screen sits above the lock, so a ring reaches her when the tablet is locked.
+- **Locks and PINs.** The app lock follows a changed controller; "About her" closes when its window ends and the doctor's sheet leaves locked parts out; a paired tablet that is told its PIN was cleared does not write the old one back; the grown-up's gate asks its question the moment it opens.
+- **Whose data it is.** A grown-up's phone kept some areas under one placeholder shared by every account that used it. Each child now has her own place, what was under a placeholder is moved to the child being shown once, and a conflict is set aside rather than overwritten. The app never opens on a made-up child: an unfinished account carries on where it stopped, and a phone that cannot find out says so.
+- **Sessions that ended.** A revoked device no longer draws the connected home over the code screen.
+- **Nothing lost quietly.** After "clear this device" a new key is made and kept, so what is written next survives a restart. "My copy" says which parts could not be read, and an incomplete copy does not start the 30 days after which ours is removed. A held family change can no longer be shown early by a later change or an undo.
+- **Play together.** A dealer that restarts counts the other device from where it is, and a move lost while both devices are present is sent again a few times.
+- **Accessibility on her own device.** Guardian mode on the tablet has the accessibility settings; they were only on the grown-up's phone, where they changed the phone.
+- **Operations.** Push requests have a ten-second limit and no longer run inside the delivery lock; the privacy gate names binary, empty and renamed files instead of skipping them; the runbook keeps the env file's exports inside a subshell.
+- **Not verified.** Nothing here ran on a phone or tablet, and the call-server change was not tried against a running Jitsi stack.
+
 ### Fix red main (after #260 and #261)
 - verify compiles Kotlin for both distribution flavors (the app now has `direct` and `play`, so the plain task name was ambiguous).
 - The update files carry the client contract marker and balanced literal braces; two update tests compile and pass the analyzer; the colour-of-the-day vectors are regenerated for the supersede rule; the data catalogue counts read 51 areas, 31 sealed.

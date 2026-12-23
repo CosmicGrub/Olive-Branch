@@ -24,6 +24,7 @@
 //    the preview before boot), so a screen built without any setup works and
 //    simply does not survive a restart; `main*.dart` installs the real,
 //    directory-backed one with [LocalServices.boot].
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:path_provider/path_provider.dart';
@@ -436,7 +437,7 @@ class LocalServices {
         rootOverride ?? Directory('${docs.path}${Platform.pathSeparator}olive_store');
     final StoreCipherKeyring keyring = StoreCipherKeyring(secure);
     final LocalServices s = LocalServices(
-      store: LocalStore(backend: DirectoryStoreBackend(root), cipher: await keyring.cipher()),
+      store: LocalStore(backend: DirectoryStoreBackend(root), cipher: await keyring.live()),
       childId: childId,
       guardianId: guardianId,
       isLive: isLive,
@@ -445,6 +446,45 @@ class LocalServices {
     );
     install(s);
     return s;
+  }
+
+  /// The same store on the same device, showing another child. The guardian shell uses it once it knows which child it
+  /// is looking at, so a screen that names no child and one that names this child read and write the same place.
+  LocalServices showing(String childId) => LocalServices(
+      store: store, childId: childId, guardianId: guardianId, isLive: isLive, demoSeeds: demoSeeds, keyring: keyring);
+
+  /// Moves what an earlier build kept under the shared placeholders in [from] to the child [to], once. Those
+  /// placeholders were the same for every account that ever used the phone, so nothing may stay in them for the next
+  /// one to find. Where [to] already has something in an area, or an earlier placeholder gave it something, that wins
+  /// and the other is set aside under its own name, sealed on this device like the rest, never thrown away.
+  /// Best effort: an area that cannot be read or written stays where it is and is tried again on the next start.
+  Future<void> adoptChildData({required String to, required List<String> from}) async {
+    final Set<String> held = (await store.namespaces()).toSet();
+    for (final String old in from) {
+      if (scopeId(old) == scopeId(to)) continue;
+      for (final LocalDataEntry e in localDataCatalogue) {
+        // The welcome answers of a device that is still to be connected are hers, not a grown-up's phone's.
+        if (e.scope != LocalScope.child || e.area == 'onboarding') continue;
+        if (!held.contains(namespaceName(e, ownerId: old))) continue;
+        try {
+          final LocalNamespace source = area(e.area, ownerId: old);
+          final Map<String, Object?> data = await source.everything();
+          if (source.recovery != RecoveryKind.none) continue; // damaged: not ours to clear away
+          if (data.isNotEmpty) {
+            LocalNamespace target = area(e.area, ownerId: to);
+            final Map<String, Object?> there = await target.everything();
+            if (there.isNotEmpty && jsonEncode(there) != jsonEncode(data)) {
+              target = area(e.area, ownerId: '${_keptPrefix(to)}${sha256Hex(old).substring(0, 10)}');
+              if ((await target.everything()).isNotEmpty) continue; // set aside once already: leave this where it is
+            }
+            await target.replaceWith(data);
+          }
+          await source.clear();
+        } on Exception {
+          continue;
+        }
+      }
+    }
   }
 
   /// The scope id for [id] (default: this device's child). Throws a
@@ -475,8 +515,13 @@ class LocalServices {
         maxBytes: e.maxBytes));
   }
 
-  /// Everything this device holds for one child profile.
-  Future<void> forgetChild(String id) => store.deleteWithPrefix('child.${scopeChild(id)}.');
+  /// Everything this device holds for one child profile, with what [adoptChildData] set aside for her.
+  Future<void> forgetChild(String id) async {
+    await store.deleteWithPrefix('child.${scopeChild(id)}.');
+    await store.deleteWithPrefix('child.${_keptPrefix(id)}');
+  }
+
+  String _keptPrefix(String childId) => 'kept-${sha256Hex(scopeChild(childId)).substring(0, 16)}-';
 
   /// The device wipe: every document, every quarantined copy, and the
   /// encryption key. Pairing credentials in secure storage are NOT touched;

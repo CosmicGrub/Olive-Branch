@@ -1,6 +1,7 @@
 // OLIVE BRANCH — guardian escalation screen tests. §5.20, §8.3.
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:olive_client/access_screen.dart';
 import 'package:olive_client/guardian_escalation_screen.dart';
 
 Widget wrap(Widget child) => MaterialApp(home: child);
@@ -50,6 +51,22 @@ void main() {
       )));
       expect(t.takeException(), isNull);
       expect(find.byKey(const Key('exitKioskButton')), findsOneWidget);
+    });
+
+    testWidgets('accessibility for this device opens from here, and closes when guardian mode lapses', (t) async {
+      await t.pumpWidget(wrap(GuardianEscalationScreen(
+        escalatedUntil: DateTime.now().add(const Duration(minutes: 15)),
+        onExitKiosk: () {},
+        childName: 'Wren',
+      )));
+      await t.ensureVisible(find.byKey(const Key('escalationAccess')));
+      await t.tap(find.byKey(const Key('escalationAccess')));
+      await t.pumpAndSettle();
+      expect(find.byType(AccessScreen), findsOneWidget);
+      expect(t.widget<AccessScreen>(find.byType(AccessScreen)).childName, 'Wren');
+      await t.pump(const Duration(minutes: 16));
+      await t.pumpAndSettle();
+      expect(find.byType(AccessScreen), findsNothing);
     });
 
     group('responsive audit — Fold5, phone, and tablet/desktop widths', () {

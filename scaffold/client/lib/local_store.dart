@@ -340,6 +340,20 @@ class LocalNamespace {
         _cache = next;
       });
 
+  /// The whole document, as a private copy.
+  Future<Map<String, Object?>> everything() => _locked(() async =>
+      Map<String, Object?>.from(jsonDecode(jsonEncode(await _load())) as Map<String, dynamic>));
+
+  /// Replaces the whole document in one write. Refused with [LocalStoreFull], like [put], past the ceiling.
+  Future<void> replaceWith(Map<String, Object?> data) => _locked(() async {
+        data.keys.forEach(_checkKey);
+        final Map<String, Object?> next = Map<String, Object?>.from(_plainJson('*', data)! as Map<String, dynamic>);
+        final String json = jsonEncode(next);
+        if (utf8.encode(json).length > spec.maxBytes) throw LocalStoreFull(spec.name, spec.maxBytes);
+        await _flush(next, json: json);
+        _cache = next;
+      });
+
   /// Every key, sorted.
   Future<List<String>> list() => _locked(() async => (await _load()).keys.toList()..sort());
 

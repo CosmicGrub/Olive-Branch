@@ -7,7 +7,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:olive_client/journal_screen.dart';
 import 'package:olive_client/local_services.dart';
-import 'package:olive_client/local_store.dart' show LocalNamespace;
+import 'package:olive_client/local_store.dart' show LocalNamespace, MemoryStoreBackend;
 import 'package:olive_client/own_copy.dart';
 import 'package:olive_client/teen_logic.dart';
 import 'package:olive_client/teen_store.dart';
@@ -150,6 +150,24 @@ void main() {
       await services.area('journal').put('e.1', <String, Object?>{'id': '1'});
       final Map<String, Object?> copy = await buildOwnCopy(services, childName: 'Ivy', now: t0, childId: 'ivy');
       expect(copy.containsKey('couldNotRead'), isFalse);
+    });
+
+    test('a damaged area is named as missing and the copy is not complete, though the file itself is good', () async {
+      final MemoryStoreBackend backend = MemoryStoreBackend();
+      final LocalServices s = LocalServices.memory(childId: 'ivy', backend: backend);
+      await s.area('lists').put('wants', 'bike');
+      backend.plant('child.ivy.journal', utf8.encode('not a journal'));
+      final OwnCopyResult r = await saveOwnCopy(s, childName: 'Ivy', now: t0, documentsDirectory: () async => dir);
+      expect(r.verified, isTrue);
+      expect(r.unread, <String>['journal']);
+      expect(r.complete, isFalse);
+      expect((jsonDecode(File(r.path).readAsStringSync()) as Map<String, Object?>)['couldNotRead'], <String>['journal']);
+    });
+
+    test('every area of her copy has words of its own', () {
+      final Set<String> words = <String>{for (final String a in kOwnCopyAreas) ownCopyAreaWords(a)};
+      expect(words, hasLength(kOwnCopyAreas.length));
+      expect(words, isNot(contains('something of yours')));
     });
 
     test('the words describing it have no number and say plainly what an offline copy cannot hold', () {

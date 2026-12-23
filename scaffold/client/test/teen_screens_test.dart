@@ -3,6 +3,7 @@
 // (P1-P11), the journal has no reader, nothing shown to a grown-up until she picks who, a no is final for seven days,
 // and nothing here pretends the network is there. UNVERIFIED until CI runs it.
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -293,6 +294,31 @@ void main() {
       await t.scrollUntilVisible(find.byKey(const Key('copySaved')), 200);
       expect(find.byKey(const Key('copySaved')), findsOneWidget);
       expect(dir.listSync(recursive: true).whereType<File>(), isNotEmpty, reason: 'a real file was written');
+    });
+
+    testWidgets('a copy that is missing a part says which, and does not start the 30 days', (WidgetTester t) async {
+      final Directory dir = Directory.systemTemp.createTempSync('own_copy_widget');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final MemoryStoreBackend backend = MemoryStoreBackend();
+      backend.plant('child.c1.journal', utf8.encode('not a journal'));
+      final LocalServices hers = LocalServices.memory(childId: 'c1', backend: backend);
+      await viaPump(t, () async => repo.saveHandover(const HandoverRecord().chose(HandoverChoice.take, now)));
+      await t.pumpWidget(app(
+          WhatYouGetScreen(
+              childName: 'Ivy', repository: repo, clock: () => now, services: hers, childId: 'c1',
+              documentsDirectory: () async => dir),
+          1.0, 18));
+      await t.pumpAndSettle();
+      await t.scrollUntilVisible(find.byKey(const Key('makeCopy')), 200);
+      await t.tap(find.byKey(const Key('makeCopy')));
+      for (int i = 0; i < 40 && find.byKey(const Key('copyPartly')).evaluate().isEmpty && find.byKey(const Key('copySaved')).evaluate().isEmpty; i++) {
+        await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+        await t.pump();
+      }
+      expect(find.byKey(const Key('copySaved')), findsNothing);
+      expect(find.textContaining('your journal'), findsOneWidget);
+      expect((await viaPump(t, repo.handover)).copyMadeAt, isNull);
+      expect(find.byKey(const Key('copyCloseAccess'), skipOffstage: false), findsOneWidget, reason: 'closing their access is still hers to do');
     });
 
     testWidgets('staying in touch needs both sides: her offer alone is waiting, not ready', (WidgetTester t) async {

@@ -52,6 +52,7 @@ import 'expenses_screen.dart';
 import 'form_factors.dart' as ff;
 import 'guardian_local_scope.dart';
 import 'guardian_more.dart';
+import 'local_services.dart';
 import 'guardian_state_line.dart';
 import 'handover_notes.dart';
 import 'meds_care.dart';
@@ -499,10 +500,10 @@ List<_TileSpec> _kGuardianTiles({
         baseUrl: baseUrl, guardianId: guardianId,
         // GuardianMoreScreen.childId is non-nullable (it also keys the
         // family-agreement fetch, which needs SOME concrete child even
-        // pre-live-session) — same seed-dev.mjs 'Ivy' fallback
-        // main_live.dart's own defaultValue uses, not a fabricated
-        // placeholder.
-        childId: childId ?? 'aaaaaaaa-0000-4000-8000-000000000001',
+        // pre-live-session). With no connected child it is the child this
+        // DEVICE is showing: the one the tiles on this screen already use,
+        // so what is written in More is the same as what is written here.
+        childId: childId ?? LocalServices.current.childId,
         availabilityHttpClient: availabilityHttpClient)))),
 ];
 

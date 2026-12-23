@@ -491,6 +491,7 @@ void main() {
       await openSettings(t);
       await _tap(t, 'settingsRow_growing');
       expect(find.byType(GrowingCareHubScreen), findsOneWidget);
+      expect(t.widget<GrowingCareHubScreen>(find.byType(GrowingCareHubScreen)).stores, isNotNull, reason: 'the hub writes to the child being shown');
       expect(find.byKey(const Key('hubTimeCapsule')), findsOneWidget);
     });
 
@@ -498,6 +499,7 @@ void main() {
       await openSettings(t);
       await _tap(t, 'settingsRow_care');
       expect(find.byType(GrowingCareHubScreen), findsOneWidget);
+      expect(t.widget<GrowingCareHubScreen>(find.byType(GrowingCareHubScreen)).stores, isNotNull, reason: 'the hub writes to the child being shown');
       expect(find.byKey(const Key('hubCareBinder')), findsOneWidget);
     });
 

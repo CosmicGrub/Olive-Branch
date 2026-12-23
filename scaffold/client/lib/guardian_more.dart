@@ -774,7 +774,7 @@ class GuardianMoreScreen extends StatelessWidget {
         SettingsRow(id: 'growing', icon: Icons.eco_outlined, title: 'Growing',
           subtitle: 'Time capsule, first times, growing marks. Kept on this device',
           onTap: () => _open(context, GrowingCareHubScreen(care: false, childName: childName,
-            guardianId: guardianId ?? 'local-guardian'))),
+            stores: GrowingCareStores.forChild(childId: childId), guardianId: guardianId ?? 'local-guardian'))),
         SettingsRow(id: 'rhythm', icon: Icons.checklist_outlined, title: 'Routine and rhythm',
           subtitle: 'Pictures for bedtime, first-then, the bag, a new place. On this device only',
           onTap: () => _open(context, RhythmGuardianHubScreen(childName: childName,
@@ -829,7 +829,7 @@ class GuardianMoreScreen extends StatelessWidget {
         SettingsRow(id: 'care', icon: Icons.health_and_safety_outlined, title: 'Care',
           subtitle: 'Care binder, hospital mode, picture stories, appointment prep. Kept on this device',
           onTap: () => _open(context, GrowingCareHubScreen(care: true, childName: childName,
-            guardianId: guardianId ?? 'local-guardian', emergency: EmergencyCardService.forChild(childId),
+            stores: GrowingCareStores.forChild(childId: childId), guardianId: guardianId ?? 'local-guardian', emergency: EmergencyCardService.forChild(childId),
             medicines: _localCare(context), openEmergencyCard: _openEmergencyCard))),
       ]),
       SettingsGroup('Safety', [
@@ -912,10 +912,11 @@ class GuardianMoreScreen extends StatelessWidget {
           _open(context, VoiceGuardianHubScreen(childName: childName,
             service: RhythmVoiceService.forChild(childId), principal: me, yearsOld: childAge));
         case 'growing':
-          _open(context, GrowingCareHubScreen(care: false, childName: childName, guardianId: guardianId ?? 'local-guardian'));
+          _open(context, GrowingCareHubScreen(care: false, childName: childName,
+            stores: GrowingCareStores.forChild(childId: childId), guardianId: guardianId ?? 'local-guardian'));
         case 'care':
           _open(context, GrowingCareHubScreen(care: true, childName: childName,
-            guardianId: guardianId ?? 'local-guardian', emergency: EmergencyCardService.forChild(childId),
+            stores: GrowingCareStores.forChild(childId: childId), guardianId: guardianId ?? 'local-guardian', emergency: EmergencyCardService.forChild(childId),
             medicines: _localCare(context), openEmergencyCard: _openEmergencyCard));
         case 'village':
           _openVillage(context);
