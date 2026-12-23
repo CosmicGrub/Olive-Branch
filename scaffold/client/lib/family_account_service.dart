@@ -344,7 +344,8 @@ class FamilyAccountService {
           final AccountChild? c = AccountChild.tryParse(j);
           if (c != null) kids.add(c);
         }
-        for (final AccountChild c in kids) {
+        // Only a guardian may read a child's invites: asking for the others would fail the whole page.
+        for (final AccountChild c in kids.where((AccountChild c) => c.role == 'guardian')) {
           for (final Map<String, dynamic> j
               in await fetchGuardianInvitesForChild(baseUrl, c.id, t, client: _client)) {
             final InviteView? v = InviteView.tryParse(j);

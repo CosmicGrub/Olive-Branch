@@ -1,5 +1,6 @@
 // OLIVE BRANCH — the optional family account, on screen. MASTERFILE section 8.5.13. Every screen is driven against the
 // in-memory server that checks each request against the real route table (test/support/).
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -399,6 +400,40 @@ void main() {
       await tapKey(t, 'lookUpInvite');
       expect(problemText(t), contains("wasn't found"));
       expect(find.byKey(const Key('lookUpInvite')), findsOneWidget);
+    });
+
+    testWidgets('a signed-in grown-up can open a new invite with the account they have', (t) async {
+      await size(t);
+      final Phone sam = await signedUp('Sam');
+      await pumpHub(t, sam);
+      await tapKey(t, 'tileJoin');
+      expect(find.byType(JoinInviteScreen), findsOneWidget);
+    });
+
+    testWidgets('a form left while its request is running takes the answer quietly', (t) async {
+      await size(t);
+      final Phone p = Phone(server);
+      server.addAllowance(kCode);
+      final Completer<void> gate = Completer<void>();
+      server.interceptor = (http.BaseRequest _) async {
+        await gate.future;
+        throw const SocketException('offline');
+      };
+      await pumpHub(t, p);
+      await tapKey(t, 'tileJoin');
+      await type(t, 'inviteCodeIn', '0f0e0d0c-0b0a-4908-8706-050403020100');
+      await t.tap(find.byKey(const Key('lookUpInvite')));
+      await t.pump();
+      t.state<NavigatorState>(find.byType(Navigator)).pop();
+      await t.pump();
+      await t.pump(const Duration(seconds: 1));
+      await t.pump(const Duration(seconds: 1));
+      expect(find.byType(JoinInviteScreen), findsNothing);
+      expect(server.requests, isNotEmpty);
+      gate.complete();
+      await t.pump(const Duration(seconds: 1));
+      await t.pumpAndSettle();
+      expect(t.takeException(), isNull);
     });
 
     testWidgets('an invite opened and not finished is offered again on a signed-in phone too', (t) async {

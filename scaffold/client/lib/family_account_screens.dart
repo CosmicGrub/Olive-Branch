@@ -188,6 +188,14 @@ class _ZonePicker extends StatelessWidget {
       );
 }
 
+/// A form can be left while its request is still running: what comes back then has nowhere to be shown.
+extension _IfHere<W extends StatefulWidget> on State<W> {
+  void _ifHere(VoidCallback change) {
+    // ignore: invalid_use_of_protected_member
+    if (mounted) setState(change);
+  }
+}
+
 /// Runs [body] while [setBusy] is true; turns every failure into an [AccountProblem] for [setProblem].
 Future<T?> _guarded<T>(
   Future<T> Function() body, {
@@ -279,8 +287,8 @@ class _FamilyAccountScreenState extends State<FamilyAccountScreen> {
   Future<void> _checkJoin() async {
     final JoinStatus? r = await _guarded<JoinStatus>(widget.service.checkJoin,
         action: AccountAction.checkJoin,
-        setBusy: (bool b) => setState(() => _busy = b),
-        setProblem: (AccountProblem? p) => setState(() => _problem = p));
+        setBusy: (bool b) => _ifHere(() => _busy = b),
+        setProblem: (AccountProblem? p) => _ifHere(() => _problem = p));
     if (r == null || !mounted) return;
     setState(() => _joinNote = switch (r) {
           JoinStatus.waiting => "They haven't answered yet. Nothing is wrong; you can check again later.",
@@ -307,8 +315,8 @@ class _FamilyAccountScreenState extends State<FamilyAccountScreen> {
     if (ok != true || !mounted) return;
     final bool? confirmed = await _guarded<bool>(widget.service.signOut,
         action: AccountAction.signOut,
-        setBusy: (bool b) => setState(() => _busy = b),
-        setProblem: (AccountProblem? p) => setState(() => _problem = p));
+        setBusy: (bool b) => _ifHere(() => _busy = b),
+        setProblem: (AccountProblem? p) => _ifHere(() => _problem = p));
     if (!mounted || confirmed == null) return;
     setState(() => _joinNote = confirmed
         ? 'You are signed out.'
@@ -443,6 +451,15 @@ class _FamilyAccountScreenState extends State<FamilyAccountScreen> {
             onTap: () => _go(JoinInviteScreen(service: widget.service, resume: s.joining)),
           ),
         ),
+      // Someone who already has an account can be invited to another child too.
+      if (s.joining == null)
+        _Tile(
+          key: const Key('tileJoin'),
+          icon: Icons.mail_outline,
+          title: 'I was invited',
+          subtitle: 'Another grown-up sent you an invite code for their child.',
+          onTap: () => _go(JoinInviteScreen(service: widget.service)),
+        ),
       if (s.step == AccountStep.addChild)
         _Tile(
           key: const Key('tileAddChild'),
@@ -554,8 +571,8 @@ class _FamilyAccountScreenState extends State<FamilyAccountScreen> {
       return true;
     },
         action: a,
-        setBusy: (bool b) => setState(() => _busy = b),
-        setProblem: (AccountProblem? p) => setState(() => _problem = p));
+        setBusy: (bool b) => _ifHere(() => _busy = b),
+        setProblem: (AccountProblem? p) => _ifHere(() => _problem = p));
     if (ok == true) unawaited(_reload());
   }
 }
@@ -670,8 +687,9 @@ class _CreateAccountScreenState extends State<CreateAccountScreen> {
       return true;
     },
         action: AccountAction.signUp,
-        setBusy: (bool b) => setState(() => _busy = b),
-        setProblem: (AccountProblem? p) => setState(() => _problem = p));
+        setBusy: (bool b) => _ifHere(() => _busy = b),
+        setProblem: (AccountProblem? p) => _ifHere(() => _problem = p));
+    if (!mounted) return; // she left while it was running: the form and its boxes are gone
     // The PIN is not kept on screen once sent.
     _pin.clear();
     _pin2.clear();
@@ -734,8 +752,8 @@ class _SignInScreenState extends State<SignInScreen> {
   Future<void> _check() async {
     final bool? ok = await _guarded<bool>(widget.service.checkSignIn,
         action: AccountAction.signIn,
-        setBusy: (bool b) => setState(() => _busy = b),
-        setProblem: (AccountProblem? p) => setState(() => _problem = p));
+        setBusy: (bool b) => _ifHere(() => _busy = b),
+        setProblem: (AccountProblem? p) => _ifHere(() => _problem = p));
     if (ok == null || !mounted) return;
     setState(() => _result = ok
         ? 'Yes, this phone is signed in and it works.'
@@ -845,8 +863,9 @@ class _RecoverAccountScreenState extends State<RecoverAccountScreen> {
       return true;
     },
         action: AccountAction.recover,
-        setBusy: (bool b) => setState(() => _busy = b),
-        setProblem: (AccountProblem? p) => setState(() => _problem = p));
+        setBusy: (bool b) => _ifHere(() => _busy = b),
+        setProblem: (AccountProblem? p) => _ifHere(() => _problem = p));
+    if (!mounted) return; // she left while it was running: the form and its boxes are gone
     // The PIN is not kept on screen once sent.
     _pin.clear();
     if (ok == true) {
@@ -948,8 +967,9 @@ class _AddChildScreenState extends State<AddChildScreen> {
       return true;
     },
         action: AccountAction.addChild,
-        setBusy: (bool b) => setState(() => _busy = b),
-        setProblem: (AccountProblem? p) => setState(() => _problem = p));
+        setBusy: (bool b) => _ifHere(() => _busy = b),
+        setProblem: (AccountProblem? p) => _ifHere(() => _problem = p));
+    if (!mounted) return; // she left while it was running: the form and its boxes are gone
     _pin.clear();
     if (ok == true && mounted) Navigator.of(context).pop(true);
   }
@@ -1036,8 +1056,9 @@ class _InviteGrownUpScreenState extends State<InviteGrownUpScreen> {
         () => widget.service.createInvite(
             childId: widget.childId, role: _role, label: _label.text, email: _email.text, pin: pin),
         action: AccountAction.createInvite,
-        setBusy: (bool b) => setState(() => _busy = b),
-        setProblem: (AccountProblem? p) => setState(() => _problem = p));
+        setBusy: (bool b) => _ifHere(() => _busy = b),
+        setProblem: (AccountProblem? p) => _ifHere(() => _problem = p));
+    if (!mounted) return; // she left while it was running: the form and its boxes are gone
     _pin.clear();
     if (made != null && mounted) setState(() => _made = made);
   }
@@ -1170,8 +1191,8 @@ class _JoinInviteScreenState extends State<JoinInviteScreen> {
   Future<void> _look() async {
     final InviteLookup? f = await _guarded<InviteLookup>(() => widget.service.lookUpInvite(_code.text),
         action: AccountAction.lookUpInvite,
-        setBusy: (bool b) => setState(() => _busy = b),
-        setProblem: (AccountProblem? p) => setState(() => _problem = p));
+        setBusy: (bool b) => _ifHere(() => _busy = b),
+        setProblem: (AccountProblem? p) => _ifHere(() => _problem = p));
     if (f != null && mounted) setState(() => _found = f);
   }
 
@@ -1189,8 +1210,8 @@ class _JoinInviteScreenState extends State<JoinInviteScreen> {
       return true;
     },
         action: withMyAccount ? AccountAction.useInviteWithAccount : AccountAction.joinInvite,
-        setBusy: (bool b) => setState(() => _busy = b),
-        setProblem: (AccountProblem? p) => setState(() => _problem = p));
+        setBusy: (bool b) => _ifHere(() => _busy = b),
+        setProblem: (AccountProblem? p) => _ifHere(() => _problem = p));
     if (ok == true && mounted) Navigator.of(context).pop(true);
   }
 
@@ -1271,8 +1292,9 @@ class _ConfirmGrownUpScreenState extends State<ConfirmGrownUpScreen> {
       return true;
     },
         action: AccountAction.confirmInvite,
-        setBusy: (bool b) => setState(() => _busy = b),
-        setProblem: (AccountProblem? p) => setState(() => _problem = p));
+        setBusy: (bool b) => _ifHere(() => _busy = b),
+        setProblem: (AccountProblem? p) => _ifHere(() => _problem = p));
+    if (!mounted) return; // she left while it was running: the form and its boxes are gone
     _pin.clear();
     if (ok == true && mounted) Navigator.of(context).pop(true);
   }
@@ -1283,8 +1305,8 @@ class _ConfirmGrownUpScreenState extends State<ConfirmGrownUpScreen> {
       return true;
     },
         action: AccountAction.turnAwayInvite,
-        setBusy: (bool b) => setState(() => _busy = b),
-        setProblem: (AccountProblem? p) => setState(() => _problem = p));
+        setBusy: (bool b) => _ifHere(() => _busy = b),
+        setProblem: (AccountProblem? p) => _ifHere(() => _problem = p));
     if (ok == true && mounted) Navigator.of(context).pop(true);
   }
 
@@ -1351,8 +1373,9 @@ class _SetAccountPinScreenState extends State<SetAccountPinScreen> {
       return true;
     },
         action: AccountAction.setPin,
-        setBusy: (bool b) => setState(() => _busy = b),
-        setProblem: (AccountProblem? pr) => setState(() => _problem = pr));
+        setBusy: (bool b) => _ifHere(() => _busy = b),
+        setProblem: (AccountProblem? pr) => _ifHere(() => _problem = pr));
+    if (!mounted) return; // she left while it was running: the form and its boxes are gone
     _pin.clear();
     _pin2.clear();
     if (ok == true && mounted) Navigator.of(context).pop(true);
