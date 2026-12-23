@@ -104,8 +104,8 @@ void main() {
     });
 
     test('the jitsi JWT verifies (HS256) and says what the server decided', () async {
-      final hex = file['appSecretHex'] as String;
-      final secret = <int>[for (var i = 0; i < hex.length; i += 2) int.parse(hex.substring(i, i + 2), radix: 16)];
+      // The key is the secret as the stack holds it: its text, not the bytes that text decodes to (server/call_config.mjs).
+      final secret = utf8.encode(file['appSecretHex'] as String);
       for (final v in vectors.where((v) => (v['body'] as Map)['jwt'] != null)) {
         final body = v['body'] as Map<String, dynamic>;
         final parts = (body['jwt'] as String).split('.');
