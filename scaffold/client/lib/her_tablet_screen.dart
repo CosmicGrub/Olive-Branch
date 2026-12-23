@@ -361,13 +361,20 @@ class _HerTabletScreenState extends State<HerTabletScreen> {
                 if (_note != null)
                   Padding(padding: const EdgeInsets.only(top: 12), child: Text(_note!, key: const Key('herTabletNote'), textAlign: TextAlign.center)),
                 const SizedBox(height: 16),
-                if (v.status == HerTabletStatus.notConnected)
+                if (v.status == HerTabletStatus.notConnected) ...<Widget>[
                   _BigButton(
                       key: const Key('herTabletConnect'),
                       icon: Icons.add_link_rounded,
                       label: 'Connect her tablet',
                       primary: true,
                       onPressed: _connect),
+                  _BigButton(
+                      key: const Key('herTabletAnswer'),
+                      icon: Icons.lock_open_rounded,
+                      label: 'Answer her tablet',
+                      sub: 'Scan the picture on her tablet if it is waiting on this phone, such as to finish disconnecting.',
+                      onPressed: _unlock),
+                ],
                 if (v.status == HerTabletStatus.unknown)
                   _BigButton(key: const Key('herTabletRetry'), icon: Icons.refresh_rounded, label: 'Try again', primary: true, onPressed: _read),
                 if (v.isConnected) ...<Widget>[
