@@ -41,8 +41,8 @@ export const MAX_PAYLOAD_DEPTH = 12;
 
 export const KINDS = ['hello', 'req_state', 'state', 'move', 'bye', 'rematch', 'rematch_ok'] as const;
 export type Kind = (typeof KINDS)[number];
-/** Kinds that must arrive exactly in order and are kept for resending until acknowledged. */
-export const ORDERED_KINDS: readonly Kind[] = ['move', 'rematch', 'rematch_ok', 'bye'];
+/** Kinds that must arrive exactly in order. A `bye` need not: it is the last word, whatever was lost before it. */
+export const ORDERED_KINDS: readonly Kind[] = ['move', 'rematch', 'rematch_ok'];
 /** Kinds we keep until acknowledged (a `bye` is not: the other device is going away). */
 export const RETAINED_KINDS: readonly Kind[] = ['move', 'rematch', 'rematch_ok'];
 
