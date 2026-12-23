@@ -245,8 +245,9 @@ class _WhatYouGetState extends State<WhatYouGetScreen> {
         widget.services ?? LocalServices.current, childName: widget.childName, now: _now(),
         childId: widget.childId, documentsDirectory: widget.documentsDirectory);
       if (!mounted) return;
-      // Recorded only when the file was read back and matches. A copy that did not check is not a saved copy.
-      if (res.verified && _rec.chosen && _rec.choice!.makesCopy) {
+      // Recorded only when the file was read back and matches, and nothing was missing from it: this record is what lets
+      // the app's own copy go after 30 days.
+      if (res.complete && _rec.chosen && _rec.choice!.makesCopy) {
         final HandoverRecord r = _rec.copyMade(_now(), res.path);
         await _repo.saveHandover(r);
         if (!mounted) return;
@@ -296,9 +297,13 @@ class _WhatYouGetState extends State<WhatYouGetScreen> {
       Text('Nobody is told.', key: const Key('copyNobodyTold'), style: OliveText.cap(context)),
       if (saved)
         OliveBanner('Saved to this tablet: ${_result!.path}', tone: OliveTone.ok, icon: 'check', key: const Key('copySaved')),
+      if (saved && !_result!.complete)
+        const OliveBanner('Some of it could not be read, so it is not in this file. '
+            'Your copy here stays, and nothing will be removed. You can try again later.',
+            tone: OliveTone.warn, icon: 'warn', key: Key('copyIncomplete')),
       if (_failed)
         const OliveBanner('That could not be saved just now. Nothing was changed.', tone: OliveTone.warn, icon: 'warn', key: Key('copyFailed')),
-      if (saved && _rec.chosen && _rec.choice == HandoverChoice.take) ...<Widget>[
+      if (saved && _result!.complete && _rec.chosen && _rec.choice == HandoverChoice.take) ...<Widget>[
         OliveCard(key: const Key('copyServerSteps'), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: <Widget>[
           _head(context, 'Closing your grown-ups’ access'),
           const SizedBox(height: 6),
