@@ -167,6 +167,9 @@ Future<void> bootLiveGuardian({required String guardianId, required AuthSession 
   final bool localPinSet = await _safe(local.pin.isSet, false);
   final GuardianEntry entry = resolveGuardianEntry(serverHasPin: serverHasPin, localPinSet: localPinSet);
   final LocalFamily? family = await _safe(local.families.load, null);
+  // The session ended while the server was being asked (revoked, signed out): its own handler has already opened the
+  // code screen or the offline home, and the connected home must not be drawn over it.
+  if (session.hasEnded) return;
   final GuardianLocalController controller = GuardianLocalController(local, family: family);
   // Offline (the server could not be asked) with a local family: its own home, not an error.
   if (serverHasPin == null && entry == GuardianEntry.home && family != null) {

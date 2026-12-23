@@ -141,6 +141,13 @@ class CareProfileService {
     return ok;
   }
 
+  /// How long the locked parts stay open if nobody does anything more. Null when they are closed. A screen that is
+  /// showing one uses this to know when to take it off the glass: the window closing is not an event on its own.
+  Duration? get openFor => isUnlocked ? _openUntil!.difference(_clock()) : null;
+
+  /// A grown-up is using an open part right now (typing in it), so the window slides. Never opens a closed one.
+  void keepOpen() => _touch();
+
   /// Closes the locked parts now (a screen calls this when it goes away).
   void lock() => _openUntil = null;
 

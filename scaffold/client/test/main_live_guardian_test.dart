@@ -13,9 +13,15 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:olive_client/auth_session.dart';
+import 'package:olive_client/device_identity.dart';
+import 'package:olive_client/guardian_boot.dart';
 import 'package:olive_client/guardian_home_live.dart';
-import 'package:olive_client/main_live_guardian.dart';
 import 'package:olive_client/theme.dart';
+
+import 'support/account_rig.dart' show MemSecure;
 
 void main() {
   group('A — OliveLiveGuardian widget threads the resolved boot identity through', () {
@@ -161,5 +167,22 @@ void main() {
         'boot, not a local setState flip', () {
       expect(src, contains('onComplete: () => bootLiveGuardian('));
     });
+  });
+
+  testWidgets('a session that ended while the app was starting never gets the connected home drawn over the code screen', (tester) async {
+    int ended = 0;
+    final AuthSession session = AuthSession.device(
+        baseUrl: 'http://api.test',
+        identity: const DeviceIdentity(sessionToken: 'x', deviceId: 'd', role: 'guardian', targetId: 'g-1', deviceCredential: 'c'),
+        store: DeviceIdentityStore(storage: MemSecure()),
+        client: MockClient((http.Request _) async => http.Response('{"error":"device_revoked"}', 401)),
+        onSignedOut: () => ended++);
+    await tester.runAsync(() => bootLiveGuardian(guardianId: 'g-1', session: session));
+    await tester.pump();
+    expect(session.hasEnded, isTrue);
+    expect(ended, 1);
+    expect(find.byType(OliveLiveGuardian), findsNothing);
+    expect(find.byType(OliveLocalGuardian), findsNothing);
+    AuthSession.use(null);
   });
 }

@@ -356,6 +356,16 @@ class _AppLockGuardState extends State<AppLockGuard> {
     unawaited(widget.controller.start());
   }
 
+  /// A new controller (the shell was rebuilt with another one) has to be started like the first: an unstarted one
+  /// never hears the app go to the background, so it would never lock.
+  @override
+  void didUpdateWidget(AppLockGuard old) {
+    super.didUpdateWidget(old);
+    if (identical(old.controller, widget.controller)) return;
+    old.controller.stop();
+    unawaited(widget.controller.start());
+  }
+
   @override
   void dispose() {
     widget.controller.stop();

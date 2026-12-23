@@ -241,7 +241,9 @@ class _EmergencyCardScreenState extends State<EmergencyCardScreen> {
     final bool? saved = await Navigator.of(context).push<bool>(MaterialPageRoute<bool>(
         builder: (_) => EmergencyCardEditorScreen(
             service: widget.localService!, principal: widget.principal, childName: widget.childName)));
-    if (saved == true && !widget._isLive) await _loadLocal();
+    // Also when a connected phone is showing its own copy because the server could not be reached: otherwise the
+    // card on screen keeps the allergy or medicine that was just changed.
+    if (saved == true && (!widget._isLive || _localAsFallback)) await _loadLocal();
   }
 
   /// The ONLY place this screen calls the network — mirrors meds_care.dart's

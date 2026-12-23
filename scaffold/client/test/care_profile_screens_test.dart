@@ -528,4 +528,85 @@ void main() {
       });
     }
   });
+
+  group('the PIN window closes while something is on the screen', () {
+    testWidgets('an open part, and a dialog over it, are taken off the glass; the PIN opens it again', (t) async {
+      expect(await svc.unlock(mom, _pinOk, '2580'), isTrue);
+      final CareResult<String> added = await svc.addEntry(mom, CareProfilePart.health, 'First words', byName: 'Sam');
+      await svc.editEntry(mom, added.value!, 'Second words', byName: 'Sam');
+      await _showPushed(t, () => part(CareProfilePart.health));
+      expect(find.text('Second words'), findsOneWidget);
+      await t.tap(find.textContaining('What changed ('));
+      await t.pumpAndSettle();
+      expect(find.textContaining('First words'), findsOneWidget);
+      clock.t = clock.t.add(cpUnlockWindow + const Duration(seconds: 1));
+      await t.pump(cpUnlockWindow + const Duration(seconds: 1));
+      await t.pumpAndSettle();
+      expect(find.textContaining('First words'), findsNothing);
+      expect(find.text('Second words'), findsNothing);
+      expect(find.byKey(const Key('partClosed')), findsOneWidget);
+      await t.tap(find.byKey(const Key('partReopen')));
+      await t.pumpAndSettle();
+      await t.enterText(find.byKey(const Key('profilePinField')), '2580');
+      await t.tap(find.byKey(const Key('profilePinOk')));
+      await t.pumpAndSettle();
+      expect(find.text('Second words'), findsOneWidget);
+    });
+
+    testWidgets('typing keeps it open', (t) async {
+      expect(await svc.unlock(mom, _pinOk, '2580'), isTrue);
+      await _showPushed(t, () => part(CareProfilePart.health));
+      await t.tap(find.byKey(const Key('addEntry')));
+      await t.pumpAndSettle();
+      for (int i = 0; i < 3; i++) {
+        clock.t = clock.t.add(const Duration(minutes: 4));
+        await t.enterText(find.byKey(const Key('entryText')), 'words $i');
+        await t.pump(const Duration(minutes: 4));
+      }
+      expect(find.byKey(const Key('entryText')), findsOneWidget, reason: 'twelve minutes of writing');
+      await t.tap(find.byKey(const Key('entrySave')));
+      await t.pumpAndSettle();
+      expect(find.text('words 2'), findsOneWidget);
+    });
+
+    testWidgets('a part with no lock never closes', (t) async {
+      await svc.addEntry(mom, CareProfilePart.safe, 'Peanut allergy', byName: 'Sam');
+      await _showPushed(t, () => part(CareProfilePart.safe));
+      clock.t = clock.t.add(const Duration(hours: 1));
+      await t.pump(const Duration(hours: 1));
+      expect(find.text('Peanut allergy'), findsOneWidget);
+    });
+
+    testWidgets('coming back to the app after the window has passed closes it, timers or not', (t) async {
+      expect(await svc.unlock(mom, _pinOk, '2580'), isTrue);
+      await svc.addEntry(mom, CareProfilePart.health, 'Private words', byName: 'Sam');
+      await _showPushed(t, () => part(CareProfilePart.health));
+      expect(find.text('Private words'), findsOneWidget);
+      for (final AppLifecycleState s in <AppLifecycleState>[AppLifecycleState.inactive, AppLifecycleState.hidden, AppLifecycleState.paused]) {
+        t.binding.handleAppLifecycleStateChanged(s);
+      }
+      clock.t = clock.t.add(const Duration(hours: 2));
+      for (final AppLifecycleState s in <AppLifecycleState>[AppLifecycleState.hidden, AppLifecycleState.inactive, AppLifecycleState.resumed]) {
+        t.binding.handleAppLifecycleStateChanged(s);
+      }
+      await t.pumpAndSettle();
+      expect(find.text('Private words'), findsNothing);
+      expect(find.byKey(const Key('partClosed')), findsOneWidget);
+    });
+
+    testWidgets("the doctor's sheet drops the locked parts by itself", (t) async {
+      expect(await svc.unlock(mom, _pinOk, '2580'), isTrue);
+      await svc.addEntry(mom, CareProfilePart.health, 'Private words', byName: 'Sam');
+      await _showPushed(t, () => CareProfileSheetScreen(
+          service: svc, plans: plans, principal: mom, childName: 'Mia', meds: meds, emergency: card, verifyPin: _pinOk, clock: clock.call));
+      await t.tap(find.byKey(const Key('optHealth')));
+      await t.pumpAndSettle();
+      expect(find.textContaining('Private words'), findsOneWidget);
+      clock.t = clock.t.add(cpUnlockWindow + const Duration(seconds: 1));
+      await t.pump(cpUnlockWindow + const Duration(seconds: 1));
+      await t.pumpAndSettle();
+      expect(find.textContaining('Private words'), findsNothing);
+      expect(find.byKey(const Key('sheetRelocked')), findsOneWidget);
+    });
+  });
 }
