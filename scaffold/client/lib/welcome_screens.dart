@@ -38,6 +38,21 @@ class WelcomeChoices {
 
 String _shortDate(int ms) => dateWords(ms);
 
+/// The names of the children a profile is limited to, or null when it covers all of them. A child this phone has no
+/// name for is said out loud, never left out: a parent must not agree to more than the page shows.
+String? chosenChildrenWords(MemberProfile p, List<WelcomeChild> known) {
+  final List<String>? ids = p.children;
+  if (ids == null) return null;
+  final List<String> names = <String>[
+    for (final String id in ids)
+      if (known.any((WelcomeChild k) => k.id == id)) known.firstWhere((WelcomeChild k) => k.id == id).name,
+  ];
+  final int missing = ids.length - names.length;
+  if (missing > 0) names.add(missing == 1 ? 'a child this phone does not know' : '$missing children this phone does not know');
+  if (names.length < 2) return names.join();
+  return '${names.sublist(0, names.length - 1).join(', ')} and ${names.last}';
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // 1. Who is it?
 // ---------------------------------------------------------------------------------------------------------------
@@ -552,10 +567,14 @@ class WelcomeRequestScreen extends StatefulWidget {
     required this.childName,
     required this.confirmPin,
     required this.onDone,
+    this.children = const <WelcomeChild>[],
   });
   final WelcomeService service;
   final WelcomeRequest request;
   final String childName;
+
+  /// The family's children, so a request for some of them can name exactly which ones.
+  final List<WelcomeChild> children;
   final ConfirmPin confirmPin;
 
   /// Called after an answer is recorded (yes, not this time, later, or smaller) so the host can go back.
@@ -594,20 +613,22 @@ class _WelcomeRequestScreenState extends State<WelcomeRequestScreen> {
     final TextTheme t = Theme.of(context).textTheme;
     final WelcomeRequest r = widget.request;
     final String hash = r.hashHex;
-    final List<ChecklistLine> list = checklistFor(r.profile, widget.childName);
+    final String? chosen = chosenChildrenWords(r.profile, widget.children);
+    final String who = chosen ?? widget.childName;
+    final List<ChecklistLine> list = checklistFor(r.profile, who);
     return Scaffold(
       appBar: AppBar(title: const Text('Welcome request')),
       body: SafeArea(
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(16),
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: <Widget>[
-            Text(r.sentence(widget.childName), key: const Key('welcomeRequestSentence'), style: t.titleMedium),
+            Text(r.sentence(who), key: const Key('welcomeRequestSentence'), style: t.titleMedium),
             const SizedBox(height: 12),
             KeyValueList(<(String, String)>[
               ('Who', r.personName),
               ('As', presetTitle(r.profile.preset)),
               ('What they can do', reachLine(r.profile.reach)),
-              ('Children', r.profile.children == null ? 'All the children' : (r.profile.children!.length == 1 ? 'One child' : 'Chosen children')),
+              ('Children', chosen ?? 'All the children'),
               ('For how long', timeBoxWords(r.profile)),
               ('Ends if nobody answers', _shortDate(r.expMs)),
             ]),
@@ -643,7 +664,9 @@ class _WelcomeRequestScreenState extends State<WelcomeRequestScreen> {
               Text(
                   r.settling
                       ? 'This phone is still settling in. You can answer once that ends.'
-                      : (r.myAnswer == null ? 'You are not asked about this one.' : 'You have answered.'),
+                      : r.otherPhone
+                          ? kAnswerOnOtherPhone
+                          : (r.myAnswer == null ? 'You are not asked about this one.' : 'You have answered.'),
                   key: const Key('welcomeNoAnswerNeeded'),
                   style: t.bodyMedium)
             else if (_choosingSmaller)
