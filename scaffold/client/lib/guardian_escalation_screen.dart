@@ -19,10 +19,14 @@
 // undeclared new state-machine behavior this codebase's own §0 warns
 // against. Exiting kiosk mode entirely, or letting the 15-minute
 // `escalationTtl` lapse on its own, are the only two ways out today.
-import 'package:flutter/material.dart';
+import 'dart:async';
 
+import 'package:flutter/material.dart';
+import 'access_screen.dart';
 import 'alerts_card.dart';
+import 'call_presence.dart' show KioskSurfaceSignal;
 import 'keypad_prefs.dart';
+import 'lock_controller.dart' show Surface;
 
 /// WHAT the grown-up actually used to get in. The banner below says exactly this and nothing more (a tablet that was
 /// opened with the PIN alone must not say "and biometric").
@@ -111,6 +115,18 @@ class GuardianEscalationScreen extends StatelessWidget {
           // What the phone allows for rings and alerts (alerts_card.dart); draws nothing where there is no phone side.
           const AlertsCard(),
           if (keypadPrefs != null) _ScrambleSwitch(prefs: keypadPrefs!),
+          const SizedBox(height: 8),
+          // These settings live on THIS device, so they are set here and not from a grown-up's phone.
+          ListTile(
+            key: const Key('escalationAccess'),
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.accessibility_new_outlined),
+            title: const Text('Accessibility on this device'),
+            subtitle: const Text('Text size, read aloud, motion, spacing, bigger targets, captions'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                builder: (_) => _WhileGuardianMode(until: until, child: AccessScreen(childName: childName)))),
+          ),
           const SizedBox(height: 32),
           SizedBox(height: 52, child: FilledButton.icon(
             key: const Key('exitKioskButton'),
@@ -121,6 +137,57 @@ class GuardianEscalationScreen extends StatelessWidget {
       ))),
     );
   }
+}
+
+/// A page opened from guardian mode closes when guardian mode lapses: it sits above the lock, which would otherwise
+/// go back to her page underneath and leave this one open.
+class _WhileGuardianMode extends StatefulWidget {
+  const _WhileGuardianMode({required this.until, required this.child});
+  final DateTime? until;
+  final Widget child;
+  @override
+  State<_WhileGuardianMode> createState() => _WhileGuardianModeState();
+}
+
+class _WhileGuardianModeState extends State<_WhileGuardianMode> {
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    KioskSurfaceSignal.current.addListener(_onSurface);
+    final DateTime? until = widget.until;
+    if (until == null) return;
+    final Duration left = until.difference(DateTime.now());
+    _timer = Timer(left.isNegative ? Duration.zero : left, _close);
+  }
+
+  /// Leaving the app ends guardian mode at once, long before the time is up.
+  void _onSurface() {
+    final Surface? s = KioskSurfaceSignal.current.value;
+    if (s != null && s != Surface.guardianEscalation) _close();
+  }
+
+  bool _closed = false;
+  void _close() {
+    if (_closed || !mounted) return;
+    final ModalRoute<void>? route = ModalRoute.of(context);
+    if (route == null || !route.isActive) return;
+    _closed = true;
+    Navigator.of(context)
+      ..popUntil((Route<dynamic> r) => r == route)
+      ..pop();
+  }
+
+  @override
+  void dispose() {
+    KioskSurfaceSignal.current.removeListener(_onSurface);
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }
 
 /// "Scramble the keypad": one switch, one plain sentence, off unless a grown-up turns it on (keypad_prefs.dart).

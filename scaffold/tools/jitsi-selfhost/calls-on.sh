@@ -83,6 +83,33 @@ if ! grep -q '^JWT_APP_SECRET=' .env; then
   echo "JWT auth configured in $STACK_DIR/.env (secret generated, not shown)."
 fi
 
+# --- moderator rights come from the token, not from who joined first ----------
+# Upstream makes the first person to join the owner of the room, whatever their
+# token says, so a child who joins first could mute or remove a grown-up.
+# Prosody's bundled token_affiliation module (in the pinned image) grants owner
+# only to a token with moderator:true, and Jicofo's auto-owner is switched off.
+# Checked apart from the JWT block above: a stack set up before this existed has
+# that block and not these two lines.
+MUC_MODULES="$(envval XMPP_MUC_MODULES)"
+AUTO_OWNER="$(envval ENABLE_AUTO_OWNER)"
+case ",$MUC_MODULES," in *,token_affiliation,*) HAS_AFFILIATION=1 ;; *) HAS_AFFILIATION=0 ;; esac
+case "$AUTO_OWNER" in 0|false) HAS_NO_AUTO_OWNER=1 ;; *) HAS_NO_AUTO_OWNER=0 ;; esac
+if [ "$HAS_AFFILIATION" != 1 ] || [ "$HAS_NO_AUTO_OWNER" != 1 ]; then
+  if [ -n "$(dc ps -q 2>/dev/null)" ] && [ "$RECREATE" != 1 ]; then
+    echo "The running stack lets whoever joins a call first control it, a child included." >&2
+    echo "Fixing that restarts the Jitsi containers. Run again with --recreate when no call is in progress." >&2
+    exit 2
+  fi
+  {
+    echo ""
+    echo "# --- Olive call moderators (added by calls-on.sh) ---"
+    # A later assignment of the same key wins, so an existing module list is kept.
+    if [ "$HAS_AFFILIATION" != 1 ]; then echo "XMPP_MUC_MODULES=${MUC_MODULES:+$MUC_MODULES,}token_affiliation"; fi
+    if [ "$HAS_NO_AUTO_OWNER" != 1 ]; then echo "ENABLE_AUTO_OWNER=0"; fi
+  } >> .env
+  echo "Moderator rights now follow the call token (set in $STACK_DIR/.env)."
+fi
+
 # --- the address devices will use --------------------------------------------
 HTTPS_PORT="$(envval HTTPS_PORT)"; HTTPS_PORT="${HTTPS_PORT:-8443}"
 PUBLIC_URL="$(envval PUBLIC_URL)"

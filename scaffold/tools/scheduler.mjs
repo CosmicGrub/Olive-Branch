@@ -346,7 +346,9 @@ export const DEFAULT_DELIVER_BATCH = 200;
  *      time; child-safety P1-P11), and notify.mjs applies sendGuard() and the
  *      asleep/school gate on top, so a sleeping child's lock screen never
  *      lights. The app stays offline-first: it still learns of a message by
- *      polling its inbox, push only shortens the wait. No push provider is
+ *      polling its inbox, push only shortens the wait. With `opts.deferPush`
+ *      the pushes are returned as `out.sendPushes()` instead of sent, so
+ *      runDeliverPass() can send them outside the job lock. No push provider is
  *      configured by default (FCM needs the owner's Firebase project), in which
  *      case notify reports a per-device config result and nothing is sent.
  *
@@ -382,20 +384,48 @@ export async function runDeliverSweep(pool, opts = {}) {
     if (opts.notify && (opts.env ?? process.env).DELIVERY_PUSH !== 'off') {
       const newest = new Map();
       for (const r of claimed) newest.set(r.child_id, r.id);
-      for (const [childId, intentId] of newest) {
-        try {
-          const results = await opts.notify(pool, { childId }, {
-            kind: 'message_ready', ref: intentId, collapseKey: 'message_ready' });
-          if (results.some((x) => x.ok)) out.pushed++;
-          else if (results.length === 0) out.noDevice++;
-          else out.silent++; // gated by quiet hours, or no push-capable device: delivered, not woken
-        } catch (e) {
-          out.pushFailed++; // the message is already delivered; a push error is not a delivery error
-        }
-      }
+      const send = () => pushDelivered(pool, opts.notify, [...newest], out);
+      if (opts.deferPush) out.sendPushes = send; else await send();
     }
   } catch (e) { out.errors.push(`claim: ${String(e?.message ?? e).slice(0, 200)}`); }
 
+  return out;
+}
+
+// Google or Apple being slow for one child must not make every other child wait in line.
+const PUSH_CONCURRENCY = 8;
+
+/** Sends one `message_ready` per [childId, intentId] and counts the outcomes into `out`. Never throws. */
+async function pushDelivered(pool, notify, targets, out) {
+  const queue = [...targets];
+  const worker = async () => {
+    for (let next = queue.shift(); next; next = queue.shift()) {
+      const [childId, intentId] = next;
+      try {
+        const results = await notify(pool, { childId }, {
+          kind: 'message_ready', ref: intentId, collapseKey: 'message_ready' });
+        if (results.some((x) => x.ok)) out.pushed++;
+        else if (results.length === 0) out.noDevice++;
+        else out.silent++; // gated by quiet hours, or no push-capable device: delivered, not woken
+      } catch {
+        out.pushFailed++; // the message is already delivered; a push error is not a delivery error
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(PUSH_CONCURRENCY, queue.length) }, worker));
+}
+
+/**
+ * The sweep as a host runs it: the database steps under the `deliver` lock, the pushes after the lock
+ * is given back. The network is not under our control, and while the lock is held no other worker can
+ * deliver anything to any child. Same return shape as withJobLock().
+ */
+export async function runDeliverPass(pool, opts = {}, sweep = runDeliverSweep) {
+  const out = await withJobLock(pool, 'deliver', () => sweep(pool, { ...opts, deferPush: true }));
+  if (out.locked && out.result.sendPushes) {
+    await out.result.sendPushes();
+    delete out.result.sendPushes;
+  }
   return out;
 }
 
@@ -782,9 +812,10 @@ export async function runNamedJob(pool, databaseUrl, jobName, storage = defaultM
 
   let lockResult;
   try {
-    lockResult = await withJobLock(pool, jobName, async () => {
+    // deliver takes its own lock: its pushes are sent after the lock is released.
+    if (jobName === 'deliver') lockResult = await runDeliverPass(pool, { notify: opts.notify ?? notifyDevices });
+    else lockResult = await withJobLock(pool, jobName, async () => {
       if (jobName === 'rematerialize') return runRematerializeSweep(pool, {});
-      if (jobName === 'deliver') return runDeliverSweep(pool, { notify: opts.notify ?? notifyDevices });
       if (jobName === 'end-stale-calls') return runEndStaleCallsJob(pool, {});
       if (jobName === 'reap-media') return runMediaReapSweep(pool, storage, {});
       if (jobName === 'sweep-orphan-media') return runOrphanMediaSweep(pool, storage, {});

@@ -56,6 +56,12 @@ to join* the moderator automatically, with no login — so the lobby is
 available (a moderator can turn it on) but never auto-engages against a
 fresh room the way it does on meet.jit.si.
 
+**Since tokens were added (`calls-on.sh`):** a stack started with that script does
+require a signed token, `ENABLE_AUTO_OWNER=0` turns the first-joiner rule off,
+and only a token whose `affiliation` is `owner` is a moderator. The anonymous
+setup described here is what a plain `docker compose up` still gives. A stack
+that existed before this needs `calls-on.sh --recreate` once.
+
 ## What this does NOT decide
 
 - **Whether `mod_auth_token` (JWT) replaces room-name secrecy as the auth

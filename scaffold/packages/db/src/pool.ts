@@ -4307,8 +4307,7 @@ export async function certifiedExportBundleFor(
       `SELECT to_jsonb(d) || jsonb_build_object('medication_name', m.name, 'medication_dose', m.dose) AS j
          FROM medication_dose d JOIN medication m ON m.id = d.medication_id
         WHERE d.child_id = $1 ORDER BY d.administered_at, d.id`);
-    const careNotes = await section(
-      `SELECT to_jsonb(t) AS j FROM care_note t WHERE child_id = $1 ORDER BY created_at, id`);
+    // Care notes stay out on purpose: packages/guardian promises parents a note is not evidence.
 
     const attestation = certify(chain, childId, now.toISOString());
 
@@ -4317,7 +4316,7 @@ export async function certifiedExportBundleFor(
     const seen = new Set<string>([requestedBy, ...chain.map(e => e.authorId)]);
     const uuid = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
     for (const sec of [callLog, custodyOrders, expenses, expenseEvents, exchangeArrivals,
-                       exchangeRunningLate, doses, careNotes]) {
+                       exchangeRunningLate, doses]) {
       for (const m of JSON.stringify(sec).matchAll(uuid)) seen.add(m[0].toLowerCase());
     }
     const rosterRows = await q(
@@ -4336,7 +4335,7 @@ export async function certifiedExportBundleFor(
     const bundle: CertifiedBundle = {
       v: 2, childId, generatedAt: now.toISOString(), requestedBy, roster, chain, attestation,
       faultReport, callLog, custodyOrders, expenses, expenseEvents, exchangeArrivals,
-      exchangeRunningLate, doses, careNotes,
+      exchangeRunningLate, doses,
     };
     // SHA-256 over the CANONICAL serialisation (sorted keys, stable numbers):
     // reproducible by a third party from the file alone. JSON.stringify of the
@@ -5571,8 +5570,10 @@ export async function claimGuardianInvite(
     if (row.claimant_user_id && row.claimant_user_id !== userId) {
       return { ok: false, reason: 'already_claimed' };
     }
+    // A sitter whose time ran out may be invited back; every other past edge stays final.
     const member = await q(
-      `SELECT 1 FROM guardianship WHERE child_id = $1 AND user_id = $2`, [row.child_id, userId]);
+      `SELECT 1 FROM guardianship WHERE child_id = $1 AND user_id = $2 AND NOT (${LAPSED_SITTER_EDGE})`,
+      [row.child_id, userId]);
     if (member.length) return { ok: false, reason: 'already_a_member' };
     const updated = await q(
       `UPDATE guardian_invite
@@ -5599,6 +5600,15 @@ export type ConfirmInviteError =
 export const MAX_PARENT_EDGES_PER_CHILD = 4;
 export const MAX_CARER_EDGES_PER_CHILD = 8;
 const PARENT_ROLES: readonly string[] = ['guardian', 'step_parent', 'foster_parent'];
+/**
+ * A sitter's access always ends (MASTERFILE §15). Two weeks is the longest visit
+ * docs/planning/QR-VETTING-BRAINSTORM.md allows; after that
+ * the inviter can invite the sitter again.
+ */
+export const SITTER_ACCESS_DAYS = 14;
+/** SQL condition: a sitter edge that simply ran out, not one that was closed or restricted. */
+const LAPSED_SITTER_EDGE = `guardianship.role = 'sitter' AND guardianship.closed_at IS NULL
+  AND NOT guardianship.restricted AND guardianship.expires_at <= now()`;
 export const isParentRole = (role: string): boolean => PARENT_ROLES.includes(role);
 
 /**
@@ -5625,7 +5635,7 @@ async function liveEdgeCounts(q: Query, childId: string): Promise<{ parents: num
  * other caller is indistinguishable from "no such invite"), only for an
  * invite someone has actually presented (claimed), and only while the inviter
  * still holds a live guardian edge to the child themself. The edge carries
- * exactly the invite's role and scope. Edge insert and invite consumption are
+ * exactly the invite's role and scope, and a sitter's ends by itself. Edge insert and invite consumption are
  * one transaction: there is no state with one and not the other.
  */
 export async function confirmGuardianInvite(
@@ -5648,7 +5658,8 @@ export async function confirmGuardianInvite(
 
     const inviter = await q(
       `SELECT 1 FROM effective_guardianship
-        WHERE child_id = $1 AND user_id = $2 AND role = 'guardian' AND restricted = false`,
+        WHERE child_id = $1 AND user_id = $2 AND role = 'guardian' AND restricted = false
+          AND observer_only = false`,
       [row.child_id, inviterId]);
     if (!inviter.length) return { ok: false, reason: 'inviter_not_guardian' };
     const claimant = await q(
@@ -5666,10 +5677,15 @@ export async function confirmGuardianInvite(
     }
 
     const inserted = await q(
-      `INSERT INTO guardianship (child_id, user_id, role, scope, valid)
-       VALUES ($1, $2, $3, $4::jsonb, tstzrange(now() - interval '1 minute', NULL))
-       ON CONFLICT (child_id, user_id) DO NOTHING RETURNING id`,
-      [row.child_id, row.claimant_user_id, row.role, JSON.stringify(row.scope ?? {})]);
+      `INSERT INTO guardianship (child_id, user_id, role, scope, valid, expires_at)
+       VALUES ($1, $2, $3, $4::jsonb, tstzrange(now() - interval '1 minute', NULL),
+               CASE WHEN $3 = 'sitter' THEN now() + make_interval(days => $5) END)
+       ON CONFLICT (child_id, user_id) DO UPDATE
+         SET role = EXCLUDED.role, scope = EXCLUDED.scope, valid = EXCLUDED.valid,
+             expires_at = EXCLUDED.expires_at
+         WHERE ${LAPSED_SITTER_EDGE}
+       RETURNING id`,
+      [row.child_id, row.claimant_user_id, row.role, JSON.stringify(row.scope ?? {}), SITTER_ACCESS_DAYS]);
     if (!inserted.length) return { ok: false, reason: 'edge_exists' };
     await q(
       `UPDATE guardian_invite SET confirmed_at = $2, confirmed_by = $3 WHERE id = $1`,

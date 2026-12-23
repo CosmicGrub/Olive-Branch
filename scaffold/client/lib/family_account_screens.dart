@@ -228,9 +228,14 @@ class FamilyAccountScreen extends StatefulWidget {
     this.suggestedChildAge,
     this.onCodeRedeemed,
     this.baseUrl = '',
+    this.onChildThere,
   });
 
   final FamilyAccountService service;
+
+  /// Called when the account turns out to have a child (just added, or a joining that was confirmed). For the app that
+  /// opened on this page because there was none (guardian_boot.dart).
+  final VoidCallback? onChildThere;
 
   /// From the family already set up on this phone, to save typing. Never sent anywhere until a grown-up submits.
   final String? suggestedName;
@@ -269,6 +274,7 @@ class _FamilyAccountScreenState extends State<FamilyAccountScreen> {
       _snap = s;
       _loading = false;
     });
+    if (s.signedIn && s.children.isNotEmpty) widget.onChildThere?.call();
   }
 
   Future<void> _go(Widget screen) async {

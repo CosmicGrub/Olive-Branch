@@ -109,28 +109,47 @@ void main() {
   });
 
   group('which child the connected shell opens on', () {
-    const String fallback = 'aaaaaaaa-0000-4000-8000-000000000001';
+    const String named = 'aaaaaaaa-0000-4000-8000-000000000001';
+    Future<List<Map<String, dynamic>>> never() async => fail('the server is not asked');
+    Future<List<Map<String, dynamic>>> offline() async => throw const FormatException('offline');
+    Matcher known(String id) => isA<LiveChildKnown>().having((LiveChildKnown c) => c.id, 'id', id);
+
     test('a build that names a child keeps it', () async {
       final AccountRecordStore s = MemoryAccountRecordStore();
       await s.save(AccountRecord(stage: AccountStage.childAdded, childId: _id, at: DateTime.utc(2026)));
-      expect(await resolveLiveChildId(fallback: fallback, buildNamesChild: true, record: s), fallback);
+      expect(await findLiveChild(buildChildId: named, record: s, askServer: never), known(named));
     });
 
-    test('otherwise the child added to this phone\'s account', () async {
+    test("otherwise the child added to this phone's account", () async {
       final AccountRecordStore s = MemoryAccountRecordStore();
       await s.save(AccountRecord(stage: AccountStage.childAdded, childId: _id, at: DateTime.utc(2026)));
-      expect(await resolveLiveChildId(fallback: fallback, buildNamesChild: false, record: s), _id);
+      expect(await findLiveChild(buildChildId: null, record: s, askServer: never), known(_id));
     });
 
-    test('with no account, the default; a damaged store never stops the shell opening', () async {
-      expect(await resolveLiveChildId(fallback: fallback, buildNamesChild: false, record: MemoryAccountRecordStore()), fallback);
-      expect(await resolveLiveChildId(fallback: fallback, buildNamesChild: false, record: _Broken()), fallback);
+    test('a phone connected with a code asks the server, and remembers the answer for a day with no signal', () async {
+      final AccountRecordStore s = MemoryAccountRecordStore();
+      expect(await findLiveChild(buildChildId: null, record: s,
+          askServer: () async => <Map<String, dynamic>>[<String, dynamic>{'id': 'not an id'}, <String, dynamic>{'id': _id}]), known(_id));
+      expect(await findLiveChild(buildChildId: null, record: s, askServer: offline), known(_id));
+    });
+
+    test('an account nobody was added to has no child, online or off: one is never made up', () async {
+      final AccountRecordStore s = MemoryAccountRecordStore();
+      await s.save(AccountRecord(stage: AccountStage.signedUp, at: DateTime.utc(2026)));
+      expect(await findLiveChild(buildChildId: null, record: s, askServer: () async => <Map<String, dynamic>>[]), isA<LiveChildNotAdded>());
+      expect(await findLiveChild(buildChildId: null, record: s, askServer: offline), isA<LiveChildNotAdded>());
+    });
+
+    test('nothing remembered and no signal says so; a damaged store never stops it', () async {
+      expect(await findLiveChild(buildChildId: null, record: MemoryAccountRecordStore(), askServer: offline), isA<LiveChildUnknown>());
+      expect(await findLiveChild(buildChildId: null, record: _Broken(), askServer: offline), isA<LiveChildUnknown>());
+      expect(await findLiveChild(buildChildId: null, record: _Broken(),
+          askServer: () async => <Map<String, dynamic>>[<String, dynamic>{'id': _id}]), known(_id));
     });
   });
 
   group('forgetting the account on this phone', () {
-    test('clears the recorded child and any invite being joined, and the shell then opens on the default', () async {
-      const String fallback = 'aaaaaaaa-0000-4000-8000-000000000001';
+    test('clears the recorded child and any invite being joined, and the shell no longer opens on her', () async {
       final AccountRecordStore rec = MemoryAccountRecordStore();
       final PendingJoinStore pend = MemoryPendingJoinStore();
       await rec.save(AccountRecord(stage: AccountStage.childAdded, childId: _id, at: DateTime.utc(2026)));
@@ -138,7 +157,7 @@ void main() {
       await forgetAccountOnThisPhone(record: rec, pending: pend);
       expect(await rec.load(), isNull);
       expect(await pend.load(), isNull);
-      expect(await resolveLiveChildId(fallback: fallback, buildNamesChild: false, record: rec), fallback);
+      expect(await findLiveChild(buildChildId: null, record: rec, askServer: () async => <Map<String, dynamic>>[]), isA<LiveChildNotAdded>());
     });
 
     test('a store that cannot be cleared never stops it, and the other one is still cleared', () async {

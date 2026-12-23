@@ -212,7 +212,9 @@ class FamilyAccountService {
 
   AuthSession _install(DeviceIdentity id) {
     final AuthSession s = AuthSession.device(
-        baseUrl: baseUrl, identity: id, store: _identityStore, client: _client, now: _now,
+        baseUrl: baseUrl, identity: id, store: _identityStore,
+        // Its own connection: this session is the whole app's and outlives the account page, whose [dispose] closes ours.
+        client: _ownsClient ? null : _client, now: _now,
         onSignedOut: onSignedOut);
     AuthSession.use(s);
     return s;

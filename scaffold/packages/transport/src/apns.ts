@@ -129,15 +129,21 @@ export interface Http2StreamLike {
   on(event: 'end', cb: () => void): void;
   on(event: 'error', cb: (err: Error) => void): void;
   end(body: string): void;
+  /** Real node:http2 streams have it; cancels a request that ran out of time. */
+  close?(): void;
 }
 export interface Http2SessionLike {
   request(headers: Record<string, string>): Http2StreamLike;
   on(event: 'error', cb: (err: Error) => void): void;
   close(): void;
+  destroy?(): void;
 }
 export interface Http2Like {
   connect(authority: string): Http2SessionLike;
 }
+
+/** Apple not answering (a black-holed connection emits no error at all) must not hold a send for ever. */
+export const APNS_REQUEST_TIMEOUT_MS = 10_000;
 
 export interface ApnsSendOk { ok: true; apnsId: string | null }
 
@@ -206,7 +212,8 @@ export function openApnsSession(opts: { host?: string; http2Impl?: Http2Like } =
  */
 export function sendApns(
   payload: PushPayload,
-  opts: { host?: string; http2Impl?: Http2Like; now?: number; session?: Http2SessionLike } = {},
+  opts: { host?: string; http2Impl?: Http2Like; now?: number; session?: Http2SessionLike;
+    timeoutMs?: number } = {},
 ): Promise<ApnsSendOk> {
   const creds = readCreds();
   const topic = readTopic();
@@ -216,6 +223,9 @@ export function sendApns(
   const body = JSON.stringify(toApnsRequestBody(payload));
   const ownsSession = !opts.session;
 
+  const timeoutMs = opts.timeoutMs ?? APNS_REQUEST_TIMEOUT_MS;
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
   return new Promise<ApnsSendOk>((resolve, reject) => {
     let session: Http2SessionLike;
     if (opts.session) {
@@ -261,6 +271,13 @@ export function sendApns(
       'content-type': 'application/json',
     });
 
+    timer = setTimeout(() => {
+      reject(apnsError('apns_timeout', `APNs did not answer within ${timeoutMs} ms.`));
+      try { req.close?.(); } catch { /* already gone */ }
+      // close() waits for a connection that is not answering; an owned one is dropped outright.
+      if (ownsSession) (session.destroy ?? session.close).call(session);
+    }, timeoutMs);
+
     let status = 0;
     let responseBody = '';
     req.on('response', (headers) => {
@@ -292,5 +309,5 @@ export function sendApns(
       }));
     });
     req.end(body);
-  });
+  }).finally(() => clearTimeout(timer));
 }

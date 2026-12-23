@@ -42,6 +42,7 @@ class PlaySessionController extends ChangeNotifier implements PlayLink {
     this.store,
     List<int> Function()? sidBytes,
     this.quietEndAfter = const Duration(minutes: 30),
+    this.resendAfter = const Duration(seconds: 2),
     this.onLegacy,
     Timer Function(Duration, void Function())? timerFactory,
   })  : _makeTimer = timerFactory ?? Timer.new,
@@ -70,6 +71,12 @@ class PlaySessionController extends ChangeNotifier implements PlayLink {
   /// countdown, and the saved game is kept. Null turns it off.
   final Duration? quietEndAfter;
   final Timer Function(Duration, void Function()) _makeTimer;
+
+  /// How long a message that did not get through waits before it is sent again. Doubles each time, [_maxResends] at most.
+  final Duration resendAfter;
+  static const int _maxResends = 5;
+  Timer? _resendTimer;
+  int _resends = 0;
 
   /// The one-release shim for the old, un-enveloped dialects: called with the raw message when it has no `v`.
   final void Function(Map<String, dynamic> raw)? onLegacy;
@@ -133,6 +140,7 @@ class PlaySessionController extends ChangeNotifier implements PlayLink {
     if (_endedForGood) return;
     if (p == PeerPresence.away) {
       _notice = PlayNoticeKind.away;
+      _resendTimer?.cancel(); // finding each other again resends what was kept
       _armQuiet();
       _changed();
     } else {
@@ -161,6 +169,7 @@ class PlaySessionController extends ChangeNotifier implements PlayLink {
       await _resendRetained(); // anything kept goes first, so a newer state never overtakes an older ordered message
       await _sendState();
     }
+    if (session.unacked.isNotEmpty) _armResend(fresh: true);
   }
 
   // ------------------------------------------------------------- sending --
@@ -176,6 +185,29 @@ class PlaySessionController extends ChangeNotifier implements PlayLink {
     }
   }
 
+  /// Sends a message that is kept until it is acknowledged, and tries again a few times if it did not get through while
+  /// the other device is still there (nothing else would: a hello only happens when it goes away and comes back). The
+  /// guest of a dealt game always waits for an answer, so for it silence counts as not getting through.
+  Future<void> _sendKept(PlayEnvelope e) async {
+    final bool sent = await _sendEnv(e);
+    if (!sent || (spec.authorityModel && !ctx.isAuthority)) _armResend(fresh: true);
+  }
+
+  void _armResend({required bool fresh}) {
+    if (fresh) _resends = 0;
+    _resendTimer?.cancel();
+    if (_disposed || _endedForGood || session.unacked.isEmpty || _resends >= _maxResends) return;
+    _resendTimer = _makeTimer(resendAfter * (1 << _resends), () async {
+      if (_disposed || _endedForGood || session.unacked.isEmpty) return;
+      if (transport.currentPresence != PeerPresence.present) return;
+      _resends++;
+      await _resendRetained();
+      // It may have arrived and only the answer was lost: the dealer drops the second copy, so ask where things stand.
+      if (!ctx.isAuthority) await _requestState();
+      _armResend(fresh: false);
+    });
+  }
+
   @override
   Future<void> sendMove(Map<String, dynamic> payload) async {
     if (_endedForGood) return;
@@ -184,7 +216,7 @@ class PlaySessionController extends ChangeNotifier implements PlayLink {
       blockedSends++;
       return;
     }
-    await _sendEnv(session.stamp(PlayKind.move, spec.id, p: payload));
+    await _sendKept(session.stamp(PlayKind.move, spec.id, p: payload));
   }
 
   @override
@@ -291,7 +323,7 @@ class PlaySessionController extends ChangeNotifier implements PlayLink {
     _lastHelloSid = session.sid;
     if (newSession) {
       // A new dealer session: say hello back so it counts us from here, and ask where the game stands.
-      await _sendEnv(session.stamp(PlayKind.hello, spec.id, p: <String, dynamic>{'resume': game.started}));
+      await _helloFromHere(resume: game.started);
     }
     if (newSession || !game.started) await _requestState();
     await _resendRetained();
@@ -300,12 +332,19 @@ class PlaySessionController extends ChangeNotifier implements PlayLink {
   /// The dealer is missing a message of ours that we no longer have (more than [maxUnacked] piled up while it was
   /// away). Start counting afresh from here; the dealer answers with where the game stands, which is the truth.
   Future<void> _rebaseIfLost(int peerHasSeen) async {
-    if (!session.overflowed) return;
+    if (peerHasSeen >= session.sendN) return; // nothing is missing
     if (session.unacked.isNotEmpty && session.unacked.first.n == peerHasSeen + 1) return;
     session.overflowed = false;
     session.unacked = <PlayEnvelope>[];
+    await _helloFromHere(resume: false);
+  }
+
+  /// A guest's hello that names no session: the dealer then counts this device from the number in it. A hello that named
+  /// the session would be a resume, which changes no counter, and a dealer that restarted would be waiting for a first
+  /// message this device sent long ago.
+  Future<void> _helloFromHere({required bool resume}) async {
     await _sendEnv(PlayEnvelope(sid: '', n: session.sendN, ack: session.lastPeerN, t: PlayKind.hello, g: spec.id,
-        p: <String, dynamic>{'resume': false}));
+        p: <String, dynamic>{'resume': resume}));
   }
 
   Future<void> _onState(PlayEnvelope env) async {
@@ -344,7 +383,7 @@ class PlaySessionController extends ChangeNotifier implements PlayLink {
     if (!game.finished || _rematch != PlayRematch.none || _endedForGood) return;
     _rematch = PlayRematch.asked;
     _changed();
-    await _sendEnv(session.stamp(PlayKind.rematch, spec.id));
+    await _sendKept(session.stamp(PlayKind.rematch, spec.id));
   }
 
   /// "Never mind": quietly forget the ask on this side. The other side is not told anything.
@@ -358,7 +397,7 @@ class PlaySessionController extends ChangeNotifier implements PlayLink {
   /// The other side asked and this side says yes.
   Future<void> acceptRematch() async {
     if (_rematch != PlayRematch.offered || !game.finished) return;
-    await _sendEnv(session.stamp(PlayKind.rematchOk, spec.id));
+    await _sendKept(session.stamp(PlayKind.rematchOk, spec.id));
     if (ctx.isAuthority) {
       await _doRematch();
     } else {
@@ -383,7 +422,7 @@ class PlaySessionController extends ChangeNotifier implements PlayLink {
     }
     if (_rematch == PlayRematch.asked) {
       // Both asked: that is a yes.
-      await _sendEnv(session.stamp(PlayKind.rematchOk, spec.id));
+      await _sendKept(session.stamp(PlayKind.rematchOk, spec.id));
       if (ctx.isAuthority) await _doRematch();
       return;
     }
@@ -418,6 +457,7 @@ class PlaySessionController extends ChangeNotifier implements PlayLink {
     if (_endedForGood) return;
     _endedForGood = true;
     _quietTimer?.cancel();
+    _resendTimer?.cancel();
     _notice = PlayNoticeKind.ended;
     if (ctx.isAuthority) unawaited(store?.clear(spec.id));
     _changed();
@@ -461,6 +501,7 @@ class PlaySessionController extends ChangeNotifier implements PlayLink {
     if (_disposed) return;
     _disposed = true;
     _quietTimer?.cancel();
+    _resendTimer?.cancel();
     unawaited(_inSub?.cancel());
     unawaited(_presSub?.cancel());
     super.dispose();

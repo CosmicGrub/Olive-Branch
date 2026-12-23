@@ -346,6 +346,7 @@ class LocalPinService {
   /// Memory first (so an unwritable store cannot become unlimited tries), then the
   /// store, best effort.
   Future<void> _remember(LocalPinRecord r, {required bool force}) async {
+    if (_loaded && _cache == null) return; // removed while this check was still counting: it stays removed
     _cache = r;
     if (!force) return;
     try {

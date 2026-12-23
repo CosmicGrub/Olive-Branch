@@ -96,6 +96,49 @@ class CareProfileNotForYou extends StatelessWidget {
       );
 }
 
+/// Watches the PIN window for a screen that is SHOWING something from behind it. The service refuses to read a locked
+/// part once the window has closed, but what was already drawn would stay on the glass: this calls [onClosed] when the
+/// window closes, and looks again when the app comes back to the front (timers may not run while it is away).
+class _LockWatch {
+  _LockWatch(this._service, this._onClosed) {
+    _life = AppLifecycleListener(onResume: look, onShow: look);
+  }
+  final CareProfileService _service;
+  final VoidCallback _onClosed;
+  late final AppLifecycleListener _life;
+  Timer? _timer;
+  bool _watching = false;
+
+  /// Something locked is on the screen: start (or go on) watching.
+  void watch() {
+    _watching = true;
+    look();
+  }
+
+  void rest() {
+    _watching = false;
+    _timer?.cancel();
+  }
+
+  void look() {
+    _timer?.cancel();
+    if (!_watching) return;
+    final Duration? left = _service.openFor;
+    if (left == null) {
+      rest();
+      _onClosed();
+      return;
+    }
+    // Used since (the window slides), so this may find it still open and wait again.
+    _timer = Timer(left + const Duration(milliseconds: 100), look);
+  }
+
+  void dispose() {
+    rest();
+    _life.dispose();
+  }
+}
+
 String _refusal(CareResult<Object?> r) => cpRefusalText(r.reason);
 
 /// The PIN box. Returns true only for a PIN [verify] accepted.
@@ -588,6 +631,9 @@ class _PartState extends State<CareProfilePartScreen> {
   bool _refused = false;
   bool _showAway = false;
 
+  /// Only a locked part has one.
+  late final _LockWatch? _watch = widget.part.locked ? _LockWatch(widget.service, _windowClosed) : null;
+
   String get _me => (widget.principal?.userId as String?) ?? '';
 
   @override
@@ -601,8 +647,21 @@ class _PartState extends State<CareProfilePartScreen> {
 
   @override
   void dispose() {
+    _watch?.dispose();
     if (widget.part.locked) widget.service.lock();
     super.dispose();
+  }
+
+  /// The PIN window closed while this part was on the screen: take it off, with anything open over it (a dialog here
+  /// shows the same words).
+  void _windowClosed() {
+    if (!mounted) return;
+    final ModalRoute<Object?>? here = ModalRoute.of(context);
+    if (here != null && !here.isCurrent) Navigator.of(context).popUntil((Route<dynamic> r) => r == here);
+    setState(() {
+      _doc = null;
+      _gated = false;
+    });
   }
 
   Future<void> _open() async {
@@ -627,15 +686,25 @@ class _PartState extends State<CareProfilePartScreen> {
   Future<void> _reload() async {
     try {
       final CareProfileDoc d = await widget.service.read(widget.principal);
-      if (mounted) {
-        setState(() {
-          _doc = d;
-          _gated = true;
-        });
+      if (!mounted) return;
+      if (widget.part.locked && !widget.service.isUnlocked) {
+        // Read with the window closed, so the entries are not in it: say it is closed, not that nothing is written.
+        _windowClosed();
+        return;
       }
+      setState(() {
+        _doc = d;
+        _gated = true;
+      });
+      _watch?.watch();
     } on CareProfileRefused {
       if (mounted) setState(() => _refused = true);
     }
+  }
+
+  /// Writing counts as using the part, so it does not close under someone's hands.
+  void _typing() {
+    if (widget.part.locked) widget.service.keepOpen();
   }
 
   Future<void> _write({CpEntry? existing, String? versionOf}) async {
@@ -650,8 +719,8 @@ class _PartState extends State<CareProfilePartScreen> {
           content: SingleChildScrollView(
             child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: <Widget>[
               if (versionOf == null)
-                TextField(key: const Key('entryTitle'), controller: title, maxLength: cpMaxTitleChars, decoration: const InputDecoration(labelText: 'A short name (optional)')),
-              TextField(key: const Key('entryText'), controller: text, maxLength: cpMaxTextChars, maxLines: 8, minLines: 3, autofocus: true, decoration: const InputDecoration(labelText: 'In your own words')),
+                TextField(key: const Key('entryTitle'), controller: title, onChanged: (_) => _typing(), maxLength: cpMaxTitleChars, decoration: const InputDecoration(labelText: 'A short name (optional)')),
+              TextField(key: const Key('entryText'), controller: text, onChanged: (_) => _typing(), maxLength: cpMaxTextChars, maxLines: 8, minLines: 3, autofocus: true, decoration: const InputDecoration(labelText: 'In your own words')),
               if (err != null) Text(err!, key: const Key('entryError')),
             ]),
           ),
@@ -749,7 +818,18 @@ class _PartState extends State<CareProfilePartScreen> {
     final CareProfileDoc? d = _doc;
     final String title = careProfilePartTitle(widget.part, widget.childName);
     if (d == null || !_gated) {
-      return Scaffold(appBar: AppBar(title: Text(title)), body: const SafeArea(child: Center(child: Text('This part is closed.', key: Key('partClosed')))));
+      return Scaffold(
+        appBar: AppBar(title: Text(title)),
+        body: SafeArea(
+          child: Center(
+            child: Column(mainAxisSize: MainAxisSize.min, children: <Widget>[
+              const Text('This part is closed.', key: Key('partClosed')),
+              if (widget.part.locked)
+                TextButton(key: const Key('partReopen'), onPressed: () => unawaited(_open()), child: const Text('Open it with my PIN')),
+            ]),
+          ),
+        ),
+      );
     }
     final List<List<CpEntry>> groups = cpDisagreements(d, widget.part);
     final Set<String> grouped = <String>{for (final List<CpEntry> g in groups) for (final CpEntry e in g) e.id};
@@ -1206,6 +1286,7 @@ class _SheetState extends State<CareProfileSheetScreen> {
   bool _refused = false;
   bool _everyday = false, _helps = false, _health = false, _moods = false;
   bool _relocked = false;
+  late final _LockWatch _watch = _LockWatch(widget.service, _windowClosed);
 
   @override
   void initState() {
@@ -1213,8 +1294,16 @@ class _SheetState extends State<CareProfileSheetScreen> {
     unawaited(_build());
   }
 
+  /// The PIN window closed with something locked on the sheet: off the glass at once, then build it without.
+  void _windowClosed() {
+    if (!mounted) return;
+    setState(() => _text = null);
+    unawaited(_build());
+  }
+
   @override
   void dispose() {
+    _watch.dispose();
     widget.service.lock();
     super.dispose();
   }
@@ -1256,7 +1345,13 @@ class _SheetState extends State<CareProfileSheetScreen> {
         unlocked: widget.service.isUnlocked,
         now: (widget.clock ?? DateTime.now)(),
       );
-      if (mounted) setState(() => _text = t);
+      if (!mounted) return;
+      setState(() => _text = t);
+      if (_health || _moods) {
+        _watch.watch();
+      } else {
+        _watch.rest();
+      }
     } on CareProfileRefused {
       if (mounted) setState(() => _refused = true);
     }
@@ -1322,6 +1417,10 @@ class _SheetState extends State<CareProfileSheetScreen> {
               icon: const Icon(Icons.copy_outlined),
               label: const Text('Copy this text'),
               onPressed: () async {
+                if ((_health || _moods) && !widget.service.isUnlocked) {
+                  _windowClosed();
+                  return;
+                }
                 final ScaffoldMessengerState m = ScaffoldMessenger.of(context);
                 await Clipboard.setData(ClipboardData(text: text));
                 m.showSnackBar(const SnackBar(content: Text("Copied to this phone's clipboard. If it includes Health history or Moods, clear the clipboard after you paste.")));
