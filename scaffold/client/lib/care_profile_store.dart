@@ -148,8 +148,9 @@ class CareProfileService {
   /// Closes the locked parts now (a screen calls this when it goes away).
   void lock() => _openUntil = null;
 
-  /// Reading or writing a locked part slides the window, so a grown-up who is writing is not cut off mid-way.
-  void _touch() {
+  /// Reading, writing or typing in a locked part slides the window, so a grown-up who is writing is not cut off
+  /// mid-way. It never opens a window that has ended.
+  void keepOpen() {
     if (isUnlocked) _openUntil = _clock().add(cpUnlockWindow);
   }
 
@@ -171,7 +172,7 @@ class CareProfileService {
       return cur;
     });
     if (isUnlocked) {
-      _touch();
+      keepOpen();
       return d;
     }
     return d.withoutLocked();
@@ -216,7 +217,7 @@ class CareProfileService {
   void _needOpen(CareProfilePart part) {
     if (part.locked) {
       if (!isUnlocked) throw const _Refuse('locked');
-      _touch();
+      keepOpen();
     }
   }
 

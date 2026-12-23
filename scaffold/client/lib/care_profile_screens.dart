@@ -582,13 +582,12 @@ class CareProfilePartScreen extends StatefulWidget {
   State<CareProfilePartScreen> createState() => _PartState();
 }
 
-class _PartState extends State<CareProfilePartScreen> {
+class _PartState extends State<CareProfilePartScreen> with WidgetsBindingObserver {
   CareProfileDoc? _doc;
   bool _gated = false;
   bool _refused = false;
   bool _showAway = false;
   bool _timedOut = false;
-  bool _historyUp = false;
   Timer? _closing;
 
   String get _me => (widget.principal?.userId as String?) ?? '';
@@ -596,14 +595,22 @@ class _PartState extends State<CareProfilePartScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     // After the first frame: the PIN box is a dialog, and a route cannot be pushed while this screen is building.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) unawaited(_open());
     });
   }
 
+  // A timer does not run while the phone sleeps, so look again on the way back.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && widget.part.locked && _gated && !widget.service.isUnlocked) _close();
+  }
+
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _closing?.cancel();
     if (widget.part.locked) widget.service.lock();
     super.dispose();
@@ -653,12 +660,19 @@ class _PartState extends State<CareProfilePartScreen> {
   /// The PIN window ended: what it opened leaves the screen, and the PIN is asked again.
   void _close() {
     if (!mounted) return;
-    if (_historyUp) Navigator.of(context).pop();
+    // A box open on top (what changed, change what you wrote) holds the same words: it goes too.
+    final ModalRoute<Object?>? here = ModalRoute.of(context);
+    if (here != null && here.isActive && !here.isCurrent) Navigator.of(context).popUntil((Route<Object?> r) => r == here);
     setState(() {
       _doc = null;
       _gated = false;
       _timedOut = true;
     });
+  }
+
+  /// Someone is typing here, so the PIN window does not run out under them.
+  void _typing(String _) {
+    if (widget.part.locked) widget.service.keepOpen();
   }
 
   Future<void> _write({CpEntry? existing, String? versionOf}) async {
@@ -673,8 +687,8 @@ class _PartState extends State<CareProfilePartScreen> {
           content: SingleChildScrollView(
             child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: <Widget>[
               if (versionOf == null)
-                TextField(key: const Key('entryTitle'), controller: title, maxLength: cpMaxTitleChars, decoration: const InputDecoration(labelText: 'A short name (optional)')),
-              TextField(key: const Key('entryText'), controller: text, maxLength: cpMaxTextChars, maxLines: 8, minLines: 3, autofocus: true, decoration: const InputDecoration(labelText: 'In your own words')),
+                TextField(key: const Key('entryTitle'), controller: title, onChanged: _typing, maxLength: cpMaxTitleChars, decoration: const InputDecoration(labelText: 'A short name (optional)')),
+              TextField(key: const Key('entryText'), controller: text, onChanged: _typing, maxLength: cpMaxTextChars, maxLines: 8, minLines: 3, autofocus: true, decoration: const InputDecoration(labelText: 'In your own words')),
               if (err != null) Text(err!, key: const Key('entryError')),
             ]),
           ),
@@ -705,9 +719,7 @@ class _PartState extends State<CareProfilePartScreen> {
     if (saved == true) await _reload();
   }
 
-  Future<void> _history(CpEntry e) {
-    _historyUp = true;
-    return showDialog<void>(
+  Future<void> _history(CpEntry e) => showDialog<void>(
         context: context,
         builder: (BuildContext ctx) => AlertDialog(
           title: const Text('What changed'),
@@ -724,8 +736,7 @@ class _PartState extends State<CareProfilePartScreen> {
           ),
           actions: <Widget>[TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Close'))],
         ),
-      ).whenComplete(() => _historyUp = false);
-  }
+      );
 
   Future<void> _do(Future<CareResult<Object?>> Function() f) async {
     final CareResult<Object?> r = await f();
@@ -1023,16 +1034,48 @@ class CareProfileViewAsScreen extends StatefulWidget {
   State<CareProfileViewAsScreen> createState() => _ViewAsState();
 }
 
-class _ViewAsState extends State<CareProfileViewAsScreen> {
+class _ViewAsState extends State<CareProfileViewAsScreen> with WidgetsBindingObserver {
   CareProfileDoc? _doc;
   CareDoc? _med;
   List<CpPlanPhoto> _photos = const <CpPlanPhoto>[];
   bool _refused = false;
+  Timer? _next;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     unawaited(_load());
+  }
+
+  // A timer does not run while the phone sleeps, so look again on the way back.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _look();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _next?.cancel();
+    super.dispose();
+  }
+
+  /// Draws again now, and once more when the next time box ends or the day turns, so nothing stays up past its time.
+  void _look() {
+    _next?.cancel();
+    final CareProfileDoc? d = _doc;
+    if (!mounted || d == null) return;
+    setState(() {});
+    final DateTime now = (widget.clock ?? DateTime.now)();
+    DateTime at = DateTime(now.year, now.month, now.day + 1);
+    for (final CpPerson p in d.people) {
+      if (p.id != widget.personId) continue;
+      for (final CpGrant g in p.grants.values) {
+        if (g.until != null && g.until!.isAfter(now) && g.until!.isBefore(at)) at = g.until!;
+      }
+    }
+    _next = Timer(at.difference(now), _look);
   }
 
   Future<void> _load() async {
@@ -1053,6 +1096,7 @@ class _ViewAsState extends State<CareProfileViewAsScreen> {
           _med = m;
           _photos = ph;
         });
+        _look();
       }
     } on CareProfileRefused {
       if (mounted) setState(() => _refused = true);
@@ -1233,7 +1277,7 @@ class CareProfileSheetScreen extends StatefulWidget {
   State<CareProfileSheetScreen> createState() => _SheetState();
 }
 
-class _SheetState extends State<CareProfileSheetScreen> {
+class _SheetState extends State<CareProfileSheetScreen> with WidgetsBindingObserver {
   String? _text;
   bool _refused = false;
   bool _everyday = false, _helps = false, _health = false, _moods = false;
@@ -1243,11 +1287,25 @@ class _SheetState extends State<CareProfileSheetScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    unawaited(_build());
+  }
+
+  // A timer does not run while the phone sleeps, so look again on the way back.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _clearIfLapsed();
+  }
+
+  void _clearIfLapsed() {
+    if (!mounted || !(_health || _moods) || widget.service.isUnlocked) return;
+    setState(() => _text = null);
     unawaited(_build());
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _closing?.cancel();
     widget.service.lock();
     super.dispose();
@@ -1306,8 +1364,7 @@ class _SheetState extends State<CareProfileSheetScreen> {
     _closing = Timer(left, () {
       if (!mounted) return;
       if (widget.service.isUnlocked) return _arm();
-      setState(() => _text = null);
-      unawaited(_build());
+      _clearIfLapsed();
     });
   }
 
