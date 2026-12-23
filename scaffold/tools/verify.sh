@@ -216,7 +216,7 @@ if [ -x "$FLUTTER_BIN" ]; then
   # against a suite with zero real failures. CI's own false-red, the same
   # class of bug this file's own header exists to catch, just pointed the
   # other direction. Anchoring with ^ to the reporter's own
-  # "<elapsed> +passed[ -failed]:" prefix -- structured data the reporter
+  # "<elapsed> +passed[ ~skipped][ -failed]:" prefix -- structured data the reporter
   # itself emits, never test-author-controlled text -- makes this immune to
   # what any individual test happens to be named. The reporter uses \r to
   # overwrite its own line in a real terminal; piped/captured raw those
@@ -224,7 +224,7 @@ if [ -x "$FLUTTER_BIN" ]; then
   # anchor each update correctly.
   lines=$(printf '%s' "$out" | tr '\r' '\n')
   p=$(printf '%s' "$lines" | grep -oE '^[0-9]+:[0-9]+ \+[0-9]+' | tail -1 | grep -oE '[0-9]+$')
-  f=$(printf '%s' "$lines" | grep -oE '^[0-9]+:[0-9]+ \+[0-9]+ -[0-9]+' | tail -1 | grep -oE '\-[0-9]+$' | tr -d '-')
+  f=$(printf '%s' "$lines" | grep -oE '^[0-9]+:[0-9]+ \+[0-9]+( ~[0-9]+)? -[0-9]+' | tail -1 | grep -oE '\-[0-9]+$' | tr -d '-')
   record "dart widget invariants" "${p:-0}" "${f:-0}"
   # A failed count with no name is a failure nobody can root-cause from the CI log: say WHICH
   # tests failed. The compact reporter has NO "Failing tests:" section (the old sed here matched
