@@ -39,7 +39,12 @@ class _FakeKiosk extends KioskChannel {
   @override
   Future<String> mode() async => lock;
   @override
-  Future<void> beginCallHandoff() async { handoffs++; }
+  Future<void> beginCallHandoff() async { handoffs++; log.add('handoff'); }
+  final List<String> log = [];
+  @override
+  Future<void> stop() async => log.add('stop');
+  @override
+  Future<String> start() async { log.add('start'); return lock; }
 }
 
 const _grant = CallGrant.jitsi(jwt: 'a.b.c', room: 'oroom', serverURL: 'https://192.168.1.50:8443', displayName: 'Dad');
@@ -132,6 +137,23 @@ void main() {
     final free = _FakeKiosk('none');
     await JitsiCallProvider(sdk: JitsiMeet(), kiosk: free, release: true).join(_grant, _opts);
     expect(free.handoffs, 0);
+  });
+
+  test('a call that never opens gives the pin back to the kiosk', () async {
+    platform.joinOk = false;
+    final refused = _FakeKiosk('pinned');
+    await expectLater(JitsiCallProvider(sdk: JitsiMeet(), kiosk: refused, release: true).join(_grant, _opts),
+        throwsA(isA<CallUnavailableException>()));
+    expect(refused.log, ['handoff', 'stop', 'start']);
+    platform.joinThrows = true;
+    final threw = _FakeKiosk('pinned');
+    await expectLater(JitsiCallProvider(sdk: JitsiMeet(), kiosk: threw, release: true).join(_grant, _opts),
+        throwsA(isA<CallUnavailableException>()));
+    expect(threw.log, ['handoff', 'stop', 'start']);
+    final free = _FakeKiosk('none');
+    await expectLater(JitsiCallProvider(sdk: JitsiMeet(), kiosk: free, release: true).join(_grant, _opts),
+        throwsA(isA<CallUnavailableException>()));
+    expect(free.log, isEmpty, reason: 'a device that was not pinned is not pinned by a failed call');
   });
 
   test('events: joined connects; terminated is NOT an end; readyToClose ends', () async {

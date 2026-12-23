@@ -174,31 +174,49 @@ class JitsiCallProvider implements CallProvider {
       videoMutedChanged: (muted) => _set(_state.copyWith(cameraEnabled: !muted)),
     );
 
+    final kiosk = _kioskOverride ?? KioskChannel();
+    var handedOff = false;
     try {
       // §16.2 #6 / §5.20: the SDK opens the call in its own singleTask
       // Activity, which kiosk lock-task pinning refuses to launch as a second
       // task. Hand the pin to it instead of dropping it. A no-op on a device
       // that is not kiosk-locked (the guardian side).
-      final kiosk = _kioskOverride ?? KioskChannel();
       String lockMode;
       try {
         lockMode = await kiosk.mode();
       } on MissingPluginException {
         lockMode = 'none'; // no native kiosk handler on this platform
       }
-      if (lockMode != 'none') await kiosk.beginCallHandoff();
+      if (lockMode != 'none') {
+        handedOff = true;
+        await kiosk.beginCallHandoff();
+      }
       final r = await _sdk.join(buildJitsiOptions(grant, options), listener);
       if (!r.isSuccess) {
         throw CallUnavailableException(CallUnavailableReason.unreachable, r.message);
       }
     } on CallUnavailableException {
+      if (handedOff) await _takePinBack(kiosk);
       rethrow;
     } on PlatformException catch (e) {
+      if (handedOff) await _takePinBack(kiosk);
       debugPrint('[olive.call] jitsi join did not start: ${e.code}');
       throw CallUnavailableException(CallUnavailableReason.unreachable, e.code);
     } catch (e) {
+      if (handedOff) await _takePinBack(kiosk);
       debugPrint('[olive.call] jitsi join did not start: $e');
       throw CallUnavailableException(CallUnavailableReason.unreachable, '$e');
+    }
+  }
+
+  /// The call never opened, so no call screen will close and give the pin back. [KioskChannel.stop] ends the native
+  /// handoff (or the next time the app is left would be taken for a call), then [KioskChannel.start] pins this screen again.
+  Future<void> _takePinBack(KioskChannel kiosk) async {
+    try {
+      await kiosk.stop();
+      await kiosk.start();
+    } catch (e) {
+      debugPrint('[olive.call] could not pin again after a call that did not start: $e');
     }
   }
 
