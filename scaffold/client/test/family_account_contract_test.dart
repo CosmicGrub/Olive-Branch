@@ -125,10 +125,11 @@ void main() {
         () => confirmGuardianInvite(_base, _id, 't', '4821', accessHours: 24, client: rec)));
     test('a new end for a sitter', () => check('POST', OliveApi.guardianInviteRenew,
         () => renewSitterAccess(_base, _id, 't', '4821', accessHours: 24, client: rec)));
-    test('the time a parent can pick is one the server takes, and the same default', () {
+    test('every time a parent can pick is one the server takes', () {
       final String pool = File('../packages/db/src/pool.ts').readAsStringSync();
-      expect(pool, contains('SITTER_HOURS_DEFAULT = $kSitterHoursDefault;'));
-      expect(pool, contains('SITTER_HOURS_MAX = 14 * 24;'));
+      // The app always sends its choice; the server's own default (its maximum) is only for a caller that sends none.
+      expect(pool, contains('SITTER_ACCESS_DAYS = 14;'));
+      expect(pool, contains('SITTER_HOURS_MAX = SITTER_ACCESS_DAYS * 24;'));
       expect(kSitterTimes.keys.every((int h) => h >= 1 && h <= 14 * 24), isTrue);
       expect(kSitterTimes, contains(kSitterHoursDefault));
     });
