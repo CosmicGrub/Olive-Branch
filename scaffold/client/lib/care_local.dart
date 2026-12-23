@@ -265,6 +265,8 @@ MedState medState(CareMedication m, DateTime now) {
     if (last != null && now.difference(last.at) < slot.difference(before) ~/ 2) {
       slot = before;
       dose = last;
+    } else if ((last == null || last.at.toLocal().isBefore(before.subtract(careEarlyGrace))) && now.difference(before) < careDueWindow) {
+      slot = before; // nobody gave the slot before: it stays due right up to this one's own time
     }
   }
   DateTime? next;

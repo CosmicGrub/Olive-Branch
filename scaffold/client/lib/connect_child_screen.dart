@@ -284,8 +284,15 @@ class _ConnectChildScreenState extends State<ConnectChildScreen> {
         case WindowState.declined:
           _stage = _Stage.intro;
         case WindowState.closed:
-          // A window closes right after it hands the credential over: only THEN is it connected.
-          _stage = (_stage == _Stage.sending) ? _Stage.done : _Stage.intro;
+          // Connected only if the window really handed the credential over; it can also run out while sending.
+          if (w.handedOver) {
+            _stage = _Stage.done;
+          } else {
+            if (_stage == _Stage.sending) {
+              _message = "This window closed before ${widget.childName}'s device answered. It is not connected. You can try again.";
+            }
+            _stage = _Stage.intro;
+          }
         case WindowState.open:
           _stage = _Stage.waiting;
       }

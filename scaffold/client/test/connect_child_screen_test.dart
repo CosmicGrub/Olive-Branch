@@ -163,6 +163,38 @@ void main() {
     await _settle(t);
   });
 
+  testWidgets('adult screen: a window that runs out before the device collected its credential is not called connected', (t) async {
+    final LocalPinService pin = LocalPinService(MemoryLocalPinRepository(), iterations: 1);
+    await t.runAsync(() => pin.setPin('4829'));
+    late AdultWindow opened;
+    await t.pumpWidget(MaterialApp(
+        home: ConnectChildScreen(
+      pin: pin, deviceKeys: MemoryDeviceKeyRepository(), kids: MemoryPairedKidsRepository(), adultName: 'Mom', childName: 'Ivy',
+      makeUnlockVerifier: _cheap, localAddress: () async => null,
+      startHost: (AdultWindow w) async {
+        opened = w;
+        return _FakeHost();
+      },
+    )));
+    await t.enterText(find.byKey(const Key('connectPinField')), '4829');
+    await _act(t, () => t.tap(find.byKey(const Key('connectOpen'))));
+    final DeviceKey ck = await t.runAsync(() => DeviceKey.loadOrCreate(MemoryDeviceKeyRepository())) as DeviceKey;
+    unawaited(ChildPairingClient(
+            childKey: ck, transport: LoopbackPairingTransport(opened), deviceName: 'Tablet', pollEvery: const Duration(milliseconds: 20))
+        .pair(sid: opened.sid, password: '4829'));
+    await _settle(t);
+    await t.tap(find.byKey(Key('connectMatch_${opened.matchChoices!.correct}')));
+    await t.pump();
+    await t.runAsync(() async {
+      await opened.approve();
+      opened.close(); // its ten minutes ended before the tablet asked again
+    });
+    await t.pump();
+    expect(find.byKey(const Key('connectDone')), findsNothing);
+    expect(find.textContaining('It is not connected'), findsOneWidget);
+    await _settle(t); // the tablet's last ask finds the window gone
+  });
+
   testWidgets('child screen: only a card until the grown-up taps; no keypad, digits or error words', (t) async {
     await t.pumpWidget(MaterialApp(
         home: ChildConnectScreen(deviceKeys: MemoryDeviceKeyRepository(), onPaired: (_) async {}, finderFactory: _FakeFinder.new)));

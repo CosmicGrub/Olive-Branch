@@ -62,8 +62,8 @@ ok(sec && sec.length === 64, 'a 32-byte hex JWT secret was generated');
 ok(/^AUTH_TYPE=jwt$/m.test(envAfter) && /^ENABLE_AUTH=1$/m.test(envAfter) && /^ENABLE_GUESTS=0$/m.test(envAfter), 'jwt auth on, guests off');
 ok(/^JWT_ACCEPTED_AUDIENCES=jitsi$/m.test(envAfter) && /^JWT_ACCEPTED_ISSUERS=olive-calls$/m.test(envAfter), 'issuer and audience pinned');
 // The last line wins in a compose .env, so read it the way compose does.
-const last = (txt, k) => (txt.match(new RegExp(`^${k}=.*$`, 'gm')) || ['=']).pop().split('=')[1];
-const roles = (txt) => ['XMPP_MUC_MODULES', 'JICOFO_ENABLE_AUTH', 'ENABLE_AUTO_OWNER'].map((k) => last(txt, k)).join(' ');
+const lastValue = (txt, k) => (txt.match(new RegExp(`^${k}=.*$`, 'gm')) || ['=']).pop().split('=')[1];
+const roles = (txt) => ['XMPP_MUC_MODULES', 'JICOFO_ENABLE_AUTH', 'ENABLE_AUTO_OWNER'].map((k) => lastValue(txt, k)).join(' ');
 ok(roles(envAfter) === 'token_affiliation 0 0', `the token decides who moderates, Jicofo promotes nobody (got "${roles(envAfter)}")`);
 ok(/^XMPP_MUC_MODULES=token_affiliation$/m.test(envAfter) && /^ENABLE_AUTO_OWNER=0$/m.test(envAfter), 'moderator rights follow the token: affiliation module on, first-joiner owner off');
 ok(!r.stdout.includes(sec) && !r.stderr.includes(sec), 'the secret is never printed');
@@ -80,16 +80,6 @@ ok(readFileSync(join(stackDir, '.env'), 'utf8').match(/^JWT_APP_SECRET=/gm).leng
 ok(readFileSync(join(stackDir, '.env'), 'utf8').includes(`JWT_APP_SECRET=${sec}`), 'the secret is not rotated');
 ok(readFileSync(join(stackDir, '.env'), 'utf8') === envAfter, 'a second run changes nothing in .env');
 
-// ---- a stack that got its JWT block before the moderator rule existed --------------------------
-const oldStack = `${baseEnv}XMPP_MUC_MODULES=my_module\nENABLE_AUTH=1\nAUTH_TYPE=jwt\nENABLE_GUESTS=0\nJWT_APP_ID=olive-calls\nJWT_APP_SECRET=${sec}\n`;
-writeFileSync(join(stackDir, '.env'), oldStack);
-r = run('calls-on.sh', ['--timeout', '3'], { FAKE_RUNNING: '1', FAKE_RUNNING_ANY: '1' });
-ok(r.status === 2 && /--recreate/.test(r.stderr) && readFileSync(join(stackDir, '.env'), 'utf8') === oldStack, 'running without the moderator rule: refused, .env untouched');
-r = run('calls-on.sh', ['--timeout', '3', '--recreate'], { FAKE_RUNNING: '1', FAKE_RUNNING_ANY: '1' });
-const upgraded = readFileSync(join(stackDir, '.env'), 'utf8');
-ok(r.status === 0 && roles(upgraded) === 'my_module,token_affiliation 0 0', `--recreate adds the rule and keeps the owner's own modules (got "${roles(upgraded)}")`);
-ok(upgraded.match(/^JWT_APP_SECRET=/gm).length === 1 && upgraded.includes(`JWT_APP_SECRET=${sec}`), '... without touching the secret');
-
 ok(readFileSync(join(stackDir, '.env'), 'utf8').match(/^XMPP_MUC_MODULES=/gm).length === 1, 'the moderator block is added exactly once');
 
 // ---- a stack set up before the moderator block existed: JWT on, first joiner still owns the room
@@ -105,6 +95,18 @@ const last = (k) => (upgraded.match(new RegExp(`^${k}=.*$`, 'gm')) || []).pop();
 ok(r.status === 0 && last('XMPP_MUC_MODULES') === 'XMPP_MUC_MODULES=muc_census,token_affiliation', '--recreate adds the module and keeps the ones already listed');
 ok(last('ENABLE_AUTO_OWNER') === 'ENABLE_AUTO_OWNER=0', '--recreate turns the first-joiner owner off');
 ok(last('JWT_APP_SECRET') === `JWT_APP_SECRET=${sec}`, '... without rotating the secret');
+
+// ---- a stack that got its JWT block before the moderator rule existed --------------------------
+{
+  const oldStack = `${baseEnv}XMPP_MUC_MODULES=my_module\nENABLE_AUTH=1\nAUTH_TYPE=jwt\nENABLE_GUESTS=0\nJWT_APP_ID=olive-calls\nJWT_APP_SECRET=${sec}\n`;
+  writeFileSync(join(stackDir, '.env'), oldStack);
+  r = run('calls-on.sh', ['--timeout', '3'], { FAKE_RUNNING: '1', FAKE_RUNNING_ANY: '1' });
+  ok(r.status === 2 && /--recreate/.test(r.stderr) && readFileSync(join(stackDir, '.env'), 'utf8') === oldStack, 'running without the moderator rule: refused, .env untouched');
+  r = run('calls-on.sh', ['--timeout', '3', '--recreate'], { FAKE_RUNNING: '1', FAKE_RUNNING_ANY: '1' });
+  const upgraded = readFileSync(join(stackDir, '.env'), 'utf8');
+  ok(r.status === 0 && roles(upgraded) === 'my_module,token_affiliation 0 0', `--recreate adds the rule and keeps the owner's own modules (got "${roles(upgraded)}")`);
+  ok(upgraded.match(/^JWT_APP_SECRET=/gm).length === 1 && upgraded.includes(`JWT_APP_SECRET=${sec}`), '... without touching the secret');
+}
 
 // ---- refusals ---------------------------------------------------------------------------------
 writeFileSync(join(stackDir, '.env'), baseEnv);

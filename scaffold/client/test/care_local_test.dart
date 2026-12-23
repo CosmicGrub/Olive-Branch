@@ -177,6 +177,18 @@ void main() {
       expect(medState(early, DateTime(2026, 11, 13, 8, 5)).given, isTrue);
     });
 
+    test('medState: a missed slot stays due inside the next one\'s early half hour, and one late dose settles both', () {
+      const CareMedication missed = CareMedication(id: 'a', name: 'A', slots: <String>['08:00', '12:00']);
+      final MedState st = medState(missed, DateTime(2026, 11, 13, 11, 40));
+      expect(st.slot, DateTime(2026, 11, 13, 8));
+      expect(st.due, isTrue);
+      final CareMedication late = CareMedication(id: 'a', name: 'A', slots: missed.slots, doses: <CareDose>[
+        CareDose(at: DateTime(2026, 11, 13, 11, 40).toUtc(), byId: 'mom', byName: 'Mom'),
+      ]);
+      expect(medState(late, DateTime(2026, 11, 13, 11, 45)).given, isTrue);
+      expect(medState(late, DateTime(2026, 11, 13, 12, 5)).given, isTrue, reason: 'never two doses minutes apart');
+    });
+
     test('round trip through JSON keeps the dose log and the remembered names', () async {
       final Clock c = Clock(DateTime(2026, 11, 13, 8, 10));
       final CareService s = svc(c);
