@@ -59,6 +59,26 @@ void main() {
       final shape = f.shape!.resolve({})! as RoundedRectangleBorder;
       expect((shape.borderRadius as BorderRadius).topLeft.x, 15);
     });
+    test('a filled button wears its focus ring outside the fill, on the surrounding surface', () {
+      final side = buildThemeData(defaultAppTheme).filledButtonTheme.style!.side!.resolve({WidgetState.focused})!;
+      expect(side.width, 3);
+      expect(side.strokeInset, lessThanOrEqualTo(-1.99), reason: 'a 2px gap, so nothing is painted on the fill');
+      expect(side.strokeOutset, closeTo(5, 0.01));
+    });
+    test('a disabled switch, checkbox or radio keeps the disabled look', () {
+      final t = buildThemeData(defaultAppTheme);
+      for (final on in [<WidgetState>{}, {WidgetState.selected}]) {
+        final off = {...on, WidgetState.disabled};
+        for (final p in [
+          t.switchTheme.trackColor, t.switchTheme.thumbColor, t.switchTheme.trackOutlineColor,
+          t.checkboxTheme.fillColor, t.checkboxTheme.checkColor, t.radioTheme.fillColor,
+        ]) {
+          expect(p!.resolve(off), isNull);
+          expect(p.resolve(on), isNotNull);
+        }
+        expect((t.checkboxTheme.side! as WidgetStateBorderSide).resolve(off), isNull);
+      }
+    });
     test('sheets and dialogs use the sheet radius', () {
       final sheet = d.bottomSheetTheme.shape! as RoundedRectangleBorder;
       expect((sheet.borderRadius as BorderRadius).topLeft.x, AppRadius.sheet);

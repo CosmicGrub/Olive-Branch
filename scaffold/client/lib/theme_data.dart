@@ -124,6 +124,13 @@ ThemeData buildThemeData(AppTheme theme) {
   // The prototype's focus ring: 3px, in the focus role. Keyboard / switch-access focus only.
   WidgetStateProperty<BorderSide?> ring(BorderSide rest) => WidgetStateProperty.resolveWith(
       (states) => states.contains(WidgetState.focused) ? focusSide : rest);
+  // On a filled button the ring sits 2px outside, on the surrounding surface: drawn over the fill it all but vanishes.
+  final outerFocus = focusSide.copyWith(strokeAlign: BorderSide.strokeAlignOutside + 2 * 2 / focusSide.width);
+  final outerRing = WidgetStateProperty.resolveWith<BorderSide?>(
+      (states) => states.contains(WidgetState.focused) ? outerFocus : BorderSide.none);
+  // A control that cannot respond keeps Material's own disabled look (null = the default).
+  WidgetStateProperty<Color?> enabled(Color Function(Set<WidgetState>) pick) =>
+      WidgetStateProperty.resolveWith((st) => st.contains(WidgetState.disabled) ? null : pick(st));
 
   return ThemeData(
     useMaterial3: true,
@@ -142,11 +149,11 @@ ThemeData buildThemeData(AppTheme theme) {
       elevation: 0, scrolledUnderElevation: 0, centerTitle: false, titleTextStyle: text.titleLarge),
     filledButtonTheme: FilledButtonThemeData(style: FilledButton.styleFrom(
       minimumSize: Size(64, controlH), shape: shape(field), textStyle: text.labelLarge,
-      padding: const EdgeInsets.symmetric(horizontal: 18)).copyWith(side: ring(BorderSide.none))),
+      padding: const EdgeInsets.symmetric(horizontal: 18)).copyWith(side: outerRing)),
     elevatedButtonTheme: ElevatedButtonThemeData(style: ElevatedButton.styleFrom(
       minimumSize: Size(64, controlH), shape: shape(field), textStyle: text.labelLarge,
       elevation: 0, backgroundColor: s.primaryContainer, foregroundColor: s.onPrimaryContainer)
-        .copyWith(side: ring(BorderSide.none))),
+        .copyWith(side: outerRing)),
     outlinedButtonTheme: OutlinedButtonThemeData(style: OutlinedButton.styleFrom(
       minimumSize: Size(64, controlH), shape: shape(field), textStyle: text.labelLarge,
       foregroundColor: s.onSurface).copyWith(side: ring(BorderSide(color: s.outline, width: ghostW)))),
@@ -188,18 +195,19 @@ ThemeData buildThemeData(AppTheme theme) {
     segmentedButtonTheme: SegmentedButtonThemeData(style: ButtonStyle(
       shape: WidgetStatePropertyAll(shape(AppRadius.md)))),
     switchTheme: SwitchThemeData(
-      trackColor: WidgetStateProperty.resolveWith((st) => st.contains(WidgetState.selected) ? s.primary : tokens.track),
-      thumbColor: WidgetStateProperty.resolveWith((st) => st.contains(WidgetState.selected) ? s.onPrimary : s.surfaceContainerLowest),
-      trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent)),
+      trackColor: enabled((st) => st.contains(WidgetState.selected) ? s.primary : tokens.track),
+      thumbColor: enabled((st) => st.contains(WidgetState.selected) ? s.onPrimary : s.surfaceContainerLowest),
+      trackOutlineColor: enabled((_) => Colors.transparent)),
     checkboxTheme: CheckboxThemeData(
       shape: shape(comp['checkbox']!['radius']!),
-      side: WidgetStateBorderSide.resolveWith((st) => st.contains(WidgetState.selected)
+      side: WidgetStateBorderSide.resolveWith((st) => st.contains(WidgetState.disabled) ? null
+          : st.contains(WidgetState.selected)
           ? BorderSide(color: s.primary, width: comp['checkbox']!['borderWidth']!)
           : BorderSide(color: s.outline, width: comp['checkbox']!['borderWidth']!)),
-      fillColor: WidgetStateProperty.resolveWith((st) => st.contains(WidgetState.selected) ? s.primary : s.surfaceContainerLowest),
-      checkColor: WidgetStatePropertyAll(s.onPrimary)),
+      fillColor: enabled((st) => st.contains(WidgetState.selected) ? s.primary : s.surfaceContainerLowest),
+      checkColor: enabled((_) => s.onPrimary)),
     radioTheme: RadioThemeData(
-      fillColor: WidgetStateProperty.resolveWith((st) => st.contains(WidgetState.selected) ? s.primary : s.outline)),
+      fillColor: enabled((st) => st.contains(WidgetState.selected) ? s.primary : s.outline)),
     sliderTheme: SliderThemeData(
       trackHeight: comp['sliderTrack']!['height']!, activeTrackColor: s.primary,
       inactiveTrackColor: s.surfaceContainerHigh, thumbColor: s.primary, overlayColor: tokens.focus.withValues(alpha: 0.16)),
