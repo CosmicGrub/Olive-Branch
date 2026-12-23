@@ -24,6 +24,8 @@ Both scripts address only the Jitsi compose project (`-p jitsi-docker`). They ne
 
 The first `calls-on.sh` adds JWT authentication to the stack's `.env` (guests off). If the stack is already running without it, the script refuses and asks for `--recreate`, because applying it restarts the Jitsi containers; run that when no call is in progress. The generated secret is never printed and is never rotated by the script.
 
+It also makes the token decide who moderates (adults do, the child and an observer do not): Prosody loads `token_affiliation`, and Jicofo's own authentication and auto-owner are off, because either would make the child an owner. A stack set up before this rule needs one `./calls-on.sh --recreate`. This is checked against the upstream source and a fake Docker, not yet on a live call: after the first call, confirm the child's device shows no moderator controls.
+
 ## What the Olive server needs
 
 After `./calls-on.sh --server-env`, copy the lines in `.jitsi-docker/olive-server.env` into `scaffold/.env`:

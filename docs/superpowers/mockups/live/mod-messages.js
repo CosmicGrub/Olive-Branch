@@ -145,7 +145,7 @@ function failIntent(it,at,why){it.state="failed";it.failT=at;it.failWhy=why;it.l
 function attempt(it,at){
   it.attempts++;it.lease={owner:"worker-1",until:at+2*MS.min};
   logI(it,"Try "+it.attempts+": claimed it, sent a quiet notification with no content",at);
-  var pushOk=pushToKid(at),kidOn=online("k");
+  var pushOk=pushToKid(at),kidOn=online("k")&&S().dev.k.paired&&S().dev.k.sessionOk; /* only a connected tablet can confirm */
   if(it.rule.type==="wake"){it.state="delivering";it.lease=null;it.nextAt=0;it.gate="open";it.pushAcceptedT=at;
     logI(it,"Waiting for her to open her tablet after she wakes",at);return;}
   if(pushOk){it.pushAcceptedT=at;}

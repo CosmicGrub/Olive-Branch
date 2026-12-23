@@ -94,14 +94,18 @@ function renderRoadmap(){
 
 function openDetail(id){
  var s=K.byId(id),m=OB.meta[id];if(!s)return;G.open=id;
+ var fresh=$("#detail").hidden,held=!fresh&&document.activeElement&&document.activeElement.dataset?document.activeElement.dataset.a:null;
  var sc=Math.min(1,(Math.min(innerWidth,1100)-(innerWidth<860?80:36+300+22+44))/314);
  var who=(m.for||[]).map(function(k){return MAKEUPS[k];}).concat((m.needs||[]).map(function(k){return NEEDS[k];}));
  $("#detail").innerHTML='<div class="sheet0"><header><div><div class="eyebrow">Suite '+m.suite+' · '+SUITES[m.suite].n+'</div><h2>'+E(s.title)+'</h2></div><div class="grp"><button class="btn0" data-a="ann" aria-pressed="'+K.annotate+'">Notes</button><button class="btn0" data-a="close">Close</button></div></header>'+
   '<div class="dgrid"><div class="dstage">'+K.frame(s,"phone",sc)+'</div><div class="det"><p style="margin:0;font-size:1.02rem">'+E(m.desc)+'</p>'+(s.notes.length?'<h4>On the screen</h4><ol class="notes" style="padding:0;margin:0">'+s.notes.map(function(n){return '<li style="list-style:none;display:grid;grid-template-columns:24px 1fr;gap:8px;margin:6px 0"><span class="nb">'+n[0]+'</span><span>'+E(n[1])+'</span></li>';}).join("")+'</ol>':"")+
   '<h4>What it does</h4><ul>'+(m.funcs||[]).map(function(f){return '<li>'+E(f)+'</li>';}).join("")+'</ul><h4>Who it helps</h4><div>'+(m.all?'<span class="tag2">Every family</span>':who.map(function(w){return '<span class="tag2">'+E(w)+'</span>';}).join(""))+'</div><h4>Builds on</h4><p style="margin:0">'+E(m.builds)+'</p><h4>Rules it keeps</h4><p style="margin:0">'+E(m.rails)+'</p><h4>Size</h4><p style="margin:0">'+eff(m.effort)+'</p><h4>Still open</h4><p style="margin:0;color:var(--warn)">'+E(m.open)+'</p></div></div></div>';
  $("#detail").hidden=false;$("#detail").scrollTop=0;document.body.style.overflow="hidden";
+ /* The page behind is out of reach while this is open, and the keyboard starts inside it. */
+ behind(true);var b=$('#detail [data-a="'+(held==="ann"?"ann":"close")+'"]');if(b)b.focus();
 }
-function closeDetail(){$("#detail").hidden=true;document.body.style.overflow="";G.open=null;}
+function behind(off){var d=$("#detail");[].forEach.call(d.parentNode.children,function(n){if(n!==d)n.inert=off;});}
+function closeDetail(){var id=G.open;$("#detail").hidden=true;document.body.style.overflow="";G.open=null;behind(false);var c=[].filter.call(document.querySelectorAll('[data-a="open"]'),function(n){return n.dataset.v===id;})[0];if(c)c.focus();}
 function all(){renderBar();({umbrella:renderUmbrella,ages:function(){OBX.renderAges(G);},family:function(){OBX.renderFamily(G);},compass:renderCompass,suites:renderSuites,bold:renderBold,roadmap:renderRoadmap})[G.tab]();if(G.open&&!$("#detail").hidden)openDetail(G.open);}
 document.addEventListener("click",function(e){
  var el=e.target.closest("[data-a]");if(!el)return;var a=el.dataset.a,v=el.dataset.v;

@@ -124,7 +124,7 @@ export function clientIp(req, env = process.env) {
  * cannot attribute a wrong guess to: a typed 6-digit device-pairing code
  * matches no row at all, so there is no per-code or per-account counter to
  * lock. This counts every miss across ALL callers; once `limit` misses land in
- * the current `windowMs`, `check()` reports blocked until the window rolls over
+ * the current `windowMs`, `take()` reports blocked until the window rolls over
  * and the redeem route answers 429 for everyone.
  *
  * The trade, stated plainly: an attacker who burns the budget can make a real
@@ -150,6 +150,17 @@ export class MissBudget {
       retryAfterSec: Math.max(1, Math.ceil((this.windowStart + this.windowMs - t) / 1000)) };
   }
   hit() { this._roll(); this.misses += 1; }
+  /**
+   * check() + hit() in one step, BEFORE the lookup: requests that are still waiting for the database count too,
+   * so a parallel burst cannot all pass one check. Call refund() when the attempt turns out not to be a miss.
+   */
+  take() {
+    const seen = this.check();
+    if (seen.blocked) return { ...seen, refund() {} };
+    this.misses += 1;
+    const window = this.windowStart;
+    return { ...seen, refund: () => { if (this.windowStart === window && this.misses > 0) this.misses -= 1; } };
+  }
 }
 
 /** MissBudget for device-pairing redeem. Env: PAIRING_MISS_BUDGET_PER_MIN. */

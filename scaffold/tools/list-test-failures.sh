@@ -7,7 +7,8 @@
 #  "Failing tests:" -- a section the compact reporter NEVER emits. The sed
 #  matched nothing, so a red CI run said "2 failed" and named neither, which
 #  nobody can root-cause from a log. What the reporter really prints is one
-#  progress line per state change, each prefixed "<mm:ss> +<passed> -<failed>:",
+#  progress line per state change, each prefixed "<mm:ss> +<passed> -<failed>:"
+#  ("+<passed> ~<skipped> -<failed>:" once a test was skipped),
 #  and a failing test's line ends in " [E]":
 #
 #      00:04 +1 -1: grp this one fails -2 odd name [E]
@@ -39,7 +40,7 @@ fi
 lines=$(printf '%s' "$src" | tr '\r' '\n')
 
 names=$(printf '%s\n' "$lines" \
-  | sed -n -E 's/^[0-9]+:[0-9]+ \+[0-9]+ -[0-9]+: (.*[^ ]) +\[E\] *$/\1/p' \
+  | sed -n -E 's/^[0-9]+:[0-9]+ \+[0-9]+( ~[0-9]+)? -[0-9]+: (.*[^ ]) +\[E\] *$/\2/p' \
   | awk '!seen[$0]++')
 
 if [ -n "$names" ]; then
@@ -48,8 +49,8 @@ if [ -n "$names" ]; then
 fi
 
 # No named failure. Is the reporter's final counter still showing failures?
-last=$(printf '%s\n' "$lines" | grep -E '^[0-9]+:[0-9]+ \+[0-9]+( -[0-9]+)?:' | tail -1)
-if printf '%s' "$last" | grep -qE '^[0-9]+:[0-9]+ \+[0-9]+ -[1-9][0-9]*:'; then
+last=$(printf '%s\n' "$lines" | grep -E '^[0-9]+:[0-9]+ \+[0-9]+( ~[0-9]+)?( -[0-9]+)?:' | tail -1)
+if printf '%s' "$last" | grep -qE '^[0-9]+:[0-9]+ \+[0-9]+( ~[0-9]+)? -[1-9][0-9]*:'; then
   exit 3
 fi
 exit 0

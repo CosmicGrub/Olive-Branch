@@ -276,7 +276,9 @@ function buildDev(dev){
   if(u.toast)ov+=K.toast(u.toast.text,{ic:u.toast.ic,tone:u.toast.tone});
   var key=c.screenId+"|"+dev;
   var pal=S.ui.palette;if(dev==="k"&&S.ui.childColour!==false&&S.family.child.color&&K.SEEDS&&K.SEEDS[S.family.child.color])pal=S.family.child.color;if(dev==="k"&&S.dev.k.draft&&S.dev.k.draft.color&&!S.dev.k.paired&&K.SEEDS&&K.SEEDS[S.dev.k.draft.color])pal=S.dev.k.draft.color;
-  var theme=K.theme?K.theme(pal,S.ui.mode):"";
+  /* What a grown-up published for her app ("How her app looks") wins on her tablet. */
+  var ga=(dev==="k"&&S.kid&&S.kid.ga)||{},gu=ga.updated||{};if(gu.palette&&K.SEEDS&&K.SEEDS[ga.palette])pal=ga.palette;
+  var theme=K.theme?K.theme(pal,(gu.mode&&ga.mode)||S.ui.mode):"";
   return {html:'<div class="ob '+(dev==="k"?"child":"guardian")+" f-"+c.form+'" data-dev="'+dev+'" data-screen="'+esc(c.screenId)+'" style="'+theme+'">'+sb+inner+ov+'</div>',key:key,hadSheet:!!u.sheet};
 }
 function renderDev(dev){

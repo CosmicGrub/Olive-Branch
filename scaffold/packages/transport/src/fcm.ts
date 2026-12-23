@@ -32,8 +32,22 @@ export interface FetchResponseLike {
   text(): Promise<string>;
 }
 export type FetchLike = (url: string, init: {
-  method: string; headers: Record<string, string>; body: string;
+  method: string; headers: Record<string, string>; body: string; signal?: AbortSignal;
 }) => Promise<FetchResponseLike>;
+
+/** Longest one request to Google may take, connection and body together. Node's fetch has no deadline of its
+ * own, and the delivery worker waits for its pushes: a provider that never answers must not hold it. */
+export const FCM_TIMEOUT_MS = 10_000;
+
+async function withDeadline<T>(what: string, ms: number, run: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const signal = AbortSignal.timeout(ms);
+  try {
+    return await run(signal);
+  } catch (e: any) {
+    if (!signal.aborted || String(e?.code).startsWith('fcm_')) throw e;
+    throw fcmError('fcm_timeout', `${what} did not finish within ${ms} ms`);
+  }
+}
 
 const b64url = (buf: Buffer) => buf.toString('base64url');
 
@@ -180,7 +194,7 @@ async function safeText(res: FetchResponseLike): Promise<string> {
  * no invented signing scheme.
  */
 async function mintAccessToken(
-  sa: FcmServiceAccount, fetchImpl: FetchLike, nowMs: number,
+  sa: FcmServiceAccount, fetchImpl: FetchLike, nowMs: number, timeoutMs: number,
 ): Promise<string> {
   const cacheKey = sa.client_email + '|' + sa.project_id;
   // 60s safety margin before Google's own expiry — never send a token that
@@ -198,7 +212,8 @@ async function mintAccessToken(
     return inFlightMint.promise;
   }
 
-  const promise = doMintAccessToken(sa, fetchImpl, nowMs, cacheKey);
+  const promise = withDeadline('FCM OAuth token request', timeoutMs,
+    (signal) => doMintAccessToken(sa, fetchImpl, nowMs, cacheKey, signal));
   inFlightMint = { key: cacheKey, promise };
   try {
     return await promise;
@@ -215,7 +230,7 @@ async function mintAccessToken(
  * what lets a second concurrent caller find and join it instead of starting
  * its own. */
 async function doMintAccessToken(
-  sa: FcmServiceAccount, fetchImpl: FetchLike, nowMs: number, cacheKey: string,
+  sa: FcmServiceAccount, fetchImpl: FetchLike, nowMs: number, cacheKey: string, signal: AbortSignal,
 ): Promise<string> {
   const tokenUri = sa.token_uri ?? GOOGLE_TOKEN_URI;
   const iat = Math.floor(nowMs / 1000);
@@ -244,6 +259,7 @@ async function doMintAccessToken(
       grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
       assertion,
     }).toString(),
+    signal,
   });
   if (!res.ok) {
     throw fcmError('fcm_oauth_failed',
@@ -298,7 +314,7 @@ export interface FcmSendOk { ok: true; name: string }
 /**
  * Sends one push via FCM v1. THROWS on any failure — config errors
  * (fcm_config_missing / fcm_config_invalid), OAuth errors (fcm_oauth_failed),
- * and API-level send errors (fcm_send_failed) alike, all as
+ * a provider that does not answer in time (fcm_timeout), and API-level send errors (fcm_send_failed) alike, all as
  * `Error & { code: string }` so a caller (packages/transport/src/notify.ts)
  * can catch per-device without one device's failure aborting the rest.
  *
@@ -308,7 +324,7 @@ export interface FcmSendOk { ok: true; name: string }
  */
 export async function sendFcm(
   payload: PushPayload,
-  opts: { fetchImpl?: FetchLike; now?: number } = {},
+  opts: { fetchImpl?: FetchLike; now?: number; timeoutMs?: number } = {},
 ): Promise<FcmSendOk> {
   const fetchImpl = opts.fetchImpl ?? (globalThis.fetch as unknown as FetchLike | undefined);
   if (!fetchImpl) {
@@ -316,13 +332,20 @@ export async function sendFcm(
   }
   const now = opts.now ?? Date.now();
   const sa = readServiceAccount();
-  const accessToken = await mintAccessToken(sa, fetchImpl, now);
+  const timeoutMs = opts.timeoutMs ?? FCM_TIMEOUT_MS;
+  const accessToken = await mintAccessToken(sa, fetchImpl, now, timeoutMs);
+  return withDeadline('FCM send', timeoutMs, (signal) => postMessage(payload, sa, accessToken, fetchImpl, signal));
+}
 
+async function postMessage(
+  payload: PushPayload, sa: FcmServiceAccount, accessToken: string, fetchImpl: FetchLike, signal: AbortSignal,
+): Promise<FcmSendOk> {
   const url = `${fcmApiBase()}/v1/projects/${encodeURIComponent(sa.project_id)}/messages:send`;
   const res = await fetchImpl(url, {
     method: 'POST',
     headers: { authorization: `Bearer ${accessToken}`, 'content-type': 'application/json' },
     body: JSON.stringify(toFcmRequestBody(payload)),
+    signal,
   });
   if (!res.ok) {
     let reason = 'UNKNOWN';

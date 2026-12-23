@@ -38,7 +38,10 @@ export function resolveCallConfig(env = process.env) {
   let secret = null, appId = null, serverURL = null;
   if (env.JITSI_APP_SECRET) {
     try {
-      secret = parseHexSecret(env.JITSI_APP_SECRET, 'JITSI_APP_SECRET');
+      parseHexSecret(env.JITSI_APP_SECRET, 'JITSI_APP_SECRET'); // format and length only
+      // The key is the configured TEXT, not the bytes it decodes to: Prosody checks the signature with
+      // JWT_APP_SECRET exactly as written, and calls-on.sh gives both sides the same line.
+      secret = env.JITSI_APP_SECRET;
       if (!relaxed && looksLikePlaceholder(env.JITSI_APP_SECRET)) {
         throw new Error('JITSI_APP_SECRET looks like a placeholder; generate one with openssl rand -hex 32');
       }

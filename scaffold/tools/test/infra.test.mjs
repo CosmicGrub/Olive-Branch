@@ -128,6 +128,11 @@ const serviceBlock = (text, name) => {
     /PUBLIC_BASE_URL:\s*\$\{PUBLIC_BASE_URL:\?/.test(env), 'true');
   check('C2 transport', 'prod `server` pins TRUST_PROXY to the literal "1"', /^\s*TRUST_PROXY:\s*"1"/m.test(env), 'true');
   check('C2 transport', 'TRUST_PROXY_HOPS defaults to 1 and is operator-settable', /TRUST_PROXY_HOPS:\s*\$\{TRUST_PROXY_HOPS:-1\}/.test(env), 'true');
+  for (const name of ['DB_POOL_MAX', 'SHUTDOWN_DEADLINE_MS', 'MAX_UNAUTH_BODY_BYTES', 'AUTH_RATE_IP_CAPACITY',
+    'AUTH_RATE_ID_CAPACITY', 'READYZ_DRAIN_MS', 'READYZ_CACHE_MS']) {
+    check('C2 transport', `${name}, offered in .env.prod.example, reaches the server`,
+      new RegExp(`^\\s*${name}:\\s*\\$\\{${name}:-\\}`, 'm').test(env) && new RegExp(`^#?${name}=`, 'm').test(rd(SCAFFOLD + '.env.prod.example')), 'true');
+  }
   check('C2 transport', 'ALLOW_INSECURE_TRANSPORT is the literal "0" (no .env entry can enable plain HTTP)',
     /^\s*ALLOW_INSECURE_TRANSPORT:\s*"0"/m.test(env), 'true');
   check('C2 transport', 'prod `server` still sets NODE_ENV=production (the switch the strict checks key on)',
@@ -248,6 +253,16 @@ const serviceBlock = (text, name) => {
     check('E route guard', `${file}: the guard saw real registrations (${registered}) and real skipOuterSession routes (${skipping})`,
       registered > 1 && skipping > 1, 'true');
   }
+}
+
+// ---- F · operations runbook --------------------------------------------------------
+// Compose prefers a shell variable over --env-file, so an env file sourced into the operator's own shell
+// (IMAGE_TAG=main-...) silently overrides the OLD env file during a rollback. Source it in a subshell only.
+{
+  const book = rd(SCAFFOLD + '../docs/planning/OPERATIONS-RUNBOOK.md');
+  const sourced = [...book.matchAll(/(.{0,2})set -a; \. /g)];
+  check('F runbook', 'the env file is sourced somewhere (the check sees it)', sourced.length > 0, 'true');
+  check('F runbook', 'and only ever inside a subshell', sourced.every((m) => m[1] === '( '), 'true');
 }
 
 let g = '';

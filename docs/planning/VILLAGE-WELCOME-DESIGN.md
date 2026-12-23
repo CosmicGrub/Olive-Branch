@@ -177,13 +177,13 @@ Never available to anyone at any preset (permanent, from the spec): the child's 
 | C13 Pause a carer | Yes | Yes (fixed) | No (fixed) | No (fixed) | No (fixed) | No |
 | P Which children | All (fixed) | Set | Set | Set | Set | n/a |
 | T Time box | Ongoing | Ongoing or set | Ongoing or set | Required, up to 14 days | Ongoing or set | Whenever the page is on screen |
-| Reach level (used by section 5) | Parent | Parent | Act | Act (C9 or C10 on) or Look (both off) | Look | None |
+| Reach level (used by section 5) | Parent | Parent | Act | Act (C4, C9 or C10 on) or Look (all three off) | Look | None |
 | Settle-in default | 72 h | 72 h | 24 h | none | none | none |
 
 Notes:
 
 - "Reach" has three values: **Look** (can only read), **Act** (can write, unlock a tablet, or reach the child), **Parent** (equal say). It is computed from the capabilities, not chosen: any of C4, C6, C8, C9, C10 on makes the reach Act; C11 or C12 on, or tier Parent, makes it Parent.
-- A "Visit" with C9 or C10 on is an Act-reach carer, so it needs the Act-level approvals, with a shorter request lifetime (section 5).
+- A "Visit" with C4, C9 or C10 on is an Act-reach carer, so it needs the Act-level approvals, with a shorter request lifetime (section 5).
 - The Helper page has no key. Its "capabilities" are simply the words the parent typed on the page. Nothing here changes how those pages work today.
 - Nobody except a Parent ever has C5, C6 or C11, by design: the rule that only parents shape the family's settings and money stays true however many people are welcomed.
 
@@ -251,7 +251,7 @@ The honest limit of an agreement: it holds because both parents' devices honour 
 | **Parent with limits** (new person) | Any parent | ALL existing parents | ALL of them, and the new person accepts the exact limits (4.5a) | No (floor) | Lapses | 14 days | Accept the limits | 72 h |
 | **Limits agreement** (existing parent) | Any parent | The limited parent (plus any other parents) | The limited parent's signature, and a 24 hour think-it-over | No | Lapses | 14 days | n/a | n/a |
 | **Trusted carer** (Act reach) | Any parent | ALL parents | ALL parents by default. Family may set it to ONE parent (the proposer) | Yes, by a switch with a plain warning, and only by the current rule's approvals | Lapses | 7 days | Accept | 24 h |
-| **Visit** carer with C9 or C10 (Act reach, time-boxed up to 14 days) | Any parent | ALL parents by default | As above | Yes, as above | Lapses. If the weekend arrives, no access | 3 days | Accept | none |
+| **Visit** carer with C4, C9 or C10 (Act reach, time-boxed up to 14 days) | Any parent | ALL parents by default | As above | Yes, as above | Lapses. If the weekend arrives, no access | 3 days | Accept | none |
 | **View only** carer (Look reach) | Any parent | ONE parent (the proposer) | The proposer's yes | Yes: may be raised to ALL | n/a | 7 days | Accept | none |
 | **Visit** carer, Look only | Any parent | ONE parent | The proposer's yes | Yes: may be raised to ALL | n/a | 3 days | Accept | none |
 | **Helper page** (no account) | Any parent | None | None. It grants nothing; it is a page held up on a screen | n/a | n/a | n/a | n/a | n/a |
@@ -358,7 +358,7 @@ No network is required to vote. The sequence:
 2. The proposal travels as ledger gossip when the proposer's phone next meets any family device: another parent's phone, or a tablet (tablets hold the ledger and relay entries; they cannot sign). With the server, the server relays it.
 3. The other parent sees the Welcome request the next time their phone receives the entry. Their answer is a signed approval; it travels back the same way.
 4. When every required approval is present, any parent's phone that holds them writes the activation. Any device that later receives the entries recomputes the same result (the reduce function is deterministic, FAMILY-IDENTITY 3.2). Order of arrival does not matter.
-5. Expiry is a field inside the signed proposal, as a time. Each device checks it against its own clock. An approval that arrives after expiry is ignored. Because clocks differ, a proposal is treated as lapsed only when a device's own clock is later than the expiry; two devices can briefly disagree, and the proposal is never activated by a device whose clock says it has lapsed. The only failure mode is that a welcome that should lapse stays pending a little longer in the history of a device with a slow clock; it can never become active by being late.
+5. Expiry is a field inside the signed proposal, as a time. Each device checks it against its own clock. An approval that arrives after expiry is ignored. Because clocks differ, a proposal is treated as lapsed only when a device's own clock is later than the expiry; two devices can briefly disagree, and the proposal is never activated by a device whose clock says it has lapsed. Being offline or late never activates a welcome by itself. A clock that runs slow can: a parent phone whose clock is behind may still accept a last yes, and activate the welcome, after its real expiry. That is a remaining risk, not something the design prevents (section 11, W9).
 6. A forked ledger (two parents acting offline at once) follows the identity design's rule: removals and pauses win over concurrent adds, and the fork is surfaced to every parent as one plain sentence.
 
 Honest cost, copied from the identity design because it is true here too: a co-parent who is never in the same place as anyone and has no server cannot approve anything. That is the strongest reason co-parenting is best run in server mode (FAMILY-IDENTITY 4.2.1).
@@ -464,7 +464,7 @@ This section is precise because the mockups and the build PRs will cite it.
 |---|---|---|---|---|
 | `welcome.propose` | proposalId, tier, preset id, capability list, children list, time box (from, until), label for the family builder, proposer-typed person name, candidate device key + agreement key + the fingerprint met in the PAKE, electorate (list of GIDs), required rule (ALL / ONE), expiresAt, `prev` | proposer's parent device | none | The proposer's own yes is implied by signing |
 | `welcome.vote` | proposalId, answer (`yes`, `no`, `withdraw`), `prev` | a parent device | n/a | "Ask me later" is not an entry. A `withdraw` is allowed until activation |
-| `welcome.accept` | proposalId, hash of the exact limits the person is accepting | the new person's device | n/a | The only entry a carer's device can sign. Required for Parent, Parent with limits and Carer |
+| `welcome.accept` | proposalId, hash of the exact limits the person is accepting | the new person's device | n/a | Required for Parent, Parent with limits and Carer |
 | `member.add` (activation) | proposalId, the final capability set | any parent device | the approvals that satisfy the proposal's rule | Same entry as the identity design's `guardian.add` / `device.add`, generalised (9, PR 1). Valid only if its approval set covers the proposal's electorate under its rule at the proposal's ledger position |
 | `welcome.lapse` | proposalId | none (derived) | none | Not written; every device derives it from the expiry |
 | `limits.agree` | subject GID, limit list, think-it-over until | the proposing parent | the limited parent's signature, and nothing is effective before the think-it-over time | For existing parents (4.5b) |
@@ -480,9 +480,9 @@ This section is precise because the mockups and the build PRs will cite it.
 - An activation is valid only if its approval set covers the proposal's fixed electorate under the proposal's own rule. A later change in the policy does not change an older proposal.
 - A `welcome.vote(no)` from a required voter ends the proposal at once and deterministically on every device.
 - A `pause` always wins over a concurrent `resume` or `add` (same direction as the identity design's "removals win over adds").
-- A time box and an expiry are evaluated by the verifying device's own clock; a device whose clock is wrong can only make things look later-pending, never active-when-it-should-not-be (7.4).
+- A time box and an expiry are evaluated by the verifying device's own clock; a device whose clock is behind can treat an expired carer or proposal as still valid until its own clock catches up (7.4). There is no trusted time source in a local-only family, so this is a remaining risk (W9).
 - A limit on a parent is effective only if the ledger contains the limited parent's own signature on exactly those limits.
-- A child device's key is never a valid signer for any of these. A carer's key is a valid signer only for its own `welcome.accept`.
+- A child device's key is never a valid signer for any of these. A carer's key is a valid signer only for entries about itself: its own `welcome.accept`, its own departure (`access.end` with reason `left`) and `limits.tighten` on its own access. Any entry it signs about someone else is refused.
 
 ### 10.3 What a pending person holds
 
@@ -504,7 +504,7 @@ A person who never meets a family device again after the meet is simply never ac
 | W6 | A child on an unlocked parent phone approves a welcome | The adult gate PIN on every yes | A child who knows the PIN |
 | W7 | A forged or replayed approval | Signature over proposal bytes and ledger position; expiry | None for correct crypto |
 | W8 | A carer widens their own access | A carer's key can sign only its own acceptance; loosening needs parent approvals computed at the new level | A modified client can only affect its own device |
-| W9 | A carer's expired access is still used on a wrong clock | Every verifying device uses its own clock; the carer's own phone cannot make a tablet accept them | Data already seen cannot be unseen |
+| W9 | A carer's expired access is still used on a wrong clock | Every verifying device uses its own clock; the carer's own phone cannot make a tablet accept them | A tablet or phone whose own clock is behind accepts them until it catches up. Data already seen cannot be unseen |
 | W10 | The request is used to track the other parent ("did they open it?") | No read receipts; "Ask me later" is invisible to the proposer | The proposer can see whether an answer has arrived |
 | W11 | A child learns the family's legal shape from a prompt | Child surfaces never mention any of this; restricted, paused and limited people look the same (5.27.3) | None |
 | W12 | A request for a pending person leaks the family on the network | The pending person holds no FID in the clear (the identity design's `fc` commitment); no request travels to a stranger's phone | Same as the identity design's T9 |

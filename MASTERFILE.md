@@ -2447,7 +2447,8 @@ append-only.
 **Certified export (S-D13).** The bundle is v2 and self-describing: a roster of
 id, name and role; the message chain with its attestation; a `faultReport`; the
 call log; the custody order history; expenses and their event history; exchange
-arrival and running-late logs; doses; care notes. `bundleHash` is SHA-256 of
+arrival and running-late logs; doses. Care notes are never in it (§12.5).
+`bundleHash` is SHA-256 of
 `canonicalJson(bundle)` (sorted keys, ECMAScript number form, `-0` as `0`,
 non-finite a hard error), which a third party reproduces from the file;
 `verifyCertifiedBundle()` checks the hash, that the fault report matches a

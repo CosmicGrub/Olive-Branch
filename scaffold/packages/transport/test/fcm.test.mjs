@@ -16,6 +16,7 @@
  * record() helper — this package's own convention, matched as found).
  */
 import { generateKeyPairSync, createVerify } from 'node:crypto';
+import { createServer } from 'node:http';
 import {
   sendFcm, toFcmRequestBody, _resetFcmTokenCacheForTests,
 } from '../src/fcm.mjs';
@@ -257,6 +258,29 @@ const MSG_PAYLOAD = {
   check('D failures', 'a real server error throws fcm_send_failed too', serverErr?.code, 'fcm_send_failed');
   check('D failures', 'a transient server error does NOT set deviceGone (token might be fine)',
     Boolean(serverErr?.deviceGone), 'false');
+}
+
+// E · a provider that accepts the connection and never answers must not hold the caller (a real socket)
+{
+  process.env.FCM_SERVICE_ACCOUNT_JSON = JSON.stringify(SERVICE_ACCOUNT);
+  const hole = createServer(() => { /* never answers */ });
+  await new Promise((r) => hole.listen(0, '127.0.0.1', r));
+  const at = `http://127.0.0.1:${hole.address().port}/`;
+  const outcome = async (fetchImpl) => {
+    _resetFcmTokenCacheForTests();
+    let to;
+    const res = await Promise.race([
+      sendFcm(MSG_PAYLOAD, { fetchImpl, now: 1, timeoutMs: 150 }).then(() => 'sent', (e) => e.code),
+      new Promise((r) => { to = setTimeout(() => r('still waiting'), 3000); }),
+    ]);
+    clearTimeout(to);
+    return res;
+  };
+  check('E deadline', 'a silent OAuth endpoint ends in fcm_timeout', await outcome((_u, init) => fetch(at, init)), 'fcm_timeout');
+  check('E deadline', 'a silent send endpoint ends in fcm_timeout', await outcome((u, init) => (u.includes('oauth2')
+    ? Promise.resolve({ ok: true, status: 200, json: async () => ({ access_token: 'tok', expires_in: 3600 }), text: async () => '' })
+    : fetch(at, init))), 'fcm_timeout');
+  hole.closeAllConnections(); hole.close();
 }
 
 delete process.env.FCM_SERVICE_ACCOUNT_JSON;

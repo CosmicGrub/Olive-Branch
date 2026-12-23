@@ -7,7 +7,8 @@
  *
  * Options
  *   --out <dir>        where the APK, SHA256SUMS and release-notes.md go (default scaffold/out/release/<version>/, git-ignored)
- *   --skip-build       reuse the APK already in --out (only to re-publish; the hash is re-checked against SHA256SUMS)
+ *   --skip-build       reuse the APK already in --out, dry run only: nothing proves which commit or settings that file was
+ *                      built from, so it is refused with --publish
  *   --base-url <url>   bake ONE public https server address into the build. Default: none (see below)
  *   --stable           publish as a normal release. Default: a GitHub PRE-RELEASE, because every cut is a debug-signed preview
  *   --prerelease       accepted for compatibility; already the default
@@ -93,11 +94,13 @@ function main() {
   const version = o.version.replace(/^v/, '');
   parseVersion(version);
   const publishing = o.publish;
+  if (publishing && o.skipBuild) die('--skip-build cannot be used with --publish: the notes would claim a commit and build settings nobody checked. Drop --skip-build.');
   console.log(`cut-release ${version}  [${publishing ? 'PUBLISH' : 'dry run'}]`);
 
   // ---- 1. git state
   console.log('\n1. git state');
-  git('fetch', 'origin', 'main', '--tags', '--quiet');
+  const fetched = git('fetch', 'origin', 'main', '--tags', '--quiet');
+  fetched.code === 0 ? ok('fetched origin/main') : bad(`git fetch failed, so origin/main and the tags below may be out of date:\n${fetched.err}`, true, publishing);
   const status = { out: treeDirt() };
   status.out === '' ? ok('working tree is clean') : bad(`working tree is not clean:\n${status.out}`, true, publishing);
   const branch = git('rev-parse', '--abbrev-ref', 'HEAD').out;

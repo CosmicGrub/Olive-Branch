@@ -16,7 +16,7 @@
 //      requests carry nothing worth waiting for);
 //   3. give in-flight requests `deadlineMs` (default 8 s, < docker's 10 s
 //      default and < the stop_grace_period docker-compose.prod.yml now sets)
-//      to finish;
+//      to finish; the stoppers share that one deadline;
 //   4. at the deadline closeAllConnections() -- whatever is left is cut;
 //   5. pool.end() EXACTLY ONCE, then resolve.
 // The handler is idempotent: a second SIGTERM/SIGINT while shutting down
@@ -47,6 +47,7 @@ export function createShutdown({
       // it is in the middle of). Those are awaited before pool.end() below so a claim is
       // never cut half-way, but only up to the deadline: a stuck pass must not hold the
       // process past the orchestrator's SIGKILL.
+      const giveUpAt = Date.now() + deadlineMs;
       const stopping = [];
       for (const stop of stopTimers) {
         try { const r = stop(); if (r && typeof r.then === 'function') stopping.push(r); }
@@ -79,7 +80,7 @@ export function createShutdown({
         let t;
         await Promise.race([
           Promise.allSettled(stopping),
-          new Promise((resolve) => { t = setTimeout(resolve, Math.max(1000, deadlineMs)); t.unref?.(); }),
+          new Promise((resolve) => { t = setTimeout(resolve, Math.max(0, giveUpAt - Date.now())); t.unref?.(); }),
         ]);
         clearTimeout(t);
       }

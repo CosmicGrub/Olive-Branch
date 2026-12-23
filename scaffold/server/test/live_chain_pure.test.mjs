@@ -15,7 +15,7 @@ import {
   newestShippedMigration, compareSchemaLevel, mediaRootWritable, checkReadiness,
 } from '../readiness.mjs';
 import { hostIntervalFromEnv, createDeliveryTick } from '../delivery_tick.mjs';
-import { DEFAULT_DELIVER_TICK_MS, MIN_DELIVER_TICK_MS } from '../../tools/scheduler.mjs';
+import { DEFAULT_DELIVER_TICK_MS, MIN_DELIVER_TICK_MS, pushDelivered, runNamedJob } from '../../tools/scheduler.mjs';
 import { createShutdown } from '../shutdown.mjs';
 import { httpsRequired } from '../transport.mjs';
 import { createReadinessCache } from '../readiness.mjs';
@@ -161,6 +161,49 @@ check('E host', 'garbage -> default', hostIntervalFromEnv({ DELIVERY_TICK_MS: 'f
   const lockedPool = { connect: async () => ({ query: async () => ({ rows: [{ locked: false }] }), release() {}, on() {}, removeListener() {} }) };
   const t3 = createDeliveryTick({ pool: lockedPool, intervalMs: 5000, log: () => {}, sweep: async () => { throw new Error('must not run'); } });
   check('E host', 'when another worker holds the lock this host skips without running the sweep', JSON.stringify(await t3.runOnce()), JSON.stringify({ locked: true }));
+
+  // The real sweep over a scripted pool: the push happens after the advisory lock is given back, so a push
+  // provider that hangs cannot stop another worker from delivering to other families.
+  const claimPool = (log, rowsClaimed) => {
+    const query = async (q) => {
+      const sql = typeof q === 'string' ? q : q.text;
+      if (/pg_try_advisory_lock/.test(sql)) { log.push('lock'); return { rows: [{ locked: true }] }; }
+      if (/pg_advisory_unlock/.test(sql)) log.push('unlock');
+      if (/claim_due_intents/.test(sql)) { log.push('claim'); return { rows: rowsClaimed }; }
+      return { rows: [] };
+    };
+    return { query, connect: async () => ({ query, release() {}, on() {}, removeListener() {} }) };
+  };
+  const due = [{ id: 'i1', child_id: 'c1' }, { id: 'i2', child_id: 'c1' }, { id: 'i3', child_id: 'c2' }];
+  const log = [];
+  const t4 = createDeliveryTick({ pool: claimPool(log, due), intervalMs: 5000, log: () => {},
+    notify: async (_p, target, input) => { log.push(`push ${target.childId}:${input.ref}`); return [{ ok: true }]; } });
+  const r4 = await t4.runOnce();
+  check('E host', 'server host: claim, release the lock, then one push per child with her newest message',
+    `${log.join(' > ')} | ${r4.delivered}/${r4.pushed}`, 'lock > claim > unlock > push c1:i2 > push c2:i3 | 3/2');
+  const log5 = [];
+  const quietLog = console.log; console.log = () => {};
+  await runNamedJob(claimPool(log5, due), 'unused', 'deliver', undefined,
+    { quiet: true, notify: async (_p, target) => { log5.push(`push ${target.childId}`); return [{ ok: true }]; } });
+  console.log = quietLog;
+  check('E host', 'the dedicated worker releases the lock before it pushes too', log5.join(' > '), 'lock > claim > unlock > push c1 > push c2');
+
+  const many = { toPush: Array.from({ length: 10 }, (_, i) => [`c${i}`, `i${i}`]) };
+  let busy = 0, peak = 0;
+  await pushDelivered(null, many, { notify: async (_p, { childId }) => {
+    peak = Math.max(peak, ++busy); await new Promise((res) => setTimeout(res, 5)); busy--;
+    if (childId === 'c0') throw new Error('boom');
+    return childId === 'c1' ? [] : childId === 'c2' ? [{ ok: false, code: 'gated_quiet_hours' }]
+      : childId === 'c3' ? [{ ok: false, code: 'fcm_unavailable' }] : [{ ok: true }];
+  } });
+  check('E push', 'every child gets exactly one outcome; a refused push is a failure, not silence; one failure stops nobody; the fan-out is bounded',
+    `${many.pushed}/${many.noDevice}/${many.silent}/${many.pushFailed} peak=${peak}`, '6/1/1/2 peak=4');
+  const hung = { toPush: [['c1', 'i1'], ['c2', 'i2'], ['c3', 'i3']] };
+  const began = Date.now();
+  await pushDelivered(null, hung, { concurrency: 2, budgetMs: 100,
+    notify: (_p, { childId }) => (childId === 'c1' ? Promise.resolve([{ ok: true }]) : new Promise(() => {})) });
+  check('E push', 'a provider that never answers costs the budget, not the worker: the rest count as failed',
+    `${hung.pushed}/${hung.pushFailed}/${Date.now() - began < 2000}`, '1/2/true');
 }
 
 // ---- F · shutdown waits for a stopper's promise (the in-flight delivery pass) ---

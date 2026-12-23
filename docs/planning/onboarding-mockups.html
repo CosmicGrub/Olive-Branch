@@ -556,6 +556,8 @@ function whatsNew(k){
  var w=k==='W2'?{l:'Compose and send',i:'msgbank',t:'Write a message and choose the day-part it goes in.',sl:'adult.tour.features',a:'home.messageBanking'}:{l:'Lost phone and recovery',i:'shield',t:'Where to go if this phone is lost. Your family is kept safe.',sl:'adult.tour.features',a:'home.more'};
  var co=coachOn?'<div class="coach" role="region"><div class="k"><span class="tag">New</span><span>Example entry, slot <code>'+w.sl+'</code>: planned, not built</span></div><div class="lbl">'+ic(w.i)+'<span>'+w.l+'</span></div><div>'+w.t+'</div><div class="acts">'+(k==='W3'?'<button class="b" type="button" data-a="back">Back</button>':'')+'<button class="b p" type="button" data-a="next">'+(k==='W2'?'Next':'Finish')+'</button><button class="b t" type="button" data-a="skip">Skip this part</button></div></div>':'';
  return sb()+appbar(true,"What's new",true)+'<div class="body'+(coachOn?' dim':'')+'" data-scroll>'+homeBody(w.a,cover)+'</div>'+co+gest();}
+/* The tablet's card, and the one on the phone that matches it. */
+var PAIRCARD=['star','sq','heart','#3a4a8a','blue'];
 function helper(n){var T={1:'On this phone, tap Open the window and type your PIN.',2:'On her tablet, tap A grown-up does this.',3:"Then tap I'm the grown-up.",4:'Tap the same picture the tablet shows here.',5:'Pick the cards that match, then say yes.'};
  return '<div class="helper" role="status"><span class="tag" style="background:var(--surface)">'+n+' of 5</span><br>'+T[n]+'</div>';}
 function pairVariant(k){
@@ -579,11 +581,11 @@ function phoneScreen(k){
  case 'x.tablet.2':return {key:k,html:phoneShell(6,helper(2)+'<div class="big-ic" style="color:var(--ink3)">'+icz('device',64)+'</div><div class="h1" style="text-align:center">The window is open</div><div class="intro" style="text-align:center">Now go to her tablet. Nothing is counting down.</div><button class="b w" type="button" data-a="back">Close the window</button>',foot('','task'))};
  case 'x.tablet.3':return {key:k,html:phoneShell(6,helper(3)+'<div class="big-ic" style="color:var(--ink3)">'+icz('device',64)+'</div><div class="h1" style="text-align:center">The window is open</div><div class="intro" style="text-align:center">Take your time.</div>',foot('','task'))};
  case 'x.tablet.4':return {key:k,html:phoneShell(6,helper(4)+'<div class="big-ic" style="color:var(--ink3)">'+icz('device',64)+'</div><div class="h1" style="text-align:center">The window is open</div><div class="intro" style="text-align:center">Take your time.</div>',foot('','task'))};
- case 'x.tablet.5a':var cards='';[['star','tri','circ'],['heart','sq','star'],['circ','heart','tri']].forEach(function(g,i){cards+='<button class="mc" type="button" data-a="pick" data-v="'+i+'" aria-pressed="'+(st.pick===i)+'" aria-label="Card '+(i+1)+': '+g.join(', ')+'"><span class="ps">'+g.map(function(x){return ic(x)}).join('')+'</span><span class="hint">Card '+(i+1)+'</span></button>';});
+ case 'x.tablet.5a':var cards='';[['star','tri','circ','#7a4a1e','brown']].concat([PAIRCARD],[['circ','heart','tri','#2f5f45','green']]).forEach(function(c,i){var g=c.slice(0,3);cards+='<button class="mc" style="background:'+c[3]+';color:#fff" type="button" data-a="pick" data-v="'+i+'" aria-pressed="'+(st.pick===i)+'" aria-label="Card '+(i+1)+': '+g.join(', ')+', '+c[4]+'"><span class="ps">'+g.map(function(x){return ic(x)}).join('')+'</span><span class="hint" style="color:inherit">Card '+(i+1)+'</span></button>';});
   return {key:k,html:phoneShell(6,helper(5)+'<div class="intro">Her device is showing three pictures and a colour. Tap the card here that has the same ones.</div><div class="match">'+cards+'</div><button class="b w" type="button" data-a="none">None of these</button>',foot(P('This one','next',st.pick<0),'task'))};
  case 'x.tablet.5b':return {key:k,html:phoneShell(6,helper(5)+'<div class="h1">Is this '+cE+'\'s device?</div><div class="fld"><label>Who is this?</label></div><div class="card"><div class="row3">'+ic('heart')+'<div><b>My child, '+cE+'</b><div class="intro" style="font-size:13px">Only you choose this. The device cannot choose for itself.</div></div></div></div><button class="b w" type="button" data-a="notmine">Not mine</button>',foot(P('Yes, connect it','next'),'task'))};
  case 'x.tablet.done':return {key:k,html:phoneShell(6,'<div class="big-ic">'+icz('check',72)+'</div><div class="h1" style="text-align:center">'+cE+'\'s tablet is connected. Well done.</div>',foot(P('Next','next'),'task'),false)};
- case 'x.rest':return {key:k,html:phoneShell(6,'<div class="big-ic">'+icz('tablet',64)+icz('heart',40)+'</div><div class="h1" style="text-align:center">'+cE+'\'s welcome is on her tablet</div><div class="intro" style="text-align:center">Her welcome is short, and you can follow along. Tap Next when she has finished.</div><div class="note warn">'+ic('info')+'<span>The script has no phone screen for this moment. This is a proposed placeholder.</span></div>',foot(P('Next','next'),'task',{noSkip:true,noLater:true}),false)};
+ case 'x.rest':return {key:k,html:phoneShell(6,'<div class="big-ic">'+icz('tablet',64)+icz('heart',40)+'</div><div class="h1" style="text-align:center">'+cE+'\'s welcome is on her tablet</div><div class="intro" style="text-align:center">Her welcome is short, and you can follow along. Tap Next when she has finished.</div><div class="note warn">'+ic('info')+'<span>The script has no phone screen for this moment. This is a proposed placeholder.</span></div>',foot(P('Next','shedone'),'task',{noSkip:true,noLater:true}),false)};
  case 'a.help':return {key:k,html:phoneShell(8,'<div class="big-ic">'+icz('help',64)+'</div><div class="h1">Help is close by</div><div class="intro">You can see this tour again any time. Open More, then Settings, then Help, and tap Show me around again. Nothing here can break anything.</div>'+chips([['Help','In Settings'],['Show me around again','Replays this']]),foot(P('Next','next'),'info'))};
  case 'a.done':var later=st.later.length?'<div class="note warn" role="status">'+ic('hourglass')+'<span><b>Still waiting for you, whenever you like:</b> '+st.later.join(', ')+'.</span></div>':'';
   return {key:k,html:phoneShell(9,'<div class="h1">You are all set</div><div class="intro">Her home is ready. Take your time with it.</div>'+later+chips([['Home','Where you are going']]),foot(P('Go to my home','toend'),'end'))};
@@ -617,7 +619,7 @@ function tabletScreen(k){
  case 'T2':return {key:k,html:kiosk('<div class="cs gate" style="justify-content:center;align-items:center;text-align:center;gap:20px"><div class="big-ic" style="color:var(--kink2)">'+ic('grownup','g1')+'</div><div class="gt">A grown-up does this</div><div style="display:grid;gap:12px;width:70%"><button class="kb" type="button" data-a="next">'+ic('key')+'Type my code</button><button class="kb" type="button" disabled style="opacity:.55">'+ic('phone')+'Use my phone</button></div></div>')};
  case 'T3':return {key:k,html:kiosk('<div class="cs" style="justify-content:center;align-items:center;text-align:center;gap:20px"><div class="match"><button class="mc" type="button" data-a="next" aria-label="An open window nearby">'+ic('device')+'<span class="ps">'+ic('circ')+ic('sq')+'</span></button></div><div class="q">Tap the picture</div></div>')};
  case 'T4':return {key:k,html:kiosk('<div class="cs" style="justify-content:center;align-items:center;text-align:center;gap:16px"><div style="font:600 28px var(--font-body)">Enter your code</div><div style="font-size:17px;color:var(--kink2)">Then tap OK</div><div style="font-size:15px;font-style:italic;color:var(--kink3)">This needs a grown-up\'s code</div><div class="kdots" role="img" aria-label="'+st.gcode.length+' digits entered">'+dotsHtml(st.gcode.length)+'</div><div class="kpad" role="group" aria-label="Keypad">'+padHtml('gd')+'</div><button class="kb" type="button" data-a="gdok"'+(st.gcode.length<4?' disabled style="opacity:.5"':'')+'>OK</button></div>')};
- case 'T5':return {key:k,html:kiosk('<div class="cs" style="justify-content:center;align-items:center;text-align:center;gap:20px"><div class="mc" style="width:300px;background:#3a4a8a;padding:24px"><span class="ps" style="gap:14px;color:#fff">'+ic('star')+ic('sq')+ic('heart')+'</span></div><div class="q">Three pictures and a colour</div></div>')};
+ case 'T5':return {key:k,html:kiosk('<div class="cs" style="justify-content:center;align-items:center;text-align:center;gap:20px"><div class="mc" style="width:300px;background:'+PAIRCARD[3]+';padding:24px"><span class="ps" style="gap:14px;color:#fff">'+PAIRCARD.slice(0,3).map(function(x){return ic(x)}).join('')+'</span></div><div class="q">Three pictures and a colour</div></div>')};
  case 'T6':return {key:k,html:kiosk(gateCard())};
  case 'T7':return {key:k,html:'<div class="screen">'+sb()+'<div class="cs" style="justify-content:center;align-items:center"><div class="big-ic" role="img" aria-label="Joined">'+icz('tablet',110)+icz('heart',60)+icz('device',80)+'</div></div>'+gest()+'</div>'};
  case 'c.offer':return {key:k,html:childCard({icons:[['grownup','Grown-up','Taps here']],title:'A grown-up does this',words:'A grown-up will show you around.',action:"I'm the grown-up",act:'grownup'})};
@@ -636,9 +638,13 @@ function tabletScreen(k){
  return {key:'T0',html:''};}
 
 /* ---------- render ---------- */
+/* Drawing a screen replaces its buttons. Remember which one had the focus and give it back to its replacement. */
+function focusKey(){var el=document.activeElement,box=el&&el.closest&&el.closest('#pd,#td');if(!box||!el.dataset.a)return null;return {box:box.id,a:el.dataset.a,d:el.dataset.d,v:el.dataset.v};}
+function refocus(k){var all=document.querySelectorAll('#'+k.box+' [data-a]');for(var i=0;i<all.length;i++){var x=all[i].dataset;if(x.a===k.a&&x.d===k.d&&x.v===k.v){if(!all[i].disabled)all[i].focus({preventScroll:true});return;}}}
 var $=function(i){return document.getElementById(i);};
 var SZ={cover:[344,882],open:[673,841],tab:[800,1280]};
 function render(){
+ var held=focusKey();
  var b=BEATS[st.idx];
  var ps=phoneScreen(b.p), ts=tabletScreen(b.c);
  var pk=ps.key, tk=ts.key;
@@ -654,7 +660,7 @@ function render(){
  var cur=document.querySelector('#all [aria-current]'); if(cur)cur.removeAttribute('aria-current'); var nb=document.querySelector('#all [data-i="'+st.idx+'"]'); if(nb)nb.setAttribute('aria-current','step');
  notes('nphone','Phone',pk,pd); notes('ntab','Tablet',tk,td);
  pressed(); layout();
- var sh=pd.querySelector('.sheet button');if(sh&&st.minute)sh.focus();
+ var sh=pd.querySelector('.sheet button');if(sh&&st.minute)sh.focus();else if(held)refocus(held);
  var sc=pd.querySelector('[data-scroll]'); if(sc){var t=sc.querySelector('.tg'); if(t)sc.scrollTop=Math.max(0,t.offsetTop-80);}
 }
 function minuteSheet(){return '<div class="sheet" role="dialog" aria-modal="true" aria-label="I need a minute"><div><div class="h1">I need a minute</div><div class="intro">Take all the time you need. Your place is saved. Come back whenever you are ready.</div><button class="b big p w" type="button" data-a="keepgoing">I am ready</button><button class="b big w" type="button" data-a="leave">Leave it here for now</button></div></div>';}
@@ -714,6 +720,7 @@ function easy(p){return EASY.indexOf(p)>-1;}
 function act(a,el){
  switch(a){
  case 'next':next();break;
+ case 'shedone':{var p=BEATS[st.idx].p,i=st.idx;while(i<BEATS.length-1&&BEATS[i].p===p)i++;st.hist.push(st.idx);go(i);break;} /* her whole welcome, not one tablet screen */
  case 'back':back();break;
  case 'skip':skip(false);break;
  case 'later':skip(true);break;

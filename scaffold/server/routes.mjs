@@ -53,7 +53,7 @@ import { activeCustodyOrderFor, guardiansOfChild, parentGuardiansOfChild, setPin
          deleteReflection, clearReflections, setHouseRules, houseRulesFor,
          INVITABLE_ROLES, passkeysFor, deletePasskey, hasSecondFactorSetup,
          recordSecurityEvent, securityEventsVia, reserveMediaUpload, mediaUploadFor,
-         storageKeyInUse, releaseMediaUpload,
+         releaseMediaUpload,
          artifactDeliveredToChild, deliveredArtifactForIntent,
          webauthnCredentialById, updateWebauthnSignCount,
          signUpWithAllowance, precheckSignup, recoverAccount, childrenOf, createChildForGuardian,
@@ -627,14 +627,15 @@ export function registerRoutes(api, pool, storage = defaultMediaStorage, opts = 
       }
       if (!c.principal.userId) return { status: 400, body: { error: 'no_user_identity' } };
 
-      // The first lock: does this caller actually hold a LIVE, unrestricted
-      // guardian edge to this exact child? edgesFor() returns every edge —
+      // The first lock: does this caller actually hold a LIVE, unrestricted,
+      // non-observer guardian edge to this exact child? (An observer may look,
+      // never write (§17.3), so she may not mint a guardian who can.) edgesFor() returns every edge —
       // closed, expired, restricted included, per its own doc comment — so
       // every one of those is checked explicitly, not assumed away.
       const now = new Date();
       const edges = await edgesFor(pool, c.principal.userId);
       const isLiveGuardian = edges.some((e) =>
-        e.childId === c.childId && e.role === 'guardian' && !e.restricted &&
+        e.childId === c.childId && e.role === 'guardian' && !e.restricted && !e.observerOnly &&
         !e.closedAt && (!e.expiresAt || new Date(e.expiresAt) > now));
       if (!isLiveGuardian) return { status: 403, body: { error: 'not_a_guardian_of_child' } };
 
@@ -872,14 +873,18 @@ export function registerRoutes(api, pool, storage = defaultMediaStorage, opts = 
         return { status: 400, body: { error: 'pin_required' } };
       }
       const deviceLabel = typeof b.deviceLabel === 'string' ? b.deviceLabel.trim().slice(0, 60) : '';
-      const budget = recoveryMissBudget.check();
+      const budget = recoveryMissBudget.take();
       if (budget.blocked) {
         return { status: 429, body: { error: 'recovery_rate_limited', retryAfterSec: budget.retryAfterSec } };
       }
-      const r = await recoverAccount(pool, { token, pin: b.pin, deviceLabel, now: new Date() });
-      if (!r.ok) {
+      let miss = false;
+      let r;
+      try {
+        r = await recoverAccount(pool, { token, pin: b.pin, deviceLabel, now: new Date() });
         // Only a guess that matched no live code spends the global budget; a wrong PIN has its own counters.
-        if (r.reason === 'invalid_recovery') recoveryMissBudget.hit();
+        miss = !r.ok && r.reason === 'invalid_recovery';
+      } finally { if (!miss) budget.refund(); }
+      if (!r.ok) {
         const status = r.reason === 'recovery_locked' ? 423 : 403;
         return { status, body: { error: r.reason } };
       }
@@ -1059,9 +1064,10 @@ export function registerRoutes(api, pool, storage = defaultMediaStorage, opts = 
 
       const now = new Date();
       const edges = await edgesFor(pool, c.principal.userId);
+      // An observer-only guardian reads and never writes (§17.3).
       const isLiveGuardian = edges.some((e) =>
         e.childId === c.childId && e.role === 'guardian' && !e.restricted &&
-        !e.closedAt && (!e.expiresAt || new Date(e.expiresAt) > now));
+        !e.observerOnly && !e.closedAt && (!e.expiresAt || new Date(e.expiresAt) > now));
       if (!isLiveGuardian) return { status: 403, body: { error: 'not_a_guardian_of_child' } };
 
       const pin = c.body?.pin;
@@ -1141,14 +1147,16 @@ export function registerRoutes(api, pool, storage = defaultMediaStorage, opts = 
       // S-B1: a typed 6-digit code matches no row on a miss, so there is nothing
       // to lock per code. A global per-minute miss budget (on top of the per-IP
       // limiter in index.mjs) caps the whole server's guessing rate.
-      const budget = pairingMissBudget.check();
+      const budget = pairingMissBudget.take();
       if (budget.blocked) {
         return { status: 429, body: { error: 'pairing_rate_limited', retryAfterSec: budget.retryAfterSec } };
       }
-      const result = await redeemDevicePairingCode(pool, code, role, new Date());
-      if (!result.ok && (result.reason === 'not_found' || result.reason === 'role_mismatch')) {
-        pairingMissBudget.hit();
-      }
+      let miss = false;
+      let result;
+      try {
+        result = await redeemDevicePairingCode(pool, code, role, new Date());
+        miss = !result.ok && (result.reason === 'not_found' || result.reason === 'role_mismatch');
+      } finally { if (!miss) budget.refund(); }
       if (!result.ok) {
         const status = result.reason === 'not_found' ? 404
           : result.reason === 'expired' ? 410
@@ -1295,13 +1303,17 @@ export function registerRoutes(api, pool, storage = defaultMediaStorage, opts = 
 
       const now = new Date();
       const edges = await edgesFor(pool, c.principal.userId);
-      const isLiveGuardian = edges.some((e) =>
+      const live = edges.filter((e) =>
         e.childId === c.childId && e.role === 'guardian' && !e.restricted &&
         !e.closedAt && (!e.expiresAt || new Date(e.expiresAt) > now));
-      if (!isLiveGuardian) return { status: 403, body: { error: 'not_a_guardian_of_child' } };
+      if (!live.length) return { status: 403, body: { error: 'not_a_guardian_of_child' } };
 
+      // An observer-only guardian reads and never writes (§17.3), with one exception: a phone of their own that
+      // is lost must not stay signed in. Every other device gets the refusal they would get without an edge.
+      const ownOnly = live.every((e) => e.observerOnly);
       const result = await revokePairedDevice(
-        pool, c.childId, c.params.deviceId, c.principal.userId, now);
+        pool, c.childId, c.params.deviceId, c.principal.userId, now, { ownOnly });
+      if (!result.ok && ownOnly) return { status: 403, body: { error: 'not_a_guardian_of_child' } };
       if (!result.ok) return { status: 404, body: { error: result.reason } };
       return { status: 200, body: { ok: true } };
     },
@@ -3122,7 +3134,7 @@ export function registerRoutes(api, pool, storage = defaultMediaStorage, opts = 
           callLog: result.callLog,
           // S-D13 -- the self-describing v2 bundle: roster (id -> name/role),
           // fault report, custody order history, expense ledger + history,
-          // exchange logs, doses, care notes. \`bundleHash\` is the SHA-256 of
+          // exchange logs, doses. Never care notes (§12.5). \`bundleHash\` is the SHA-256 of
           // its CANONICAL JSON (ledger.ts canonicalJson), reproducible from
           // this object alone with verifyCertifiedBundle(). A broken message
           // chain is exported WITH faultReport instead of being refused.
@@ -3617,10 +3629,9 @@ export function registerRoutes(api, pool, storage = defaultMediaStorage, opts = 
         return { status: 403, body: { error: 'not_a_child_surface' } };
       }
       const localDate = await localDateFor(c);
-      const [medications, doses] = await Promise.all([
-        medicationsFor(pool, c.childId),
-        dosesForDate(pool, c.childId, localDate),
-      ]);
+      // One after the other: each opens its own session, and a request holds one pool connection at a time.
+      const medications = await medicationsFor(pool, c.childId);
+      const doses = await dosesForDate(pool, c.childId, localDate);
       return { body: {
         localDate,
         medications: medications.map(m => ({
@@ -4153,9 +4164,6 @@ export function registerRoutes(api, pool, storage = defaultMediaStorage, opts = 
       if (!(await storage.exists(storageKey))) {
         return { status: 400, body: { error: 'storage_key_unknown' } };
       }
-      if (await storageKeyInUse(pool, storageKey)) {
-        return { status: 409, body: { error: 'storage_key_in_use' } };
-      }
       const captionKey = typeof body.captionKey === 'string' ? body.captionKey : undefined;
       const targetLocalDate = typeof body.targetLocalDate === 'string'
         ? body.targetLocalDate : null;
@@ -4224,7 +4232,12 @@ export function registerRoutes(api, pool, storage = defaultMediaStorage, opts = 
         return { status, body: { error: result.reason } };
       }
 
-      const persisted = await persistCapturedMessage(pool, result);
+      // Attaching the upload happens under its ledger row's lock: a key already behind another message is
+      // refused there, and the same send repeated gets the message the first one made.
+      const persisted = await persistCapturedMessage(pool, result, { claimUpload: true, ctx });
+      if ('error' in persisted) {
+        return { status: persisted.error === 'storage_key_in_use' ? 409 : 400, body: { error: persisted.error } };
+      }
       // Best effort and never awaited: delivery is the worker's job, this only nudges the
       // in-process host (if there is one) so a message that is already due need not wait a tick.
       try { afterMessageBanked(); } catch { /* a nudge must never fail the send */ }
@@ -4664,6 +4677,8 @@ export function registerRoutes(api, pool, storage = defaultMediaStorage, opts = 
       const fromJs = from.toJSDate();
       try {
         const out = await inSession(c, async (q) => {
+          // The schedule lock the day-part editor and a message being banked also take.
+          await q(`SELECT pg_advisory_xact_lock(hashtext('day_part:' || $1::text))`, [c.childId]);
           const open = await q(
             `SELECT tz FROM child_tz_interval
               WHERE child_id = $1 AND valid @> $2::timestamptz`, [c.childId, fromJs]);

@@ -109,9 +109,9 @@ import { dirname, join } from 'node:path';
 import { DateTime } from 'luxon';
 import { existsSync, mkdirSync, readdirSync, unlinkSync } from 'node:fs';
 import { createPool, withSystemSession, childCtxFor, purgeExpiredChallenges, endStaleCalls,
-         adoptUntrackedBlobs, orphanedUploads, releaseMediaUpload, MEDIA_ORPHAN_AGE_HOURS }
+         adoptUntrackedBlobs, orphanedUploads, sweepOrphanedUpload, MEDIA_ORPHAN_AGE_HOURS }
   from '../packages/db/src/pool.mjs';
-import { materialize } from '../packages/delivery-engine/src/materialize.mjs';
+import { materialize, PAST_GRACE_MINUTES } from '../packages/delivery-engine/src/materialize.mjs';
 import { notifyDevices } from '../packages/transport/src/notify.mjs';
 import { FilesystemStorage, reap } from '../packages/storage/src/storage.mjs';
 import { digestRecordFor, DIGEST_LEAD_DAYS } from '../packages/storage/src/retention.mjs';
@@ -322,6 +322,10 @@ export async function runRematerializeSweep(pool, opts = {}) {
 
 // --------------------------------------------------------------- deliver ----
 export const DEFAULT_DELIVER_BATCH = 200;
+// The push step: how many children are notified at once, and how long the whole step may take.
+export const PUSH_CONCURRENCY = 4;
+export const PUSH_BUDGET_MS = 20_000;
+const INTENDED_SILENCE = new Set(['gated_quiet_hours', 'no_push_capability']);
 
 /**
  * The DELIVERY WORKER -- the step that, until this existed, nothing in the
@@ -350,6 +354,10 @@ export const DEFAULT_DELIVER_BATCH = 200;
  *      configured by default (FCM needs the owner's Firebase project), in which
  *      case notify reports a per-device config result and nothing is sent.
  *
+ * Step 4 runs AFTER the job lock is released when a host drives the sweep
+ * (`deferPush`, then pushDelivered()): the push goes to someone else's server,
+ * and while one hung there no other worker could deliver to any family.
+ *
  * Every step is independent: a failure in one is reported and does not stop
  * the next, because a stuck rematerialize must never block delivery of rows
  * that are already ready.
@@ -358,12 +366,25 @@ export async function runDeliverSweep(pool, opts = {}) {
   const now = opts.now ?? DateTime.utc();
   const limit = opts.limit ?? DEFAULT_DELIVER_BATCH;
   const out = { expired: 0, rematerialized: null, delivered: 0, ids: [], children: [], errors: [],
-                pushed: 0, pushFailed: 0, silent: 0, noDevice: 0 };
+                toPush: [], pushed: 0, pushFailed: 0, silent: 0, noDevice: 0 };
 
   try {
     const r = await withSystemSession(pool, (q) => q(`SELECT expire_stale_intents() AS n`));
     out.expired = r[0]?.n ?? 0;
   } catch (e) { out.errors.push(`expire: ${String(e?.message ?? e).slice(0, 200)}`); }
+
+  try {
+    // A message whose instant passed more than PAST_GRACE_MINUTES ago (the worker was down) goes back through the
+    // engine, which rolls an open-ended one to its next slot and expires a dated one. Claiming it as it stands
+    // would hand her several missed nights at once.
+    await withSystemSession(pool, (q) => q(
+      `UPDATE delivery_intent
+          SET state = 'pending', scheduled_at = NULL, materialized_tz = NULL, materialized_at = NULL
+        WHERE state = 'ready' AND scheduled_at < $1::timestamptz AND expires_at > now()
+          AND NOT EXISTS (SELECT 1 FROM child c
+                           WHERE c.id = delivery_intent.child_id AND c.deceased_at IS NOT NULL)`,
+      [now.minus({ minutes: PAST_GRACE_MINUTES }).toUTC().toISO()]));
+  } catch (e) { out.errors.push(`overdue: ${String(e?.message ?? e).slice(0, 200)}`); }
 
   try {
     out.rematerialized = await runRematerializeSweep(pool, { now, batchLimit: opts.rematerializeLimit });
@@ -380,23 +401,47 @@ export async function runDeliverSweep(pool, opts = {}) {
     // DELIVERY_PUSH=off keeps the delivery and skips this step (a server with no Firebase
     // project still delivers; the child finds the message when she opens the app).
     if (opts.notify && (opts.env ?? process.env).DELIVERY_PUSH !== 'off') {
-      const newest = new Map();
-      for (const r of claimed) newest.set(r.child_id, r.id);
-      for (const [childId, intentId] of newest) {
-        try {
-          const results = await opts.notify(pool, { childId }, {
-            kind: 'message_ready', ref: intentId, collapseKey: 'message_ready' });
-          if (results.some((x) => x.ok)) out.pushed++;
-          else if (results.length === 0) out.noDevice++;
-          else out.silent++; // gated by quiet hours, or no push-capable device: delivered, not woken
-        } catch (e) {
-          out.pushFailed++; // the message is already delivered; a push error is not a delivery error
-        }
-      }
+      out.toPush = [...new Map(claimed.map((r) => [r.child_id, r.id]))];
     }
   } catch (e) { out.errors.push(`claim: ${String(e?.message ?? e).slice(0, 200)}`); }
 
-  return out;
+  return opts.deferPush ? out : pushDelivered(pool, out, opts);
+}
+
+/**
+ * Step 4 of the sweep: sends the pushes in `out.toPush` and adds their counts to `out`. Never throws, and never
+ * takes longer than the budget: a child whose push has not finished (or started) by then counts as pushFailed.
+ * Her message is already delivered, and the app finds it on its next poll.
+ */
+export async function pushDelivered(pool, out, { notify, concurrency = PUSH_CONCURRENCY, budgetMs = PUSH_BUDGET_MS } = {}) {
+  const todo = out.toPush ?? [];
+  if (!notify || !todo.length) return out;
+  const count = { pushed: 0, noDevice: 0, silent: 0, pushFailed: 0 };
+  let next = 0, over = false;
+  const worker = async () => {
+    while (!over && next < todo.length) {
+      const [childId, intentId] = todo[next++];
+      let kind;
+      try {
+        const results = await notify(pool, { childId }, {
+          kind: 'message_ready', ref: intentId, collapseKey: 'message_ready' });
+        // silent: gated by quiet hours, or no push-capable device: delivered, not woken. Any other code is a
+        // provider that refused or broke (notifyDevices() returns those, it does not throw them).
+        kind = results.some((x) => x.ok) ? 'pushed' : results.length === 0 ? 'noDevice'
+          : results.every((x) => INTENDED_SILENCE.has(x.code)) ? 'silent' : 'pushFailed';
+      } catch { kind = 'pushFailed'; } // the message is already delivered; a push error is not a delivery error
+      if (!over) count[kind]++;
+    }
+  };
+  let timer;
+  await Promise.race([
+    Promise.all(Array.from({ length: Math.min(concurrency, todo.length) }, worker)),
+    new Promise((resolve) => { timer = setTimeout(resolve, budgetMs); }),
+  ]);
+  over = true;
+  clearTimeout(timer);
+  count.pushFailed = todo.length - count.pushed - count.noDevice - count.silent;
+  return Object.assign(out, count);
 }
 
 // ------------------------------------------------------- end-stale-calls ---
@@ -430,9 +475,9 @@ export async function runOrphanMediaSweep(pool, storage, opts = {}) {
                 rowsDeleted: 0, failed: [] };
   for (const key of keys) {
     try {
-      const existed = await storage.delete(key);
-      if (existed) out.blobsDeleted++; else out.blobsAlreadyGone++;
-      await releaseMediaUpload(pool, key);
+      const done = await sweepOrphanedUpload(pool, key, (k) => storage.delete(k));
+      if (done === 'claimed') continue; // a message took it after it was listed
+      if (done === 'deleted') out.blobsDeleted++; else out.blobsAlreadyGone++;
       out.rowsDeleted++;
     } catch (e) {
       out.failed.push(key); // row kept: retried next sweep
@@ -592,7 +637,12 @@ export async function runExpiryDigestJob(pool, opts = {}) {
   const leadDays = opts.leadDays ?? DIGEST_LEAD_DAYS;
   const limit = opts.batchLimit ?? DEFAULT_DIGEST_BATCH;
 
-  const arts = await withSystemSession(pool, (q) => q(
+  // Every qualifying row, `limit` at a time: one fixed first page would show the same children every night and
+  // never reach the ones after them.
+  const arts = [];
+  for (let page = null; page === null || page.length === limit;) {
+    const last = arts[arts.length - 1] ?? null;
+    page = await withSystemSession(pool, (q) => q(
     `SELECT id, child_id, kind,
             to_char(captured_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS captured_at,
             preserved,
@@ -601,10 +651,14 @@ export async function runExpiryDigestJob(pool, opts = {}) {
       WHERE NOT preserved AND expires_at IS NOT NULL
         AND expires_at > $1::timestamptz
         AND expires_at <= $1::timestamptz + make_interval(days => $2::int)
-      ORDER BY child_id, expires_at
+        AND ($4::uuid IS NULL OR (child_id, id) > ($4::uuid, $5::uuid))
+      ORDER BY child_id, id
       LIMIT $3`,
-    [now.toISOString(), leadDays, limit],
-  ));
+    [now.toISOString(), leadDays, limit, last?.child_id ?? null, last?.id ?? null],
+    ));
+    arts.push(...page);
+  }
+  arts.sort((x, y) => (x.expires_at < y.expires_at ? -1 : x.expires_at > y.expires_at ? 1 : 0));
 
   const byChild = new Map();
   for (const a of arts) {
@@ -643,7 +697,7 @@ export async function runExpiryDigestJob(pool, opts = {}) {
   ));
 
   return { scanned: arts.length, children: byChild.size, recorded, unchanged, errored,
-    purged: purged.length, batchLimitHit: arts.length === limit };
+    purged: purged.length, batchLimitHit: false };
 }
 
 // ----------------------------------------------------------------- backup ---
@@ -780,11 +834,12 @@ export async function runNamedJob(pool, databaseUrl, jobName, storage = defaultM
   // tick would bury every other line in `docker logs`. Failures still log.
   if (!opts.quiet) logLine({ event: 'start', job: jobName, at: startedAt.toISO() });
 
+  const notify = opts.notify ?? notifyDevices;
   let lockResult;
   try {
     lockResult = await withJobLock(pool, jobName, async () => {
       if (jobName === 'rematerialize') return runRematerializeSweep(pool, {});
-      if (jobName === 'deliver') return runDeliverSweep(pool, { notify: opts.notify ?? notifyDevices });
+      if (jobName === 'deliver') return runDeliverSweep(pool, { notify, deferPush: true });
       if (jobName === 'end-stale-calls') return runEndStaleCallsJob(pool, {});
       if (jobName === 'reap-media') return runMediaReapSweep(pool, storage, {});
       if (jobName === 'sweep-orphan-media') return runOrphanMediaSweep(pool, storage, {});
@@ -795,6 +850,7 @@ export async function runNamedJob(pool, databaseUrl, jobName, storage = defaultM
       if (jobName === 'health-alert') return runHealthAlertSubprocess(databaseUrl);
       throw new Error(`unknown job: ${jobName}`);
     });
+    if (jobName === 'deliver' && lockResult.locked) await pushDelivered(pool, lockResult.result, { notify });
   } catch (e) {
     const durationMs = DateTime.utc().diff(startedAt).as('milliseconds').toFixed(0);
     errLine({ event: 'end', job: jobName, status: 'failed', duration_ms: durationMs,

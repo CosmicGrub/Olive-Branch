@@ -338,7 +338,7 @@ Medicine and emergency screens also show the age of the data they are showing: "
 
 | Failure | Behaviour | What the grown-up sees | What the child sees |
 |---|---|---|---|
-| Phone offline for days | Everything saved locally; queue grows; backoff as `offline_outbox.dart` (`backoffMs`, six-hour cap, max attempts) per transport | "Changes will be shared when connected." | Nothing |
+| Phone offline for days | Everything saved locally; queue grows; backoff as `offline_outbox.dart` (`backoffMs`, six-hour cap) per transport, but with no last attempt: after the cap it keeps trying every six hours, and a new connection or heads exchange tries at once | "Changes will be shared when connected." | Nothing |
 | Peer never syncs | No timeout that deletes anything | "Alex's phone last caught up on ...", on Connections | Nothing |
 | Gap in `authorSeq` or missing `prev` | Event held as incomplete; engine asks for the missing range; if nobody has it, it stays incomplete | A quiet History line: "An earlier change from Alex's phone has not arrived yet." | Nothing |
 | Event fails signature, epoch, kind or schema | Set aside in a quarantine area (same idea as `LocalStore` quarantine), never applied, never deleted | History: "An update could not be checked and was set aside." | Nothing |
@@ -468,7 +468,7 @@ Sync cannot ship before identity PRs 1 and 2. Everything before that is design a
 | `local_discovery.dart` (`_gp._tcp`, random per-lobby token, `bonsoir`), `lan_bind.dart`, `isLanAddress` | Discovery and binding for road A, unchanged |
 | `store_cipher.dart`, `LocalNamespace` atomic writes and quarantine | At-rest sealing of the event store and the quarantine area |
 | `local_services.dart` catalogue | New sealed guardian-scope areas (event store, delivery state, courier satchel on a child device). The catalogue test and the MASTERFILE 8.15 drift check apply, so the plain-words text must say what leaves the device |
-| `offline_outbox.dart` (`backoffMs`, `maxAttempts`, oldest first, pings never queued) | The delivery-retry policy per transport. Do not reuse `OutboxKind`: it is the child's queue. A guardian-side delivery queue is a separate type |
+| `offline_outbox.dart` (`backoffMs`, `maxAttempts`, oldest first, pings never queued) | The backoff per transport. Not `maxAttempts` (`nextToSend` skips an item for good after 8 tries, so a long outage would strand it), and do not reuse `OutboxKind`: it is the child's queue. A guardian-side delivery queue is a separate type |
 | `relay_envelope.ts` (strict parse, deny-by-default keys, buckets, plaintext tripwire) and `game_tables.mjs` hardening (upgrade checks, token bucket, size caps) | The mailbox's parser and limits. The live two-seat lifecycle is not reused |
 | `push.ts`, `fcm.ts`, `apns.ts`, `notify.ts`, `push_channel.dart` | The wake kind and the content-free rule, with the forbidden-keys test extended |
 | `care_local.dart`, `emergency_card_local.dart` rules | The fold validators (section 5.3) |

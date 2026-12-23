@@ -87,6 +87,8 @@ const URLCRED = j('postgres://', 'admin', ':', 'Zq8vK2mP9xLw', '@', 'db.internal
   check(g, 'PEM private key block', has(PEM, 'secret'), true);
   check(g, 'JWT', has(JWT, 'secret'), true);
   check(g, 'quoted high-entropy api key assignment', has(ASSIGN, 'secret'), true);
+  check(g, 'a placeholder first on the line does not hide a real value after it',
+    has(j('{"pass', 'word":"${DB_PASSWORD}","api', 'Key":"', 'k3j9X7q2LmV8nB4tR6zP1wY5', '"}'), 'secret'), true);
   check(g, 'credentials inside a URL', has(URLCRED, 'secret'), true);
   check(g, 'private Claude artifact link', has(ARTIFACT, 'private-link'), true);
   check(g, 'private Google doc link', has(GDOC, 'private-link'), true);
@@ -221,6 +223,12 @@ const URLCRED = j('postgres://', 'admin', ':', 'Zq8vK2mP9xLw', '@', 'db.internal
   const bin = scanDiff(['diff --git a/k.jks b/k.jks', 'new file mode 100644', 'Binary files /dev/null and b/k.jks differ'].join('\n'), { identities: [] });
   check(g, 'a binary keystore added is caught by name even without text lines',
     bin.findings.map((f) => f.rule).join(','), 'sensitive-file');
+  const hdr = (...l) => parseAddedLines(l.join('\n')).paths.join('|');
+  check(g, 'a header-only file keeps its path (spaces, quoting)',
+    hdr('diff --git a/x y.jks b/x y.jks', 'new file mode 100644', 'diff --git "a/q\\"z.jks" "b/q\\"z.jks"', 'new file mode 100644'), 'x y.jks|q"z.jks');
+  check(g, 'a deleted file is not reported as added', hdr('diff --git a/k.jks b/k.jks', 'deleted file mode 100644'), '');
+  check(g, 'a text file is listed once, not once per header',
+    hdr('diff --git a/t.txt b/t.txt', '--- a/t.txt', '+++ b/t.txt', '@@ -0,0 +1 @@', '+hi'), 't.txt');
   check(g, 'scanText treats every line as added and numbers them',
     scanText(`ok\n${MAIL}\n`, 'msg', { identities: [] }).findings.map((f) => `${f.file}:${f.line}`).join(), 'msg:2');
   check(g, 'empty diff is clean, not an error', scanDiff('', { identities: [] }).findings.length, 0);
@@ -341,6 +349,26 @@ const URLCRED = j('postgres://', 'admin', ':', 'Zq8vK2mP9xLw', '@', 'db.internal
     check(g, 'PLANTED google-services.json staged -> exit 1', r.status, 1);
     check(g, 'and it is reported as a sensitive file', /\[sensitive-file\]/.test(r.stderr), true);
     git('reset', '-q', 'app/google-services.json'); rmSync(join(repo, 'app'), { recursive: true });
+
+    // A real binary goes out as a `GIT binary patch`: no `+++` line and no `Binary files` line.
+    writeFileSync(join(repo, 'release.jks'), Buffer.from([0xfe, 0xed, 0xfe, 0xed, 0, 0, 0, 2, 0, 255, 10, 13]));
+    git('add', 'release.jks');
+    r = run([]);
+    check(g, 'PLANTED binary keystore staged -> exit 1', r.status, 1);
+    check(g, 'and the binary is named as a sensitive file', /release\.jks\s+\[sensitive-file\]/.test(r.stderr), true);
+    git('reset', '-q', 'release.jks'); rmSync(join(repo, 'release.jks'));
+
+    writeFileSync(join(repo, '.env'), '');
+    git('add', '.env');
+    check(g, 'PLANTED empty .env staged (no hunk, no +++ line) -> exit 1', run([]).status, 1);
+    git('reset', '-q', '.env'); rmSync(join(repo, '.env'));
+
+    mkdirSync(join(repo, 'a dir'));
+    writeFileSync(join(repo, 'a dir', 'logo b.bin'), Buffer.from([1, 0, 2, 0, 3]));
+    git('add', 'a dir/logo b.bin');
+    r = run([]);
+    check(g, 'an ordinary binary is counted as a file and is clean', `${r.status}/${/ 2 file\(s\)/.test(r.stdout)}`, '0/true');
+    git('reset', '-q', 'a dir/logo b.bin'); rmSync(join(repo, 'a dir'), { recursive: true });
 
     writeFileSync(join(repo, 'id.txt'), `by ${WHO}\n`);
     git('add', 'id.txt');

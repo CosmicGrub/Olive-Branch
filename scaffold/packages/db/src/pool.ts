@@ -999,14 +999,6 @@ export async function mediaUploadFor(pool: pg.Pool, storageKey: string): Promise
   });
 }
 
-/** True when a media_artifact row already uses this storage key (a blob backs one message). */
-export async function storageKeyInUse(pool: pg.Pool, storageKey: string): Promise<boolean> {
-  return withSystemSession(pool, async (q) => {
-    const rows = await q(`SELECT 1 FROM media_artifact WHERE storage_key = $1 LIMIT 1`, [storageKey]);
-    return rows.length > 0;
-  });
-}
-
 export async function releaseMediaUpload(pool: pg.Pool, storageKey: string): Promise<void> {
   await withSystemSession(pool, (q) => q(`DELETE FROM media_upload WHERE storage_key = $1`, [storageKey]));
 }
@@ -1050,6 +1042,25 @@ export async function orphanedUploads(
           AND NOT EXISTS (SELECT 1 FROM media_artifact a WHERE a.storage_key = u.storage_key)
         ORDER BY u.created_at ASC LIMIT $2`, [olderThanHours, limit]);
     return rows.map((r: any) => r.storage_key as string);
+  });
+}
+
+/**
+ * Orphan sweep, step 3 -- deletes one candidate, holding its ledger row's lock (which attaching the upload to a
+ * message also takes) and checking again under it that no message has claimed the blob since it was listed.
+ * Blob first, then the row: a failed blob delete throws, rolls back and leaves the row to retry.
+ */
+export async function sweepOrphanedUpload(
+  pool: pg.Pool, storageKey: string, deleteBlob: (key: string) => Promise<boolean>,
+): Promise<'deleted' | 'already_gone' | 'claimed'> {
+  return withSystemSession(pool, async (q) => {
+    const row = await q(`SELECT 1 FROM media_upload WHERE storage_key = $1 FOR UPDATE`, [storageKey]);
+    if (!row.length) return 'claimed';
+    const used = await q(`SELECT 1 FROM media_artifact WHERE storage_key = $1 LIMIT 1`, [storageKey]);
+    if (used.length) return 'claimed';
+    const existed = await deleteBlob(storageKey);
+    await q(`DELETE FROM media_upload WHERE storage_key = $1`, [storageKey]);
+    return existed ? 'deleted' : 'already_gone';
   });
 }
 
@@ -1696,7 +1707,11 @@ export async function deactivateAccount(
  * caller-scoped session, not a second authorization pass.
  */
 export async function childCtxFor(pool: pg.Pool, childId: string): Promise<ChildCtx | null> {
-  return withSystemSession(pool, async (q) => {
+  return withSystemSession(pool, (q) => readChildCtx(q, childId));
+}
+
+/** childCtxFor()'s read, for a caller that already holds a system session. */
+async function readChildCtx(q: Query, childId: string): Promise<ChildCtx | null> {
     const child = await q(`SELECT home_tz FROM child WHERE id = $1`, [childId]);
     if (!child.length) return null;
 
@@ -1761,7 +1776,6 @@ export async function childCtxFor(pool: pg.Pool, childId: string): Promise<Child
         effectiveTo: r.effective_to ?? null,
       })),
     };
-  });
 }
 
 /**
@@ -2376,6 +2390,9 @@ export interface PersistedCapture {
   state: string;
 }
 
+/** Why an upload could not be attached: already behind another message, or swept as an orphan. */
+export type AttachError = 'storage_key_in_use' | 'storage_key_unknown';
+
 /**
  * packages/messaging/src/pipeline.ts's `captureMessage()` is pure — it
  * decides whether a message may be captured and computes the artifact/
@@ -2406,13 +2423,48 @@ export interface PersistedCapture {
  * Left here as a historical note of the gap this function once had, not a
  * live TODO.
  */
+/**
+ * `opts.claimUpload`: the blob is a ledgered upload (media_upload), so attaching it holds that row's lock.
+ * The orphan sweep takes the same lock before it deletes, and two sends of one key queue behind each other.
+ * The same message sent again (a client whose first answer was lost) gets the message it already made.
+ *
+ * `opts.ctx`: the schedule captureMessage() resolved the delivery instant from. If a day-part or zone edit
+ * landed since, the instant is stale: the row is stored `pending` and the sweep resolves it afresh.
+ */
 export async function persistCapturedMessage(
   pool: pg.Pool,
   capture: { artifact: ArtifactRow; intent: Omit<IntentRow, 'payloadRef'> },
-  opts: { newBatch?: NewIntentBatch } = {},
-): Promise<PersistedCapture> {
+  opts: { newBatch?: NewIntentBatch; claimUpload?: boolean; ctx?: ChildCtx } = {},
+): Promise<PersistedCapture | { error: AttachError }> {
   return withSystemSession(pool, async (q) => {
     const a = capture.artifact;
+    if (opts.claimUpload) {
+      const i = capture.intent;
+      const upload = await q(
+        `SELECT 1 FROM media_upload WHERE storage_key = $1 FOR UPDATE`, [a.storageKey]);
+      if (!upload.length) return { error: 'storage_key_unknown' as const };
+      const used = await q(
+        `SELECT m.id AS artifact_id, di.id AS intent_id, di.batch_id, di.state::text AS state,
+                (m.duration_ms IS NOT DISTINCT FROM $2::int
+                 AND m.caption_key IS NOT DISTINCT FROM $3::text
+                 AND m.preserved = $4::boolean
+                 AND di.sender_id IS NOT DISTINCT FROM $5::uuid
+                 AND di.sender_child_id IS NOT DISTINCT FROM $6::uuid
+                 AND di.policy::text = $7::text
+                 AND di.target_local_date IS NOT DISTINCT FROM $8::date
+                 AND di.target_daypart IS NOT DISTINCT FROM $9::text
+                 AND di.batch_id IS NOT DISTINCT FROM $10::uuid
+                 AND di.batch_seq IS NOT DISTINCT FROM $11::int) AS same
+           FROM media_artifact m LEFT JOIN delivery_intent di ON di.payload_ref = m.id
+          WHERE m.storage_key = $1 LIMIT 1`,
+        [a.storageKey, a.durationMs, a.captionKey, a.preserved, i.senderId, i.senderChildId,
+         i.policy, i.targetLocalDate, i.targetDaypart, i.batchId, i.batchSeq]);
+      if (used.length) {
+        if (used[0].same !== true) return { error: 'storage_key_in_use' as const };
+        return { artifactId: used[0].artifact_id as string, intentId: used[0].intent_id as string,
+          batchId: used[0].batch_id ?? null, state: used[0].state as string };
+      }
+    }
     const artifactRows = await q(
       `INSERT INTO media_artifact
          (child_id, author_id, author_child_id, kind, storage_key, duration_ms,
@@ -2464,7 +2516,13 @@ export async function persistCapturedMessage(
     // window rolled to the NEXT day (a noon send for an evening bedtime
     // arrived ~24 h late). Both columns together or neither: a ready row
     // without scheduled_at could never be claimed.
-    const preScheduled = Boolean(i.scheduledAt && i.materializedTz);
+    let preScheduled = Boolean(i.scheduledAt && i.materializedTz);
+    if (preScheduled && opts.ctx) {
+      // The lock both schedule editors take. An edit after this commit resets the row through its trigger; one
+      // that committed between the caller's read and here shows up as a difference.
+      await q(`SELECT pg_advisory_xact_lock(hashtext('day_part:' || $1::text))`, [i.childId]);
+      if (JSON.stringify(await readChildCtx(q, i.childId)) !== JSON.stringify(opts.ctx)) preScheduled = false;
+    }
     const intentRows = await q(
       `INSERT INTO delivery_intent
          (child_id, sender_id, sender_child_id, payload_kind, payload_ref,
@@ -2927,7 +2985,7 @@ export type CertifiedExportResult =
       /**
        * S-D13 -- the self-describing v2 bundle (roster, fault report, custody
        * order history, expense ledger and its history, exchange logs, doses,
-       * care notes, plus chain/attestation/callLog above) and its hash.
+       * plus chain/attestation/callLog above) and its hash.
        * `bundleHash` is the SHA-256 of canonicalJson(bundle): a third party
        * reproduces it from the file alone (ledger.ts verifyCertifiedBundle).
        * A broken message chain no longer refuses the export -- it is exported
@@ -3155,6 +3213,7 @@ export async function proposeExpense(
       `SELECT DISTINCT user_id::text AS id FROM effective_guardianship
         WHERE child_id = $1 AND role = 'guardian'`, [childId])).map((r: any) => r.id as string);
     let splitBp: Record<string, number>;
+    let payerSharePercent = input.payerSharePercent;
     if (input.participants) {
       const ids = input.participants.map(p => p.userId);
       if (new Set(ids).size !== ids.length || !ids.every(i => live.includes(i)) ||
@@ -3164,6 +3223,9 @@ export async function proposeExpense(
         return { error: 'bad_participants' as const };
       }
       splitBp = Object.fromEntries(input.participants.map(p => [p.userId, p.bp]));
+      // The explicit split decides; the older field is stored to match it (nearest whole percent), so a client
+      // that reads only payerSharePercent never shows a different split from the one on record.
+      payerSharePercent = Math.round(splitBp[actorUserId] / 100);
     } else {
       // Legacy two-party input: the payer keeps payerSharePercent, the other
       // live guardians share the rest (integer basis points, remainder to the
@@ -3176,7 +3238,7 @@ export async function proposeExpense(
        VALUES ($1, $2, $3, $4, $5, $6::date, $7, $8::jsonb, $9, $10::jsonb)
        RETURNING ${EXPENSE_ROW_COLUMNS}`,
       [childId, actorUserId, input.description, input.amountCents, input.category, input.incurredOn,
-       input.receiptKey ?? null, JSON.stringify({ payerSharePercent: input.payerSharePercent }),
+       input.receiptKey ?? null, JSON.stringify({ payerSharePercent }),
        input.currency ?? 'USD', JSON.stringify(splitBp)],
     );
     return rowToExpense(rows[0]);
@@ -3447,9 +3509,10 @@ export async function recordDose(
          FROM medication_dose d JOIN app_user u ON u.id = d.by_user_id
         WHERE d.medication_id = $1 AND d.status = 'given'
           AND (d.local_date = $2::date
-               OR d.administered_at BETWEEN $3::timestamptz - interval '24 hours'
-                                        AND $3::timestamptz + interval '24 hours')`,
-      [medicationId, localDate, at.toUTC().toISO()],
+               OR d.administered_at BETWEEN $3::timestamptz - $4::float8 * interval '1 hour'
+                                        AND $3::timestamptz + $4::float8 * interval '1 hour')`,
+      // 24 h covers the daily maximum; a longer minimum gap needs its own reach.
+      [medicationId, localDate, at.toUTC().toISO(), Math.max(24, Number(med.min_gap_hours ?? 0))],
     );
     const history: DoseRecord[] = hist.map((r: any) => ({
       medicationId, localDate: r.local_date, slot: r.slot,
@@ -3660,9 +3723,11 @@ export async function setMedicalRecord(
   expectedVersion: number,
 ): Promise<number> {
   return withSession(pool, { roleName: actorRole, userId: actorUserId, childId: null }, async (q) => {
-    // FOR UPDATE: two concurrent writers with the same expectedVersion
-    // serialise here, so exactly one wins and the other sees the bumped
-    // version and gets the 409.
+    // One writer at a time per child, so exactly one of two writers with the
+    // same expectedVersion wins and the other sees the bumped version and gets
+    // the 409. An advisory lock, because FOR UPDATE below locks nothing while
+    // the card does not exist yet (both would then write version 1).
+    await q(`SELECT pg_advisory_xact_lock(hashtext('medical_record:' || $1::text))`, [childId]);
     const cur = await q(
       `SELECT blood_type, allergies, conditions, pediatrician_name, pediatrician_practice,
               pediatrician_phone, insurance_provider, insurance_member_id, version
@@ -4307,19 +4372,22 @@ export async function certifiedExportBundleFor(
       `SELECT to_jsonb(d) || jsonb_build_object('medication_name', m.name, 'medication_dose', m.dose) AS j
          FROM medication_dose d JOIN medication m ON m.id = d.medication_id
         WHERE d.child_id = $1 ORDER BY d.administered_at, d.id`);
-    const careNotes = await section(
-      `SELECT to_jsonb(t) AS j FROM care_note t WHERE child_id = $1 ORDER BY created_at, id`);
+    // Care notes are deliberately NOT read here: §12.5 promises whoever writes one that it never enters the
+    // court log (guardian.ts files them inCourtLog: false).
 
     const attestation = certify(chain, childId, now.toISOString());
 
-    // The roster: every id that appears anywhere in the bundle, plus everyone
-    // who has ever held an edge to this child, with the roles they held.
+    // The roster: everyone a section names in a column that holds a person, plus everyone who has ever held an
+    // edge to this child, with the roles they held. Only those columns are read: an id typed into free text (an
+    // expense description, say) must not pull a stranger's name into the export.
     const seen = new Set<string>([requestedBy, ...chain.map(e => e.authorId)]);
-    const uuid = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
-    for (const sec of [callLog, custodyOrders, expenses, expenseEvents, exchangeArrivals,
-                       exchangeRunningLate, doses, careNotes]) {
-      for (const m of JSON.stringify(sec).matchAll(uuid)) seen.add(m[0].toLowerCase());
-    }
+    const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const person = (id: unknown): void => { if (typeof id === 'string' && uuid.test(id)) seen.add(id.toLowerCase()); };
+    for (const c of callLog) { person(c.startedBy); c.participantIds.forEach(person); }
+    for (const x of expenses as any[]) { person(x.paid_by); Object.keys(x.split_bp ?? {}).forEach(person); }
+    for (const x of expenseEvents as any[]) person(x.actor_id);
+    for (const x of [...exchangeArrivals, ...exchangeRunningLate] as any[]) person(x.reported_by_user_id);
+    for (const x of doses as any[]) person(x.by_user_id);
     const rosterRows = await q(
       `SELECT u.id::text AS id, u.display_name AS name,
               COALESCE((SELECT string_agg(DISTINCT g.role, ',' ORDER BY g.role)
@@ -4336,7 +4404,7 @@ export async function certifiedExportBundleFor(
     const bundle: CertifiedBundle = {
       v: 2, childId, generatedAt: now.toISOString(), requestedBy, roster, chain, attestation,
       faultReport, callLog, custodyOrders, expenses, expenseEvents, exchangeArrivals,
-      exchangeRunningLate, doses, careNotes,
+      exchangeRunningLate, doses,
     };
     // SHA-256 over the CANONICAL serialisation (sorted keys, stable numbers):
     // reproducible by a third party from the file alone. JSON.stringify of the
@@ -4913,9 +4981,13 @@ export type RevokePairedDeviceError = 'not_found';
  * policy. Idempotent on an already-revoked device, same reasoning
  * revokeGuardianInvite()/cancelDevicePairingCode() above both give for not
  * rewriting a real revocation instant on a double-tap.
+ *
+ * `ownOnly`: the caller may cut off only a phone of their own (an observer-only
+ * guardian who lost it); any other device is `not_found`.
  */
 export async function revokePairedDevice(
   pool: pg.Pool, childId: string, deviceId: string, callerId: string, now: Date,
+  opts: { ownOnly?: boolean } = {},
 ): Promise<{ ok: true } | { ok: false; reason: RevokePairedDeviceError }> {
   return withSession(pool, { roleName: 'guardian', userId: callerId, childId: null }, async (q) => {
     const rows = await q(
@@ -4925,8 +4997,9 @@ export async function revokePairedDevice(
             OR (role = 'guardian' AND target_id IN (
                   SELECT DISTINCT user_id FROM effective_guardianship WHERE child_id = $2
                 )))
+          ${opts.ownOnly ? `AND role = 'guardian' AND target_id = $3` : ''}
         FOR UPDATE`,
-      [deviceId, childId],
+      opts.ownOnly ? [deviceId, childId, callerId] : [deviceId, childId],
     );
     if (!rows.length) return { ok: false, reason: 'not_found' };
     if (!rows[0].revoked_at) {
@@ -5375,6 +5448,11 @@ export async function recoverAccount(
   if (!peek) return { ok: false, reason: 'invalid_recovery' };
   // pin_credential's owner-only policy admits a write only when the actor is that user (see signUpWithAllowance).
   return withSession(pool, { roleName: 'system', userId: peek, childId: null }, async (q) => {
+    // The account row first, then the code: the order issueRecoveryCode() takes them in. The other way round,
+    // redeeming a code while the operator replaces it is a deadlock.
+    const user = await q(
+      `SELECT id FROM app_user WHERE id = $1 AND deactivated_at IS NULL FOR UPDATE`, [peek]);
+    if (!user.length) return { ok: false, reason: 'invalid_recovery' } as const;
     const codes = await q(
       `SELECT id, user_id, expires_at, failed_attempts, revoked_at, redeemed_at
          FROM account_recovery_code WHERE token_hash = $1 FOR UPDATE`, [digest]);
@@ -5383,9 +5461,6 @@ export async function recoverAccount(
         new Date(code.expires_at) <= input.now) {
       return { ok: false, reason: 'invalid_recovery' } as const;
     }
-    const user = await q(
-      `SELECT id FROM app_user WHERE id = $1 AND deactivated_at IS NULL FOR UPDATE`, [peek]);
-    if (!user.length) return { ok: false, reason: 'invalid_recovery' } as const;
 
     const attempt = await attemptPinInTx(q, peek, input.pin);
     if (!attempt.hasCredential) return { ok: false, reason: 'pin_not_set' } as const;
@@ -5648,7 +5723,8 @@ export async function confirmGuardianInvite(
 
     const inviter = await q(
       `SELECT 1 FROM effective_guardianship
-        WHERE child_id = $1 AND user_id = $2 AND role = 'guardian' AND restricted = false`,
+        WHERE child_id = $1 AND user_id = $2 AND role = 'guardian' AND restricted = false
+          AND observer_only = false`,
       [row.child_id, inviterId]);
     if (!inviter.length) return { ok: false, reason: 'inviter_not_guardian' };
     const claimant = await q(
@@ -5920,6 +5996,14 @@ export async function learnSettingsFor(pool: pg.Pool, guardianId: string): Promi
 }
 
 /**
+ * One writer at a time per guardian for the settings and the list they gate. Without it a list being saved
+ * could read "on", wait while "off" deleted the list, and then insert rows that outlive the opt-out.
+ */
+async function lockLearnSettings(q: Query, guardianId: string): Promise<void> {
+  await q(`SELECT pg_advisory_xact_lock(hashtext('learn_settings:' || $1::text))`, [guardianId]);
+}
+
+/**
  * PUT /v1/learn/settings — partial patch merged onto the current settings
  * (or defaults), re-validated through the pure parseSettings(), upserted.
  * Turning `rulesList` off deletes this guardian's shared house rules in the
@@ -5929,6 +6013,7 @@ export async function setLearnSettings(
   pool: pg.Pool, guardianId: string, patch: Partial<LearnSettings>,
 ): Promise<LearnSettings> {
   return withSession(pool, { roleName: 'guardian', userId: guardianId, childId: null }, async (q) => {
+    await lockLearnSettings(q, guardianId);
     const cur = await q(
       `SELECT reflection, framing, rules_list, message_check
          FROM guardian_learn_settings WHERE guardian_id = $1`, [guardianId]);
@@ -6038,6 +6123,7 @@ export async function setHouseRules(
   pool: pg.Pool, guardianId: string, childId: string, rules: unknown,
 ): Promise<{ ok: true; count: number } | { ok: false; reason: 'rules_list_off' }> {
   return withSession(pool, { roleName: 'guardian', userId: guardianId, childId: null }, async (q) => {
+    await lockLearnSettings(q, guardianId);
     const s = await q(
       `SELECT reflection, framing, rules_list, message_check
          FROM guardian_learn_settings WHERE guardian_id = $1`, [guardianId]);

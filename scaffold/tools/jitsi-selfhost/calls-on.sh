@@ -60,13 +60,17 @@ envval() { grep -E "^$1=" .env | tail -n 1 | cut -d= -f2- || true; }
 # The Olive server mints one short-lived JWT per participant (adults moderate,
 # the child does not). That only means something if the stack REQUIRES a token.
 # Idempotent: added once, never rotated here (the server must keep matching it).
-JWT_ADDED=0
-if ! grep -q '^JWT_APP_SECRET=' .env; then
+# Both blocks below restart the containers, so a running stack needs --recreate.
+refuse_if_running() {
   if [ -n "$(dc ps -q 2>/dev/null)" ] && [ "$RECREATE" != 1 ]; then
-    echo "The stack is already running without JWT auth. Applying it restarts the Jitsi containers." >&2
+    echo "The stack is already running without $1. Applying it restarts the Jitsi containers." >&2
     echo "Run again with --recreate when no call is in progress." >&2
     exit 2
   fi
+}
+JWT_ADDED=0
+if ! grep -q '^JWT_APP_SECRET=' .env; then
+  refuse_if_running "JWT auth"
   SECRET="$(openssl rand -hex 32)"
   {
     echo ""
@@ -81,6 +85,26 @@ if ! grep -q '^JWT_APP_SECRET=' .env; then
   } >> .env
   JWT_ADDED=1
   echo "JWT auth configured in $STACK_DIR/.env (secret generated, not shown)."
+fi
+
+# --- who moderates: the token decides, not Jicofo -----------------------------
+# Requiring a token does not apply its moderator claim. token_affiliation (shipped in the prosody image) makes
+# moderator:true an owner and everyone else a member. Jicofo must not promote on its own: with its
+# authentication on (it follows ENABLE_AUTH) it makes EVERY token holder an owner, the child included, and with
+# auto-owner on it promotes whoever joins first. Prosody still requires the token.
+MUC_MODULES="$(envval XMPP_MUC_MODULES | tr -d '"\r')"
+case ",$MUC_MODULES," in *,token_affiliation,*) HAS_AFFILIATION=1 ;; *) HAS_AFFILIATION=0 ;; esac
+if [ "$HAS_AFFILIATION" != 1 ] || [ "$(envval JICOFO_ENABLE_AUTH)" != 0 ] || [ "$(envval ENABLE_AUTO_OWNER)" != 0 ]; then
+  [ "$JWT_ADDED" = 1 ] || refuse_if_running "the moderator rule"
+  [ "$HAS_AFFILIATION" = 1 ] || MUC_MODULES="${MUC_MODULES:+$MUC_MODULES,}token_affiliation"
+  {
+    echo ""
+    echo "# --- Olive call roles (added by calls-on.sh): the token says who moderates ---"
+    echo "XMPP_MUC_MODULES=$MUC_MODULES"
+    echo "JICOFO_ENABLE_AUTH=0"
+    echo "ENABLE_AUTO_OWNER=0"
+  } >> .env
+  echo "Moderator rule configured in $STACK_DIR/.env (adults moderate, the child does not)."
 fi
 
 # --- the address devices will use --------------------------------------------

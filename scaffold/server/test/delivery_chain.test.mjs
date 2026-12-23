@@ -361,6 +361,17 @@ let M1, ART1;
   check(g, 'a message past its retention window is expired, not delivered late', (await dbRow(a.body.id)).state, 'expired');
   check(g, 'while the live one is delivered', (await dbRow(b.body.id)).state, 'delivered');
 
+  // The worker was down for hours: a message past its two-hour grace goes to its next slot, not out late.
+  check(g, 'bedtime four hours ago', (await putParts(dadTok, [bedtimeAt(-240)])).status, 200);
+  const late = await send(CHILD, dadTok);
+  await admin.query(`UPDATE delivery_intent SET scheduled_at = now() - interval '3 hours' WHERE id = $1`, [late.body.id]);
+  await tick();
+  const lateRow = await dbRow(late.body.id);
+  check(g, 'a message three hours overdue is not delivered late', lateRow.state, 'ready');
+  check(g, 'it is scheduled again, in the future', new Date(lateRow.scheduled_at) > new Date(), true);
+  await admin.query(`DELETE FROM delivery_intent WHERE id = $1`, [late.body.id]);
+  check(g, 'bedtime now again', (await putParts(dadTok, [bedtimeAt(0)])).status, 200);
+
   // a delivered message whose window then closed disappears from her inbox and media
   await admin.query(`UPDATE delivery_intent SET expires_at = now() - interval '1 minute' WHERE id = $1`, [b.body.id]);
   const inbox = await call('GET', `/v1/children/${CHILD}/inbox`, childTok);

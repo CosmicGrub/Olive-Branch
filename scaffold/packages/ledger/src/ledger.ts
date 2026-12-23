@@ -253,7 +253,8 @@ export function verifyExport(
   if (chain.length !== att.entryCount) reasons.push('entry count differs');
   const head = chain.length ? chain[chain.length - 1].hash : GENESIS;
   if (head !== att.headHash) reasons.push('head hash differs');
-  if (sha256Hex(canonicalJson(chain)) !== att.bundleHash) {
+  // Exports made before the canonical form hashed JSON.stringify(chain); they stay verifiable.
+  if (sha256Hex(canonicalJson(chain)) !== att.bundleHash && sha256Hex(JSON.stringify(chain)) !== att.bundleHash) {
     reasons.push('bundle hash differs');
   }
   return reasons.length ? { ok: false, reasons } : { ok: true };
@@ -310,7 +311,7 @@ export interface RosterEntry { id: string; name: string; role: string; }
  * "here is the record, and here is exactly where it does not verify" than by
  * nothing), a roster mapping every id to a name, and the other court-relevant
  * records: custody order history, the expense ledger with its append-only
- * history, exchange logs, doses and care notes.
+ * history, exchange logs and doses. Care notes are never part of it (§12.5).
  */
 export interface CertifiedBundle {
   v: 2;
@@ -328,7 +329,6 @@ export interface CertifiedBundle {
   exchangeArrivals: unknown[];
   exchangeRunningLate: unknown[];
   doses: unknown[];
-  careNotes: unknown[];
 }
 
 /** SHA-256 over the canonical form: reproducible by anyone from the file. */
@@ -374,6 +374,9 @@ export function verifyCertifiedBundle(
   if (sha256Hex(canonicalJson(b.chain)) !== b.attestation.bundleHash) {
     reasons.push('attestation chain hash differs');
   }
+
+  if (b.attestation.childId !== b.childId) reasons.push('attestation is for a different child');
+  if (b.chain.some(e => e.childId !== b.childId)) reasons.push('chain has an entry for a different child');
 
   const roster = new Set(b.roster.map(r => r.id));
   if (roster.size !== b.roster.length) reasons.push('roster has duplicate ids');
