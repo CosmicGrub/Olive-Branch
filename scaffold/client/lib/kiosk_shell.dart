@@ -122,6 +122,7 @@ class _KioskShellState extends State<KioskShell> with WidgetsBindingObserver {
     _channel = widget.channel ?? KioskChannel();
     WidgetsBinding.instance.addObserver(this);
     KioskSurfaceSignal.current.value = _stateValue.surface;
+    GrownUpProofScope.shell = _grownUpProves;
     _engage();
   }
 
@@ -239,6 +240,7 @@ class _KioskShellState extends State<KioskShell> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     KioskSurfaceSignal.current.value = null;
+    if (GrownUpProofScope.shell == _grownUpProves) GrownUpProofScope.shell = null; // not another shell's
     _sub?.cancel();
     super.dispose();
   }
