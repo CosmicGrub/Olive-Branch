@@ -155,7 +155,7 @@ class _FamilySyncScreenState extends State<FamilySyncScreen> {
         await widget.clipboard.write(out.text);
         if (out.count == 0) return 'Copied. There is nothing new in it, but it tells the other phone what this one has.';
         return out.more
-            ? 'Copied part of the updates. Paste it on the other phone, then copy again for the rest.'
+            ? 'Copied part of the updates. Paste it on the other phone, copy an update there and paste it here, then copy again for the rest.'
             : 'Copied. Paste it on the other phone.';
       });
 

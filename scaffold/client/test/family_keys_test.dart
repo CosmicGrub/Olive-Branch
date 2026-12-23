@@ -178,6 +178,25 @@ void main() {
       expect(ring.fkEpochs, isEmpty);
     });
 
+    test('a rotation whose guardian key does not check out leaves the keyring exactly as it was', () async {
+      final (_, LedgerState s) = await family();
+      final RotationPlan plan = await planKeyRotation(s, random: Random(9));
+      final List<Map<String, Object?>> wraps = (plan.body['wraps']! as List<Object?>).cast<Map<String, Object?>>();
+      final Uint8List flipped = Uint8List.fromList(wraps.firstWhere((Map<String, Object?> w) => hexOf(w['to']! as Uint8List) == mom.keyHex)['gk']! as Uint8List);
+      flipped[flipped.length - 1] ^= 1;
+      List<Object?> withGk(Uint8List? gk) => <Object?>[for (final Map<String, Object?> w in wraps) <String, Object?>{...w, 'gk': gk}];
+      for (final Map<String, Object?> bad in <Map<String, Object?>>[
+        <String, Object?>{...plan.body, 'gkc': Uint8List(32)},
+        <String, Object?>{...plan.body, 'wraps': withGk(flipped)},
+        <String, Object?>{...plan.body, 'wraps': withGk(null)},
+      ]) {
+        final FamilyKeyring ring = FamilyKeyring(guardianDevice: true);
+        expect(await openKeyRotation(fid: s.fid!, body: bad, device: mom.key, agreement: mom.agree, ring: ring), isFalse);
+        expect(ring.fkEpochs, isEmpty);
+        expect(ring.gkEpochs, isEmpty);
+      }
+    });
+
     test('a legacy tablet with no agreement key yet is left out until it upgrades', () async {
       final Fam f = await Fam.found(mom, legacyFids: <String>['local-x']);
       await f.add(mom, EntryType.deviceAdd, f.childBody(kid, legacy: true, bare: true));

@@ -209,7 +209,8 @@ Future<RotationPlan> planKeyRotation(LedgerState state, {Random? random}) async 
 }
 
 /// Opens this device's wraps from a `key.rotate` body and puts what it can open into [ring], checking each key
-/// against the published commitment. A child device's keyring takes the FK wrap only.
+/// against the published commitment. A child device's keyring takes the FK wrap only. All or nothing: false means
+/// [ring] was not touched.
 Future<bool> openKeyRotation({
   required List<int> fid,
   required Map<String, Object?> body,
@@ -224,14 +225,16 @@ Future<bool> openKeyRotation({
     final Uint8List? fk = await unwrapKey(
         fid: fid, epoch: epoch, kind: 'fk', ownDeviceKey: device.publicKey, agreement: agreement, wrapped: m['fk']! as Uint8List);
     if (fk == null || !bytesEqual(await keyCommit('fk', fid, epoch, fk), body['fkc']! as Uint8List)) return false;
-    ring.putFk(epoch, fk);
     final Object? gw = m['gk'];
-    if (gw != null && ring.guardianDevice) {
-      final Uint8List? gk = await unwrapKey(
+    Uint8List? gk;
+    if (ring.guardianDevice) {
+      if (gw == null) return false; // a grown-up's device always gets both keys
+      gk = await unwrapKey(
           fid: fid, epoch: epoch, kind: 'gk', ownDeviceKey: device.publicKey, agreement: agreement, wrapped: gw as Uint8List);
       if (gk == null || !bytesEqual(await keyCommit('gk', fid, epoch, gk), body['gkc']! as Uint8List)) return false;
-      ring.putGk(epoch, gk);
     }
+    ring.putFk(epoch, fk);
+    if (gk != null) ring.putGk(epoch, gk);
     return true;
   }
   return false; // nothing was addressed to this device: it gets nothing

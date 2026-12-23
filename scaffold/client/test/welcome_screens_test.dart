@@ -248,6 +248,31 @@ void main() {
       _noLoadedWords(t);
     });
 
+    testWidgets('a request for some of the children names exactly which, and says so when a name is not known', (t) async {
+      await _size(t);
+      const List<WelcomeChild> kids = <WelcomeChild>[WelcomeChild('ivy', 'Ivy'), WelcomeChild('max', 'Max'), WelcomeChild('zoe', 'Zoe')];
+      Future<void> open(List<String> ids) async {
+        final World w = await World.make();
+        await w.svc(w.mom).propose(w.draft(MemberProfile.defaults(Preset.trustedCarer, children: ids)));
+        final WelcomeService d = w.svc(w.dad!);
+        await _show(
+            t,
+            WelcomeRequestScreen(
+                service: d, request: (await d.overview()).forMe.single, childName: 'Ivy', children: kids,
+                confirmPin: () async => true, onDone: (WelcomeAnswer a) {}));
+      }
+
+      await open(<String>['max']);
+      expect(find.text('Max'), findsOneWidget);
+      expect(find.textContaining('as a carer for Max'), findsOneWidget);
+      expect(_allText(t), isNot(contains('ivy')));
+      await open(<String>['max', 'zoe']);
+      expect(find.text('Max and Zoe'), findsOneWidget);
+      await open(<String>['gone', 'max']);
+      expect(find.text('Max and a child this phone does not know'), findsOneWidget);
+      _noLoadedWords(t);
+    });
+
     testWidgets('yes needs the PIN: a wrong one records nothing, a right one records a signed yes', (t) async {
       await _size(t);
       final World w = await World.make();
