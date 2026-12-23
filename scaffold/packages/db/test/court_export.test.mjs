@@ -557,6 +557,9 @@ const chain = await seedFamily();
 {
   await admin.query(`UPDATE app_user SET court_tier = true WHERE id = $1`, [DAD]);
   await admin.query(`DELETE FROM export_record WHERE child_id = $1`, [IVY]);
+  // an unrelated account whose id someone typed into a free-text field
+  const SNOOPED = randomUUID();
+  await admin.query(`INSERT INTO app_user (id, display_name, home_tz) VALUES ($1,'Unrelated Person','America/Chicago')`, [SNOOPED]);
   const CO = randomUUID(), EXP = randomUUID(), MED = randomUUID();
   await admin.query(
     `INSERT INTO custody_order (id, child_id, order_tz, pattern, anchor_local_date, exchange_time, effective_from, effective_to)
@@ -566,7 +569,8 @@ const chain = await seedFamily();
      VALUES ($1,'America/New_York','alternating_weeks','2026-04-06','18:00','2026-04-01')`, [IVY]);
   await admin.query(
     `INSERT INTO expense (id, child_id, paid_by, amount_cents, category, incurred_on, split_rule, description)
-     VALUES ($1,$2,$3,8900,'medical','2026-05-01','{"payerSharePercent":50}','Orthodontist co-pay')`, [EXP, IVY, DAD]);
+     VALUES ($1,$2,$3,8900,'medical','2026-05-01','{"payerSharePercent":50}',$4)`,
+    [EXP, IVY, DAD, `Orthodontist co-pay ${SNOOPED}`]);
   await admin.query(
     `INSERT INTO exchange_arrival_event (child_id, scheduled_at, arrived_at, delay_minutes, reported_by_user_id)
      VALUES ($1,'2026-05-02T22:00:00Z','2026-05-02T22:12:00Z',12,$2)`, [IVY, DAD]);
@@ -612,6 +616,9 @@ const chain = await seedFamily();
     b?.roster.find(x => x.id === MOM)?.role, 'not_a_guardian_of_this_child');
   check('G roster', 'every id the bundle mentions that is a person has a roster entry',
     (() => { const ids = new Set(b.roster.map(x => x.id)); return [DAD, MOM].every(i => ids.has(i)); })(), true);
+  check('G roster', 'a UUID typed into an expense description does not look up that account',
+    b?.roster.some(x => x.id === SNOOPED), false);
+  await admin.query(`DELETE FROM app_user WHERE id = $1`, [SNOOPED]);
   check('G roster', 'the roster is sorted by id (deterministic)',
     b?.roster.map(x => x.id).join() === [...b.roster.map(x => x.id)].sort().join(), true);
 

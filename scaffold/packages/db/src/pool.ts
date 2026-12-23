@@ -3176,7 +3176,7 @@ export async function proposeExpense(
        VALUES ($1, $2, $3, $4, $5, $6::date, $7, $8::jsonb, $9, $10::jsonb)
        RETURNING ${EXPENSE_ROW_COLUMNS}`,
       [childId, actorUserId, input.description, input.amountCents, input.category, input.incurredOn,
-       input.receiptKey ?? null, JSON.stringify({ payerSharePercent: input.payerSharePercent }),
+       input.receiptKey ?? null, JSON.stringify({ payerSharePercent }),
        input.currency ?? 'USD', JSON.stringify(splitBp)],
     );
     return rowToExpense(rows[0]);
@@ -3232,6 +3232,7 @@ export const EXPENSE_RESOLUTIONS: Record<string, string> = {
  * child_id check, a guardian holding a live edge to child A (and therefore
  * passing the outer `action:'expense.resolve'` gate) could resolve an
  * expense belonging to child B just by guessing/observing its id --
+    let payerSharePercent = input.payerSharePercent;
  * `expense_no_child`'s RLS only ever excludes the `child` role, it does
  * nothing to scope by child, so this query is the actual lateral-privilege
  * boundary here, the same class of check graph.test.mjs's own "H3 LATERAL
@@ -3241,6 +3242,9 @@ export const EXPENSE_RESOLUTIONS: Record<string, string> = {
  * honest "not found," not a 500, mirroring `recordCallEnd()`'s own
  * `WHERE ended_at IS NULL` idempotent-miss shape.
  */
+      // The explicit split is the truth; the legacy whole-percent field must describe the same
+      // expense, because the Flutter ledger reads only that one.
+      payerSharePercent = Math.round(splitBp[actorUserId] / 100);
 export type ResolveExpenseResult =
   | { ok: true; expense: Expense; selfAccepted?: boolean }
   | { ok: false; reason: 'not_found' }
@@ -4316,14 +4320,24 @@ export async function certifiedExportBundleFor(
 
     const attestation = certify(chain, childId, now.toISOString());
 
-    // The roster: every id that appears anywhere in the bundle, plus everyone
+    // The roster: every person the bundle's records refer to, plus everyone
     // who has ever held an edge to this child, with the roles they held.
     const seen = new Set<string>([requestedBy, ...chain.map(e => e.authorId)]);
-    const uuid = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
-    for (const sec of [callLog, custodyOrders, expenses, expenseEvents, exchangeArrivals,
-                       exchangeRunningLate, doses, careNotes]) {
-      for (const m of JSON.stringify(sec).matchAll(uuid)) seen.add(m[0].toLowerCase());
-    }
+    // Only columns that ARE user references. A UUID typed into an expense description or a
+    // care note must never pull an unrelated account's name into the file.
+    const refs = (rows: any[], ...cols: string[]) => {
+      for (const r of rows) for (const c of cols) {
+        for (const id of [r[c]].flat()) if (typeof id === 'string') seen.add(id.toLowerCase());
+      }
+    };
+    refs(callLog, 'startedBy', 'participantIds');
+    refs(custodyOrders, 'side_a_guardian_id', 'side_b_guardian_id');
+    refs(expenses, 'paid_by');
+    for (const e of expenses as any[]) for (const id of Object.keys(e.split_bp ?? {})) seen.add(id);
+    refs(expenseEvents, 'actor_id');
+    refs([...exchangeArrivals, ...exchangeRunningLate], 'reported_by_user_id');
+    refs(doses, 'by_user_id');
+    refs(careNotes, 'from_user_id');
     const rosterRows = await q(
       `SELECT u.id::text AS id, u.display_name AS name,
               COALESCE((SELECT string_agg(DISTINCT g.role, ',' ORDER BY g.role)
