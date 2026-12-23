@@ -109,9 +109,9 @@ import { dirname, join } from 'node:path';
 import { DateTime } from 'luxon';
 import { existsSync, mkdirSync, readdirSync, unlinkSync } from 'node:fs';
 import { createPool, withSystemSession, childCtxFor, purgeExpiredChallenges, endStaleCalls,
-         adoptUntrackedBlobs, orphanedUploads, releaseMediaUpload, MEDIA_ORPHAN_AGE_HOURS }
+         adoptUntrackedBlobs, orphanedUploads, sweepOrphanedUpload, MEDIA_ORPHAN_AGE_HOURS }
   from '../packages/db/src/pool.mjs';
-import { materialize } from '../packages/delivery-engine/src/materialize.mjs';
+import { materialize, PAST_GRACE_MINUTES } from '../packages/delivery-engine/src/materialize.mjs';
 import { notifyDevices } from '../packages/transport/src/notify.mjs';
 import { FilesystemStorage, reap } from '../packages/storage/src/storage.mjs';
 import { digestRecordFor, DIGEST_LEAD_DAYS } from '../packages/storage/src/retention.mjs';
@@ -325,6 +325,7 @@ export const DEFAULT_DELIVER_BATCH = 200;
 // The push step: how many children are notified at once, and how long the whole step may take.
 export const PUSH_CONCURRENCY = 4;
 export const PUSH_BUDGET_MS = 20_000;
+const INTENDED_SILENCE = new Set(['gated_quiet_hours', 'no_push_capability']);
 
 /**
  * The DELIVERY WORKER -- the step that, until this existed, nothing in the
@@ -373,6 +374,19 @@ export async function runDeliverSweep(pool, opts = {}) {
   } catch (e) { out.errors.push(`expire: ${String(e?.message ?? e).slice(0, 200)}`); }
 
   try {
+    // A message whose instant passed more than PAST_GRACE_MINUTES ago (the worker was down) goes back through the
+    // engine, which rolls an open-ended one to its next slot and expires a dated one. Claiming it as it stands
+    // would hand her several missed nights at once.
+    await withSystemSession(pool, (q) => q(
+      `UPDATE delivery_intent
+          SET state = 'pending', scheduled_at = NULL, materialized_tz = NULL, materialized_at = NULL
+        WHERE state = 'ready' AND scheduled_at < $1::timestamptz AND expires_at > now()
+          AND NOT EXISTS (SELECT 1 FROM child c
+                           WHERE c.id = delivery_intent.child_id AND c.deceased_at IS NOT NULL)`,
+      [now.minus({ minutes: PAST_GRACE_MINUTES }).toUTC().toISO()]));
+  } catch (e) { out.errors.push(`overdue: ${String(e?.message ?? e).slice(0, 200)}`); }
+
+  try {
     out.rematerialized = await runRematerializeSweep(pool, { now, batchLimit: opts.rematerializeLimit });
     if (out.rematerialized.errored > 0) out.errors.push(`rematerialize: ${out.rematerialized.errored} row(s) errored`);
   } catch (e) { out.errors.push(`rematerialize: ${String(e?.message ?? e).slice(0, 200)}`); }
@@ -411,8 +425,10 @@ export async function pushDelivered(pool, out, { notify, concurrency = PUSH_CONC
       try {
         const results = await notify(pool, { childId }, {
           kind: 'message_ready', ref: intentId, collapseKey: 'message_ready' });
-        // silent: gated by quiet hours, or no push-capable device: delivered, not woken
-        kind = results.some((x) => x.ok) ? 'pushed' : results.length === 0 ? 'noDevice' : 'silent';
+        // silent: gated by quiet hours, or no push-capable device: delivered, not woken. Any other code is a
+        // provider that refused or broke (notifyDevices() returns those, it does not throw them).
+        kind = results.some((x) => x.ok) ? 'pushed' : results.length === 0 ? 'noDevice'
+          : results.every((x) => INTENDED_SILENCE.has(x.code)) ? 'silent' : 'pushFailed';
       } catch { kind = 'pushFailed'; } // the message is already delivered; a push error is not a delivery error
       if (!over) count[kind]++;
     }
@@ -459,9 +475,9 @@ export async function runOrphanMediaSweep(pool, storage, opts = {}) {
                 rowsDeleted: 0, failed: [] };
   for (const key of keys) {
     try {
-      const existed = await storage.delete(key);
-      if (existed) out.blobsDeleted++; else out.blobsAlreadyGone++;
-      await releaseMediaUpload(pool, key);
+      const done = await sweepOrphanedUpload(pool, key, (k) => storage.delete(k));
+      if (done === 'claimed') continue; // a message took it after it was listed
+      if (done === 'deleted') out.blobsDeleted++; else out.blobsAlreadyGone++;
       out.rowsDeleted++;
     } catch (e) {
       out.failed.push(key); // row kept: retried next sweep
@@ -621,7 +637,12 @@ export async function runExpiryDigestJob(pool, opts = {}) {
   const leadDays = opts.leadDays ?? DIGEST_LEAD_DAYS;
   const limit = opts.batchLimit ?? DEFAULT_DIGEST_BATCH;
 
-  const arts = await withSystemSession(pool, (q) => q(
+  // Every qualifying row, `limit` at a time: one fixed first page would show the same children every night and
+  // never reach the ones after them.
+  const arts = [];
+  for (let page = null; page === null || page.length === limit;) {
+    const last = arts[arts.length - 1] ?? null;
+    page = await withSystemSession(pool, (q) => q(
     `SELECT id, child_id, kind,
             to_char(captured_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS captured_at,
             preserved,
@@ -630,10 +651,14 @@ export async function runExpiryDigestJob(pool, opts = {}) {
       WHERE NOT preserved AND expires_at IS NOT NULL
         AND expires_at > $1::timestamptz
         AND expires_at <= $1::timestamptz + make_interval(days => $2::int)
-      ORDER BY child_id, expires_at
+        AND ($4::uuid IS NULL OR (child_id, id) > ($4::uuid, $5::uuid))
+      ORDER BY child_id, id
       LIMIT $3`,
-    [now.toISOString(), leadDays, limit],
-  ));
+    [now.toISOString(), leadDays, limit, last?.child_id ?? null, last?.id ?? null],
+    ));
+    arts.push(...page);
+  }
+  arts.sort((x, y) => (x.expires_at < y.expires_at ? -1 : x.expires_at > y.expires_at ? 1 : 0));
 
   const byChild = new Map();
   for (const a of arts) {
@@ -672,7 +697,7 @@ export async function runExpiryDigestJob(pool, opts = {}) {
   ));
 
   return { scanned: arts.length, children: byChild.size, recorded, unchanged, errored,
-    purged: purged.length, batchLimitHit: arts.length === limit };
+    purged: purged.length, batchLimitHit: false };
 }
 
 // ----------------------------------------------------------------- backup ---

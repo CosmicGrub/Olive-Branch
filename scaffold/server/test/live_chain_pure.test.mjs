@@ -193,10 +193,11 @@ check('E host', 'garbage -> default', hostIntervalFromEnv({ DELIVERY_TICK_MS: 'f
   await pushDelivered(null, many, { notify: async (_p, { childId }) => {
     peak = Math.max(peak, ++busy); await new Promise((res) => setTimeout(res, 5)); busy--;
     if (childId === 'c0') throw new Error('boom');
-    return childId === 'c1' ? [] : childId === 'c2' ? [{ ok: false }] : [{ ok: true }];
+    return childId === 'c1' ? [] : childId === 'c2' ? [{ ok: false, code: 'gated_quiet_hours' }]
+      : childId === 'c3' ? [{ ok: false, code: 'fcm_unavailable' }] : [{ ok: true }];
   } });
-  check('E push', 'every child gets exactly one outcome; one failure stops nobody; the fan-out is bounded',
-    `${many.pushed}/${many.noDevice}/${many.silent}/${many.pushFailed} peak=${peak}`, '7/1/1/1 peak=4');
+  check('E push', 'every child gets exactly one outcome; a refused push is a failure, not silence; one failure stops nobody; the fan-out is bounded',
+    `${many.pushed}/${many.noDevice}/${many.silent}/${many.pushFailed} peak=${peak}`, '6/1/1/2 peak=4');
   const hung = { toPush: [['c1', 'i1'], ['c2', 'i2'], ['c3', 'i3']] };
   const began = Date.now();
   await pushDelivered(null, hung, { concurrency: 2, budgetMs: 100,

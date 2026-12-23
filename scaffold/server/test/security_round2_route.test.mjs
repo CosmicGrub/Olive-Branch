@@ -443,8 +443,14 @@ let ga1Key, ga2Key, kidKey;
   check('F storageKey', 'positive control: the uploader posting her own key succeeds (201)', good.status, 201);
   check('F storageKey', 'the artifact points at exactly that key',
     (await admin.query(`SELECT storage_key FROM media_artifact WHERE id = $1`, [good.body.artifactId])).rows[0]?.storage_key, ga1Key);
-  const reuse = await err(T.GA1, ga1Key);
-  check('F storageKey', 'the same blob cannot back a second message (409 storage_key_in_use)', reuse, '409/storage_key_in_use');
+  const again = await msg(T.GA1, ga1Key);
+  check('F storageKey', 'the identical send repeated (its first answer was lost) gets the message it already made',
+    `${again.status}/${again.body.artifactId === good.body.artifactId}`, '201/true');
+  check('F storageKey', 'and there is still one artifact for that key',
+    (await admin.query(`SELECT count(*)::int AS n FROM media_artifact WHERE storage_key = $1`, [ga1Key])).rows[0].n, 1);
+  // The same blob behind anything else is refused: here the stored message is made to differ.
+  await admin.query(`UPDATE media_artifact SET duration_ms = COALESCE(duration_ms, 0) + 1 WHERE storage_key = $1`, [ga1Key]);
+  check('F storageKey', 'the same blob cannot back a different message (409 storage_key_in_use)', await err(T.GA1, ga1Key), '409/storage_key_in_use');
   const kidGood = await msg(T.KID, kidKey);
   check('F storageKey', 'the child posting her own uploaded key succeeds (201)', kidGood.status, 201);
 }
