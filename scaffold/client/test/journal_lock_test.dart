@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:olive_client/journal_lock.dart';
 import 'package:olive_client/journal_screen.dart';
+import 'package:olive_client/local_pin.dart';
 import 'package:olive_client/local_services.dart';
 import 'package:olive_client/local_store.dart';
 import 'package:olive_client/store_cipher.dart';
@@ -17,6 +18,18 @@ LocalServices _device(MemoryStoreBackend b) => LocalServices(
     store: LocalStore(backend: b, cipher: AesGcmStoreCipher(_key)), childId: 'ivy', isLive: false, demoSeeds: false);
 
 JournalLock _lock({DateTime Function()? now}) => JournalLock.forChild(iterations: 1000, now: now);
+
+class _FlakyPins extends MemoryLocalPinRepository {
+  bool fail = false;
+  @override
+  Future<LocalPinRecord?> load() async => fail ? throw StateError('busy') : super.load();
+}
+
+Future<LocalPinRecord?> _record(String code) async {
+  final MemoryLocalPinRepository r = MemoryLocalPinRepository();
+  await LocalPinService(r, iterations: 1000).setPin(code);
+  return r.load();
+}
 
 Future<void> _show(WidgetTester t, Widget w) async {
   t.view.physicalSize = const Size(700, 2400);
@@ -75,6 +88,19 @@ void main() {
       expect(record, contains('hash'));
     });
 
+    test('a lock that cannot be read is not "no lock"', () async {
+      final repo = _FlakyPins();
+      await repo.save((await _record('1234'))!);
+      repo.fail = true;
+      final JournalLock l = JournalLock(LocalPinService(repo, iterations: 1000));
+      await expectLater(l.isOn(), throwsStateError);
+      expect(await l.tryOpen('0000'), JournalOpen.wrong);
+      repo.fail = false;
+      expect(await l.isOn(), isTrue);
+      expect(await l.tryOpen('0000'), JournalOpen.wrong);
+      expect(await l.tryOpen('1234'), JournalOpen.opened);
+    });
+
     test('turning it off leaves no lock', () async {
       final JournalLock l = _lock();
       await l.turnOn('2580');
@@ -109,6 +135,12 @@ void main() {
       await _type(t, '2580');
       expect(find.text('Locked with my code'), findsOneWidget);
       expect(await _lock().isOn(), isTrue);
+    });
+
+    testWidgets('a journal whose lock cannot be read stays closed', (WidgetTester t) async {
+      final _FlakyPins repo = _FlakyPins()..fail = true;
+      await _show(t, JournalScreen(childName: 'Ivy', lock: JournalLock(LocalPinService(repo, iterations: 1000)), childAge: 13));
+      expect(find.text('This journal is locked.'), findsOneWidget);
     });
 
     testWidgets('a locked journal shows only the keypad: no pages, no privacy line, until the right code', (WidgetTester t) async {

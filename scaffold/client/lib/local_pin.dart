@@ -260,12 +260,19 @@ class LocalPinService {
   Future<LocalPinRecord?> _record() async {
     if (_loaded) return _cache;
     try {
-      _cache = await _repo.load();
+      await requireReadable();
     } catch (_) {
-      _cache = null;
+      return null; // not remembered: the next question reads again
     }
-    _loaded = true;
     return _cache;
+  }
+
+  /// Throws whatever the store throws when the record cannot be read, for a caller that must not take "could not be
+  /// read" for "no PIN" ([isSet] and [verify] do).
+  Future<void> requireReadable() async {
+    if (_loaded) return;
+    _cache = await _repo.load();
+    _loaded = true;
   }
 
   Future<bool> isSet() async => (await _record()) != null;

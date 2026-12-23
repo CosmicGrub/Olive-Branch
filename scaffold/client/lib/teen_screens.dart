@@ -675,7 +675,7 @@ class _TeenJournalState extends State<TeenJournalScreen> {
     try {
       on = widget.lock != null && await widget.lock!.isOn();
     } catch (_) {
-      // An unreadable lock record behaves as no lock; the pages are sealed regardless.
+      on = true; // could not be read just now, which is not "no lock"
     }
     if (mounted) setState(() => _locked = on);
   }
