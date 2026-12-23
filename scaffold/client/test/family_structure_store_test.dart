@@ -145,6 +145,16 @@ void main() {
       expect(u.state, 'applied');
       expect(names(await r.kid()), isEmpty);
     });
+    test('undoing the second of two held changes does not tell her the first', () async {
+      final Rig r = await Rig.make();
+      await r.add(putPerson(person('p1', 'Dana', 'step_parent', null, <String>['message'])));
+      final FamilyWrite a = await r.add(putPerson(person('p1', 'Aunt Dana', 'step_parent', null, <String>['message'])), hold);
+      final FamilyWrite b = await r.add(putPerson(person('p1', 'Auntie', 'step_parent', null, <String>['message'])), hold);
+      expect((await r.svc.undo(guardian, actorName: 'Dad', yearsOld: 7, changeId: b.id!)).state, 'held');
+      expect(names(await r.kid()), <String>['Dana']);
+      expect((await r.svc.undo(guardian, actorName: 'Dad', yearsOld: 7, changeId: a.id!)).state, 'applied');
+      expect(names(await r.kid()), <String>['Dana']);
+    });
     test('the history only grows: ids are unique and sequence is strictly increasing', () async {
       final Rig r = await Rig.make();
       for (int i = 0; i < 5; i++) {

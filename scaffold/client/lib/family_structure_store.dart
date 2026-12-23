@@ -20,6 +20,8 @@
 //    entry (and a release is a new entry);
 //  - a story is guardian-authored text, bounded by validateStory (F7); this file has
 //    no way to generate one.
+import 'dart:convert';
+
 import 'family_structure_logic.dart';
 import 'local_services.dart';
 import 'local_store.dart';
@@ -380,8 +382,13 @@ class FamilyService {
     final FamilyStructure intended = _withOrder(foldIntended(_base(s), _entries(s)), order);
     final Map<String, Object?> inv = invertOp(ch.op!, intended);
     final bool reached = releasedIds(_entries(s), t).contains(changeId);
-    // Undoing something that never reached her must not announce anything to her: now.
-    final Map<String, Object?> tm = timing ?? (reached ? defaultTiming(inv).toJson() : Timing.now.toJson());
+    // Undoing something that never reached her must not tell her anything: now, when that leaves things as she knows them.
+    // When it would show her an earlier change she has not been told about either, it is held like that one.
+    final FamilyStructure hers = _withOrder(foldReleased(_base(s), _entries(s), t), order);
+    final Map<String, Object?>? reaches = opForReleased(hers, withBefore(intended, inv));
+    final bool quiet = reaches == null || jsonEncode(applyOp(hers, reaches).toJson()) == jsonEncode(hers.toJson());
+    final Map<String, Object?> tm =
+        timing ?? (reached ? defaultTiming(inv) : quiet ? Timing.now : Timing.hold).toJson();
     return _append(principal, actorName, yearsOld, order, inv, tm, null, changeId);
   }
 
