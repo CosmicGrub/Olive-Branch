@@ -37,8 +37,18 @@ const settle = async (p) => { try { return await p; } catch (e) { return { threw
 // ---- A · an observer-only guardian reads and never writes (MASTERFILE 17.3) -------
 {
   const g = 'A observer';
+  // The devices of KID's family. The lookup is answered the way Postgres would, from the conditions it really sends.
+  const devices = { [id(6)]: { role: 'guardian', target: DAD }, [id(7)]: { role: 'guardian', target: MOM },
+    [DEVICE]: { role: 'child', target: KID } };
+  const lockedDevice = (sql, p) => {
+    const d = devices[p[0]];
+    if (!d) return [];
+    const own = /role = 'guardian' AND target_id = \$3/.test(sql) && p[2];
+    return own && !(d.role === 'guardian' && d.target === p[2]) ? [] : [{ id: p[0], revoked_at: null }];
+  };
   for (const observer of [false, true]) {
-    const pool = fakePool((sql) => (/lower\(g\.valid\)/.test(sql)
+    const pool = fakePool((sql, p) => (/FROM paired_device .*FOR UPDATE/.test(sql) ? lockedDevice(sql, p)
+      : /lower\(g\.valid\)/.test(sql)
       ? [{ child_id: KID, user_id: DAD, role: 'guardian', scope: {}, observer_only: observer, restricted: false,
            valid_from: null, valid_to: null, expires_at: null, closed_at: null }] : []));
     const routes = [];
@@ -50,14 +60,23 @@ const settle = async (p) => { try { return await p; } catch (e) { return { threw
       return out.body?.error ?? out.status ?? out.threw;
     };
     const pair = await call('POST', '/v1/children/:childId/device-pairing-codes');
-    const revoke = await call('POST', '/v1/children/:childId/paired-devices/:deviceId/revoke', { deviceId: DEVICE });
+    const revoke = async (deviceId) => {
+      const before = pool.log.length;
+      const out = await call('POST', '/v1/children/:childId/paired-devices/:deviceId/revoke', { deviceId });
+      const writes = pool.log.slice(before).filter((x) => /^UPDATE paired_device SET revoked_at/.test(x.sql) && x.p[0] === deviceId);
+      return `${out}/${writes.length}`;
+    };
+    const own = await revoke(id(6)), others = await revoke(id(7)), childs = await revoke(DEVICE), none = await revoke(id(8));
     const list = await call('GET', '/v1/children/:childId/paired-devices');
     const who = observer ? 'an observer' : 'a full guardian';
     check(g, `${who}: creating a pairing code is ${observer ? 'refused' : 'past the guardian check'}`,
       pair === 'not_a_guardian_of_child', observer);
-    check(g, `${who}: revoking a device is ${observer ? 'refused' : 'past the guardian check'}`,
-      revoke === 'not_a_guardian_of_child', observer);
-    check(g, `${who}: nothing was written`, pool.log.some((x) => observer && /^(INSERT|UPDATE|DELETE)/.test(x.sql)), false);
+    const refused = 'not_a_guardian_of_child/0';
+    check(g, `${who}: their own lost phone is revoked`, own, '200/1');
+    check(g, `${who}: another guardian's device is ${observer ? 'refused' : 'revoked'}`, others, observer ? refused : '200/1');
+    check(g, `${who}: the child's device is ${observer ? 'refused' : 'revoked'}`, childs, observer ? refused : '200/1');
+    check(g, `${who}: a device that is not in the family is ${observer ? 'refused the same way' : 'not found'}`,
+      none, observer ? refused : 'not_found/0');
     check(g, `${who}: the list of devices is a read and stays open`, list, 200);
   }
 }

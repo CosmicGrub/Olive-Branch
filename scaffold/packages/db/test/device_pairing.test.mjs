@@ -220,6 +220,11 @@ let guardianDeviceId;
   check('E revoke', 'the device is genuinely still NOT revoked after the stranger\'s attempt',
     await isPairedDeviceRevoked(pool, redeemedDeviceId), false);
 
+  // ownOnly (an observer-only guardian): the child's device is out of reach, and stays connected.
+  const ownOnlyChild = await revokePairedDevice(pool, CHILD_A, redeemedDeviceId, GUARDIAN_B, new Date(), { ownOnly: true });
+  check('E revoke', "ownOnly: the child's device is not_found", ownOnlyChild.reason, 'not_found');
+  check('E revoke', 'ownOnly: and it is still NOT revoked', await isPairedDeviceRevoked(pool, redeemedDeviceId), false);
+
   // GUARDIAN_B (NOT the device's own target — DAD/GUARDIAN_A redeemed it —
   // but a real co-guardian of the SAME child) can revoke it: family scope,
   // not narrow ownership.

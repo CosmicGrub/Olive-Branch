@@ -4981,9 +4981,13 @@ export type RevokePairedDeviceError = 'not_found';
  * policy. Idempotent on an already-revoked device, same reasoning
  * revokeGuardianInvite()/cancelDevicePairingCode() above both give for not
  * rewriting a real revocation instant on a double-tap.
+ *
+ * `ownOnly`: the caller may cut off only a phone of their own (an observer-only
+ * guardian who lost it); any other device is `not_found`.
  */
 export async function revokePairedDevice(
   pool: pg.Pool, childId: string, deviceId: string, callerId: string, now: Date,
+  opts: { ownOnly?: boolean } = {},
 ): Promise<{ ok: true } | { ok: false; reason: RevokePairedDeviceError }> {
   return withSession(pool, { roleName: 'guardian', userId: callerId, childId: null }, async (q) => {
     const rows = await q(
@@ -4993,8 +4997,9 @@ export async function revokePairedDevice(
             OR (role = 'guardian' AND target_id IN (
                   SELECT DISTINCT user_id FROM effective_guardianship WHERE child_id = $2
                 )))
+          ${opts.ownOnly ? `AND role = 'guardian' AND target_id = $3` : ''}
         FOR UPDATE`,
-      [deviceId, childId],
+      opts.ownOnly ? [deviceId, childId, callerId] : [deviceId, childId],
     );
     if (!rows.length) return { ok: false, reason: 'not_found' };
     if (!rows[0].revoked_at) {

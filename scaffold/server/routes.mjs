@@ -1303,14 +1303,17 @@ export function registerRoutes(api, pool, storage = defaultMediaStorage, opts = 
 
       const now = new Date();
       const edges = await edgesFor(pool, c.principal.userId);
-      // An observer-only guardian reads and never writes (§17.3).
-      const isLiveGuardian = edges.some((e) =>
+      const live = edges.filter((e) =>
         e.childId === c.childId && e.role === 'guardian' && !e.restricted &&
-        !e.observerOnly && !e.closedAt && (!e.expiresAt || new Date(e.expiresAt) > now));
-      if (!isLiveGuardian) return { status: 403, body: { error: 'not_a_guardian_of_child' } };
+        !e.closedAt && (!e.expiresAt || new Date(e.expiresAt) > now));
+      if (!live.length) return { status: 403, body: { error: 'not_a_guardian_of_child' } };
 
+      // An observer-only guardian reads and never writes (§17.3), with one exception: a phone of their own that
+      // is lost must not stay signed in. Every other device gets the refusal they would get without an edge.
+      const ownOnly = live.every((e) => e.observerOnly);
       const result = await revokePairedDevice(
-        pool, c.childId, c.params.deviceId, c.principal.userId, now);
+        pool, c.childId, c.params.deviceId, c.principal.userId, now, { ownOnly });
+      if (!result.ok && ownOnly) return { status: 403, body: { error: 'not_a_guardian_of_child' } };
       if (!result.ok) return { status: 404, body: { error: result.reason } };
       return { status: 200, body: { ok: true } };
     },
