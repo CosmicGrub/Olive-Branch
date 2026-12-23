@@ -138,9 +138,23 @@ class _DailyTimeGateState extends State<DailyTimeGate> with WidgetsBindingObserv
   }
 
   void _onTick() {
-    final DateTime now = _now();
     final DayUse? before = _use;
     if (before == null) return;
+    final DailyTimeState was = dailyTimeState(_hours, before);
+    final DayUse use = _countTo(_now(), before);
+    if (use != before && mounted) setState(() => _use = use);
+    if (_dirty && (_unsavedSeconds >= 30 || dailyTimeState(_hours, use) != was || use.day != before.day)) _flush();
+    if (++_ticks % 4 == 0) _reloadPlan();
+  }
+
+  /// The last part of a visit, shorter than a tick, counts too: many short visits are still time.
+  void _countPartTick() {
+    final DayUse? before = _use;
+    if (before != null && _hours > 0) _use = _countTo(_now(), before);
+  }
+
+  /// [before] with the time in front of her since the last count added.
+  DayUse _countTo(DateTime now, DayUse before) {
     DayUse use = before;
     final String today = localDayKey(now);
     if (use.day != today) {
@@ -158,11 +172,7 @@ class _DailyTimeGateState extends State<DailyTimeGate> with WidgetsBindingObserv
       _unsavedSeconds += elapsed;
       _dirty = true;
     }
-    final DailyTimeState nowState = dailyTimeState(_hours, use);
-    final bool changed = use != before;
-    if (changed && mounted) setState(() => _use = use);
-    if (_dirty && (_unsavedSeconds >= 30 || nowState != was || use.day != before.day)) _flush();
-    if (++_ticks % 4 == 0) _reloadPlan();
+    return use;
   }
 
   void _flush() {
@@ -181,6 +191,7 @@ class _DailyTimeGateState extends State<DailyTimeGate> with WidgetsBindingObserv
   void didChangeAppLifecycleState(AppLifecycleState state) {
     final bool front = state == AppLifecycleState.resumed;
     if (front == _foreground) return;
+    if (!front) _countPartTick();
     _foreground = front;
     if (front) {
       _last = _now(); // time spent away never counts
@@ -193,6 +204,7 @@ class _DailyTimeGateState extends State<DailyTimeGate> with WidgetsBindingObserv
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _timer?.cancel();
+    _countPartTick();
     _flush();
     super.dispose();
   }

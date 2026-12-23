@@ -106,6 +106,20 @@ void main() {
       expect(said.single, isNot(contains('Peanuts')));
     });
 
+    testWidgets('a doctor written with only a practice and a phone is shown and read aloud', (t) async {
+      final EmergencyCardService s = EmergencyCardService.memory(clock: () => _t);
+      await s.save(gA, const LocalEmergencyCard(allergies: <String>['Egg'],
+          doctor: EcDoctor(name: '', practice: 'Riverside Surgery', phone: '020 7946 0000')), expectedVersion: 0, byName: 'Claire');
+      final List<String> said = <String>[];
+      await pump(t, EmergencyCardScreen(childName: 'Ivy', localService: s, principal: gA, speak: (String x) async => said.add(x)));
+      expect(find.text('DOCTOR'), findsOneWidget);
+      expect(find.text('Riverside Surgery'), findsOneWidget);
+      expect(find.textContaining('020 7946 0000'), findsOneWidget);
+      await t.tap(find.byKey(const Key('readAloudButton')));
+      await t.pump();
+      expect(said.single, contains('Doctor: Riverside Surgery. Phone: 020 7946 0000.'));
+    });
+
     testWidgets('a child principal gets no local card (guardian only): the preview demo, never her family\'s card', (t) async {
       final EmergencyCardService s = await written();
       await pump(t, EmergencyCardScreen(childName: 'Ivy', localService: s, principal: ivy));
