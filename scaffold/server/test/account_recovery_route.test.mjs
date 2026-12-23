@@ -377,6 +377,27 @@ budget.windowStart -= 61_000; budget.misses = 0;
     const winner = results.find((r) => r.status === 201);
     check('C race', '...and it is the winner\'s', (await call('GET', '/v1/me', winner.body.token)).status, 200);
   }
+  // concurrency: an operator issuing a REPLACEMENT code races a guardian redeeming the OLD one.
+  // recoverAccount() locks the code row then the account; issueRecoveryCode() must take the SAME
+  // order (its own live-code row, then the account) or the two deadlock — regression for that.
+  budget.misses = 0;
+  {
+    const u = await fresh();
+    const oldCode = await issue(u.userId);
+    const [issueResult, recoverResult] = await Promise.all([
+      issueRecoveryCode(pool, { userId: u.userId }).catch((e) => ({ threw: String(e) })),
+      recover(oldCode, '1357'),
+    ]);
+    check('C race', 'issuing a replacement while the old code is being redeemed never deadlocks (issue side)',
+      issueResult.threw === undefined, true);
+    check('C race', '...or on the redeem side', recoverResult.status === 201 || recoverResult.body?.error === 'invalid_recovery', true);
+    // Whichever transaction's lock on the code row lost the race sees the other's committed write:
+    // either the redeem succeeded and the fresh code from issueRecoveryCode is the only live one, or
+    // the old code was revoked out from under the redeem (now invalid_recovery) and that same fresh
+    // code is still the only live one. Either way there is exactly one live code afterwards — the
+    // table's own one-live-code-per-account constraint, not just this function's bookkeeping.
+    check('C race', '...exactly one live code remains either way', await liveCodes(u.userId), 1);
+  }
   // the code is not a session and not a credential anywhere else
   budget.misses = 0;
   {

@@ -5294,15 +5294,26 @@ export async function issueRecoveryCode(
   const expires = new Date(now.getTime() + ttlHours * 3_600_000);
   const token = newRecoveryToken();
   return withSession(pool, { roleName: 'system', userId: opts.userId, childId: null }, async (q) => {
+    // Lock order matches recoverAccount()'s: the account's own live recovery-code row (if any) is
+    // locked FOR UPDATE BEFORE the app_user row. recoverAccount() locks the code row it is redeeming
+    // first and only then locks app_user, so a concurrent issue-vs-redeem pair now always contends
+    // for these two locks in the same order instead of each other's — the previous reversed order
+    // here (app_user, then account_recovery_code) was the deadlock.
+    const liveCode = await q(
+      `SELECT id FROM account_recovery_code
+        WHERE user_id = $1 AND redeemed_at IS NULL AND revoked_at IS NULL FOR UPDATE`,
+      [opts.userId]);
     const u = await q(
       `SELECT id FROM app_user WHERE id = $1 AND deactivated_at IS NULL FOR UPDATE`, [opts.userId]);
     if (!u.length) return { ok: false, reason: 'account_not_found' } as const;
     const pin = await q(`SELECT 1 FROM pin_credential WHERE user_id = $1`, [opts.userId]);
     if (!pin.length) return { ok: false, reason: 'pin_not_set' } as const;
-    const old = await q(
-      `UPDATE account_recovery_code SET revoked_at = $2
-        WHERE user_id = $1 AND redeemed_at IS NULL AND revoked_at IS NULL RETURNING id`,
-      [opts.userId, now.toISOString()]);
+    const old = liveCode.length
+      ? await q(
+          `UPDATE account_recovery_code SET revoked_at = $2
+            WHERE id = ANY($1::uuid[]) RETURNING id`,
+          [liveCode.map((r: any) => r.id), now.toISOString()])
+      : [];
     const rows = await q(
       `INSERT INTO account_recovery_code (user_id, token_hash, label, created_at, expires_at)
        VALUES ($1, $2, $3, $4, $5) RETURNING id, expires_at`,
@@ -5373,6 +5384,10 @@ export async function recoverAccount(
   if (!peek) return { ok: false, reason: 'invalid_recovery' };
   // pin_credential's owner-only policy admits a write only when the actor is that user (see signUpWithAllowance).
   return withSession(pool, { roleName: 'system', userId: peek, childId: null }, async (q) => {
+    // Lock order: this code row FOR UPDATE, then app_user FOR UPDATE below — the same order
+    // issueRecoveryCode() takes on its own live-code row and app_user, on purpose, so an operator
+    // issuing a replacement code and a guardian redeeming the old one can never deadlock on these
+    // two locks.
     const codes = await q(
       `SELECT id, user_id, expires_at, failed_attempts, revoked_at, redeemed_at
          FROM account_recovery_code WHERE token_hash = $1 FOR UPDATE`, [digest]);
