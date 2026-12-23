@@ -111,7 +111,7 @@ import { existsSync, mkdirSync, readdirSync, unlinkSync } from 'node:fs';
 import { createPool, withSystemSession, childCtxFor, purgeExpiredChallenges, endStaleCalls,
          adoptUntrackedBlobs, orphanedUploads, releaseMediaUpload, MEDIA_ORPHAN_AGE_HOURS }
   from '../packages/db/src/pool.mjs';
-import { materialize } from '../packages/delivery-engine/src/materialize.mjs';
+import { materialize, PAST_GRACE_MINUTES } from '../packages/delivery-engine/src/materialize.mjs';
 import { notifyDevices } from '../packages/transport/src/notify.mjs';
 import { FilesystemStorage, reap } from '../packages/storage/src/storage.mjs';
 import { digestRecordFor, DIGEST_LEAD_DAYS } from '../packages/storage/src/retention.mjs';
@@ -322,6 +322,57 @@ export async function runRematerializeSweep(pool, opts = {}) {
 
 // --------------------------------------------------------------- deliver ----
 export const DEFAULT_DELIVER_BATCH = 200;
+/** The longest one sweep may spend on pushes: they run while the `deliver` lock is held. */
+export const DEFAULT_PUSH_BUDGET_MS = 15_000;
+const PUSH_CONCURRENCY = 8;
+/** Nothing went wrong: her quiet hours, no push-capable device, or a server with no provider set up. */
+const SILENT_PUSH_CODES = new Set(['gated_quiet_hours', 'no_push_capability', 'fcm_config_missing', 'apns_config_missing']);
+
+/** One push per [childId, intentId], best effort, bounded by `budgetMs` in total. */
+async function pushDelivered(pool, notify, entries, budgetMs) {
+  const out = { pushed: 0, pushFailed: 0, silent: 0, noDevice: 0 };
+  let next = 0, settled = 0, timeUp = false, timer;
+  const worker = async () => {
+    while (!timeUp && next < entries.length) {
+      const [childId, intentId] = entries[next++];
+      let kind;
+      try {
+        const results = await notify(pool, { childId }, {
+          kind: 'message_ready', ref: intentId, collapseKey: 'message_ready' });
+        if (results.some((x) => x.ok)) kind = 'pushed';
+        else if (results.length === 0) kind = 'noDevice';
+        // notifyDevices() returns provider errors as results, it does not throw them
+        else if (results.some((x) => !SILENT_PUSH_CODES.has(x.code))) kind = 'pushFailed';
+        else kind = 'silent'; // delivered, not woken
+      } catch { kind = 'pushFailed'; } // the message is already delivered; a push error is not a delivery error
+      if (!timeUp) { out[kind]++; settled++; }
+    }
+  };
+  await Promise.race([
+    Promise.all(Array.from({ length: PUSH_CONCURRENCY }, worker)),
+    new Promise((resolve) => { timer = setTimeout(resolve, budgetMs); }),
+  ]);
+  clearTimeout(timer);
+  timeUp = true;
+  out.pushFailed += entries.length - settled;
+  return out;
+}
+
+/**
+ * A `ready` row whose instant passed more than the engine's grace ago (the worker was down)
+ * goes back to `pending`, so the rematerialize step applies materialize()'s own lateness
+ * policy: "next bedtime" rolls forward, a dated night expires. Without this the restart
+ * would deliver every missed night at once. An `immediate` message is still wanted late,
+ * and a deceased child's rows stay exactly as they are (section 18.3).
+ */
+async function requeueOverdueReady(pool, now) {
+  await withSystemSession(pool, (q) => q(
+    `UPDATE delivery_intent d SET state = 'pending', scheduled_at = NULL, materialized_at = NULL
+      WHERE d.state = 'ready' AND d.policy <> 'immediate'
+        AND d.scheduled_at < $1::timestamptz - make_interval(mins => $2::int)
+        AND NOT EXISTS (SELECT 1 FROM child c WHERE c.id = d.child_id AND c.deceased_at IS NOT NULL)`,
+    [now.toUTC().toISO(), PAST_GRACE_MINUTES]));
+}
 
 /**
  * The DELIVERY WORKER -- the step that, until this existed, nothing in the
@@ -331,6 +382,8 @@ export const DEFAULT_DELIVER_BATCH = 200;
  *
  *   1. expire_stale_intents()  -- anything undelivered past its retention
  *      window is closed rather than delivered late (COPPA 10.1).
+ *      Then rows that became overdue while no worker ran go back to pending
+ *      (requeueOverdueReady), so step 2 applies the engine's lateness policy.
  *   2. runRematerializeSweep() -- pending rows (never resolved, or reset by a
  *      zone/day-part change) get their delivery instant, so a bedtime edit
  *      re-times a queued message within one tick instead of at 03:00 UTC.
@@ -366,6 +419,7 @@ export async function runDeliverSweep(pool, opts = {}) {
   } catch (e) { out.errors.push(`expire: ${String(e?.message ?? e).slice(0, 200)}`); }
 
   try {
+    await requeueOverdueReady(pool, now);
     out.rematerialized = await runRematerializeSweep(pool, { now, batchLimit: opts.rematerializeLimit });
     if (out.rematerialized.errored > 0) out.errors.push(`rematerialize: ${out.rematerialized.errored} row(s) errored`);
   } catch (e) { out.errors.push(`rematerialize: ${String(e?.message ?? e).slice(0, 200)}`); }
@@ -382,17 +436,7 @@ export async function runDeliverSweep(pool, opts = {}) {
     if (opts.notify && (opts.env ?? process.env).DELIVERY_PUSH !== 'off') {
       const newest = new Map();
       for (const r of claimed) newest.set(r.child_id, r.id);
-      for (const [childId, intentId] of newest) {
-        try {
-          const results = await opts.notify(pool, { childId }, {
-            kind: 'message_ready', ref: intentId, collapseKey: 'message_ready' });
-          if (results.some((x) => x.ok)) out.pushed++;
-          else if (results.length === 0) out.noDevice++;
-          else out.silent++; // gated by quiet hours, or no push-capable device: delivered, not woken
-        } catch (e) {
-          out.pushFailed++; // the message is already delivered; a push error is not a delivery error
-        }
-      }
+      Object.assign(out, await pushDelivered(pool, opts.notify, [...newest], opts.pushBudgetMs ?? DEFAULT_PUSH_BUDGET_MS));
     }
   } catch (e) { out.errors.push(`claim: ${String(e?.message ?? e).slice(0, 200)}`); }
 

@@ -246,6 +246,12 @@ function fakeHttp2Erroring(mode) {
   check('D failures', 'a real server error throws apns_send_failed too', serverErr?.code, 'apns_send_failed');
   check('D failures', 'a transient server error does NOT set deviceGone',
     Boolean(serverErr?.deviceGone), 'false');
+
+  const hung = fakeHttp2Erroring('never');
+  let hungErr = null;
+  try { await sendApns(MSG_PAYLOAD, { http2Impl: hung.impl, now: 1, timeoutMs: 30 }); } catch (e) { hungErr = e; }
+  check('D failures', 'a connection that never answers is abandoned and its session closed',
+    `${hungErr?.code}/${hung.isClosed()}`, 'apns_timeout/true');
 }
 
 // ===========================================================================
