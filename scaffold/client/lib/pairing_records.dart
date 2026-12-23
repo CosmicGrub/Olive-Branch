@@ -45,8 +45,9 @@ class LocalStoreChildPairingRepository implements ChildPairingRepository {
     if (raw is! Map) return null;
     final PairingCert? cert = PairingCert.fromJson(raw['cert']);
     final Object? apk = raw['apk'], an = raw['an'], cn = raw['cn'];
-    final LocalPinRecord? v = await _unlock.load();
     final bool phoneOnly = raw['po'] == true;
+    // Phone-only wins over a verifier a check still in flight may have written back.
+    final LocalPinRecord? v = phoneOnly ? null : await _unlock.load();
     if (cert == null || apk is! String || an is! String || cn is! String || (v == null && !phoneOnly)) return null;
     try {
       final Uint8List key = unb64(apk);
@@ -117,6 +118,43 @@ class LocalStoreChildPairingRepository implements ChildPairingRepository {
   Future<void> clear() async {
     await _ns.delete(_key);
     await _unlock.clear();
+  }
+}
+
+/// How a paired tablet's gate stands RIGHT NOW: a meeting with the grown-up's phone can turn it phone-only, or renew its
+/// certificate, while the app runs. The gate and the PIN check read this at each use, so neither waits for a restart.
+class PairedGate {
+  PairedGate({required this.pairing, required this._repo, required this._pin, DateTime Function()? now})
+      : _phoneOnly = pairing.phoneOnly,
+        _now = now ?? DateTime.now;
+
+  ChildPairing pairing;
+  final LocalStoreChildPairingRepository _repo;
+  final LocalPinService _pin;
+  final DateTime Function() _now;
+  bool _phoneOnly;
+
+  bool get lapsed => pairing.isLapsed(_now().millisecondsSinceEpoch);
+
+  /// No keypad: the grown-up made it phone-only, or the pairing is past its end date until a meeting renews it.
+  bool get phoneOnly => _phoneOnly || lapsed;
+
+  Future<bool> verifyPin(String pin) async {
+    if (phoneOnly) return false;
+    final bool ok = await _pin.verifyBool(pin);
+    return ok && !phoneOnly;
+  }
+
+  /// A verified phone-only grant. The typed code stops working at once, even if the store cannot be written.
+  Future<void> makePhoneOnly() async {
+    _phoneOnly = true;
+    await _repo.makePhoneOnly();
+    await _pin.clear();
+  }
+
+  Future<void> renewed(PairingCert cert) async {
+    await _repo.replaceCert(cert);
+    pairing = pairing.withCert(cert);
   }
 }
 

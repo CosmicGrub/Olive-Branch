@@ -82,4 +82,32 @@ void main() {
     expect(back, isNotNull);
     expect(back!.childAge, isNull);
   });
+
+  test('a phone-only grant ends the typed code at once, with no restart, and a check in flight cannot bring it back', () async {
+    final LocalServices s = LocalServices.memory(isLive: true, demoSeeds: false, childId: 'c1');
+    final LocalStoreLocalPinRepository pins = LocalStoreLocalPinRepository(s.area('adultunlock'));
+    final LocalStoreChildPairingRepository repo = LocalStoreChildPairingRepository(s.area('childpairing'), pins);
+    final DeviceKey ak = await DeviceKey.loadOrCreate(MemoryDeviceKeyRepository());
+    final DeviceKey ck = await DeviceKey.loadOrCreate(MemoryDeviceKeyRepository());
+    final PairingCert cert = await PairingCert.issue(ak,
+        childDeviceKey: ck.publicKey, familyId: 'fam', childId: 'kid', certId: 'x', issuedAtMs: 1, expiresAtMs: 1 << 50);
+    await LocalPinService(pins, iterations: 5).setPin('4829');
+    final LocalPinRecord verifier = (await pins.load())!;
+    final ChildPairing p = ChildPairing(cert: cert, adultKey: ak.publicKey, adultName: 'Mom', childName: 'Ivy', unlockVerifier: verifier);
+    await repo.save(p);
+
+    final PairedGate gate = PairedGate(pairing: p, repo: repo, pin: LocalPinService(pins));
+    expect(gate.phoneOnly, isFalse);
+    expect(await gate.verifyPin('4829'), isTrue, reason: 'and the verifier is now held in memory');
+    expect(await gate.verifyPin('0000'), isFalse);
+
+    final Future<bool> inFlight = gate.verifyPin('4829');
+    await gate.makePhoneOnly();
+    expect(await inFlight, isFalse);
+    expect(gate.phoneOnly, isTrue, reason: 'the gate stops offering the keypad');
+    expect(await gate.verifyPin('4829'), isFalse);
+    // Even a verifier written back late does not undo it at the next start.
+    await pins.save(verifier);
+    expect((await repo.load())!.phoneOnly, isTrue);
+  });
 }

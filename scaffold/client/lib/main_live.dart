@@ -486,18 +486,15 @@ Future<void> _bootLocalPaired(ChildPairing p) async {
   // has no PIN check at all; a verified phone-only flag deletes it; a verified "disconnect" clears the pairing.
   // A pairing past its signed end date is "lapsed": no typed code, no play admission (play_credentials.dart), but the
   // grown-up's phone still unlocks it and a meeting with the phone renews it. The child sees nothing different.
-  // Read at use time, not boot: a meeting with the phone renews the certificate and the keypad choice comes back at once.
-  ChildPairing live = p;
-  bool lapsed() => live.isLapsed(DateTime.now().millisecondsSinceEpoch);
+  // Read at use time, not boot: a meeting with the phone renews the certificate and the keypad choice comes back at once,
+  // and a phone-only grant ends the typed code at once.
+  final PairedGate gate = PairedGate(pairing: p, repo: repo, pin: unlock);
   final ChildUnlockHost host = ChildUnlockHost(
     childKey: childKey,
     adultKey: p.adultKey,
     cert: p.cert,
-    onPhoneOnly: repo.makePhoneOnly,
-    onRenewed: (PairingCert renewed) async {
-      await repo.replaceCert(renewed);
-      live = live.withCert(renewed);
-    },
+    onPhoneOnly: gate.makePhoneOnly,
+    onRenewed: gate.renewed,
     // The phone proved (with a signature) that it stopped or forgot this tablet: drop the pairing, honour nothing.
     onRevoked: () async {
       await repo.clear();
@@ -514,8 +511,8 @@ Future<void> _bootLocalPaired(ChildPairing p) async {
     childId: p.cert.childId,
     session: null,
     keypadPrefs: keypadPrefs,
-    verifyPin: (String pin) async => lapsed() ? false : unlock.verifyBool(pin),
-    phoneUnlock: PhoneUnlock(host: host, phoneOnly: p.phoneOnly, phoneOnlyWhen: lapsed),
+    verifyPin: gate.verifyPin,
+    phoneUnlock: PhoneUnlock(host: host, phoneOnlyWhen: () => gate.phoneOnly),
     // No server account, no session: her home is drawn from what the pairing delivered, never from a server.
     localHome: true,
     localName: p.childName,
