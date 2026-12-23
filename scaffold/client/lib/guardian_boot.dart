@@ -154,9 +154,33 @@ Future<void> _showChild(String childId, List<String> earlier) async {
   }
 }
 
-/// The phone with no connected child: its own family's child.
-Future<void> _showLocalChild() =>
-    _showChild(kLocalChildScope, const <String>[kPendingDeviceScope, kUnknownChildScope, kLiveChildId]);
+LocalStoreLocalFamilyRepository _localFamilies() =>
+    LocalStoreLocalFamilyRepository(LocalServices.current.area('localfamily', ownerId: kLocalGuardianScope));
+
+/// The phone with no connected child: its own family's child, under the name she was last connected as if she was
+/// ([showConnectedChild]), so a connection that ends never empties the emergency card. [adopt] is false while a
+/// connected phone cannot find out who she is: earlier data may be another child's, so it is not given to anyone yet.
+@visibleForTesting
+Future<void> showLocalChild({bool adopt = true}) async {
+  final String? linked = await _safe(_localFamilies().loadChildScope, null);
+  await _showChild(linked ?? (adopt ? kLocalChildScope : kUnknownChildScope),
+      adopt ? const <String>[kPendingDeviceScope, kUnknownChildScope, kLiveChildId] : const <String>[]);
+}
+
+/// The connected child. With a family of its own on this phone she is that family's child: what was written before
+/// connecting comes along, and stays reachable if the connection ends. Without one, nothing local is hers to take.
+@visibleForTesting
+Future<void> showConnectedChild(String id) async {
+  final LocalStoreLocalFamilyRepository families = _localFamilies();
+  final bool ours = await _safe(families.load, null) != null;
+  await _showChild(id, <String>[if (ours) kLocalChildScope, if (ours) kPendingDeviceScope, kUnknownChildScope, kLiveChildId]);
+  if (!ours) return;
+  try {
+    await families.saveChildScope(id);
+  } catch (e) {
+    debugPrint('[olive.localStore] the family\'s child was not noted this run: ${e.runtimeType}');
+  }
+}
 
 /// Opens this device's on-device storage. If the platform storage cannot be opened the app
 /// runs in memory (nothing persists that run) rather than failing to boot.
@@ -192,12 +216,11 @@ Future<void> bootLiveGuardian({required String guardianId, required AuthSession 
   final String? childId = child is LiveChildKnown ? child.id : null;
   switch (child) {
     case LiveChildKnown(:final String id):
-      await _showChild(id, const <String>[kUnknownChildScope, kLiveChildId]);
+      await showConnectedChild(id);
     case LiveChildNotAdded():
-      await _showLocalChild();
+      await showLocalChild();
     case LiveChildUnknown():
-      // There is a child, she just can't be named today. Earlier data may be hers, so it is not given to anyone yet.
-      await _showChild(kLocalChildScope, const <String>[]);
+      await showLocalChild(adopt: false); // there is a child, she just can't be named today
   }
   final GuardianLocalServices local = GuardianLocalServices.from(LocalServices.current);
   final initialTheme = childId == null ? defaultAppTheme : await _fetchInitialTheme(guardianId, childId);
@@ -276,7 +299,15 @@ Future<void> completeGuardianRedeem(Map<String, dynamic> result) async {
   } catch (_) {
     previous = null;
   }
-  if (previous != null && previous.targetId != identity.targetId) await forgetAccountOnThisPhone();
+  if (previous != null && previous.targetId != identity.targetId) {
+    await forgetAccountOnThisPhone();
+  } else if (previous == null) {
+    // A sign-in that was revoked leaves no name to compare: the child remembered from it may be another account's, and
+    // the server is there to ask.
+    try {
+      await accountRecordStoreFor(LocalServices.current).clear();
+    } catch (_) {}
+  }
   await DeviceIdentityStore().save(identity);
   await bootLiveGuardian(guardianId: identity.targetId, session: _deviceSession(identity));
 }
@@ -301,7 +332,7 @@ Future<void> _startUpdater() async {
 /// already-open store (the unified entry opened it to read the role).
 Future<void> bootGuardianFlow(DeviceRole role, {bool reuseStorage = false}) async {
   if (!reuseStorage) await _openLocalStorage(kLocalGuardianScope);
-  await _showLocalChild();
+  await showLocalChild();
   final GuardianLocalServices local = GuardianLocalServices.from(LocalServices.current);
   final LocalFamily? family = await _safe(local.families.load, null);
   final bool pinSet = await _safe(local.pin.isSet, false);

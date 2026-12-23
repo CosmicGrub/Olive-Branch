@@ -29,6 +29,7 @@ import 'dart:io';
 
 import 'package:path_provider/path_provider.dart';
 
+import 'child_data_merge.dart';
 import 'device_identity.dart';
 import 'local_store.dart';
 import 'sha256.dart';
@@ -455,8 +456,9 @@ class LocalServices {
 
   /// Moves what an earlier build kept under the shared placeholders in [from] to the child [to], once. Those
   /// placeholders were the same for every account that ever used the phone, so nothing may stay in them for the next
-  /// one to find. Where [to] already has something in an area, or an earlier placeholder gave it something, that wins
-  /// and the other is set aside under its own name, sealed on this device like the rest, never thrown away.
+  /// one to find. Where [to] already has something in an area, or an earlier placeholder gave it something, the two are
+  /// joined (child_data_merge.dart); what cannot be joined is set aside whole under its own name, sealed on this
+  /// device like the rest, never thrown away.
   /// Best effort: an area that cannot be read or written stays where it is and is tried again on the next start.
   Future<void> adoptChildData({required String to, required List<String> from}) async {
     final Set<String> held = (await store.namespaces()).toSet();
@@ -471,13 +473,23 @@ class LocalServices {
           final Map<String, Object?> data = await source.everything();
           if (source.recovery != RecoveryKind.none) continue; // damaged: not ours to clear away
           if (data.isNotEmpty) {
-            LocalNamespace target = area(e.area, ownerId: to);
+            final LocalNamespace target = area(e.area, ownerId: to);
             final Map<String, Object?> there = await target.everything();
-            if (there.isNotEmpty && jsonEncode(there) != jsonEncode(data)) {
-              target = area(e.area, ownerId: '${_keptPrefix(to)}${sha256Hex(old).substring(0, 10)}');
-              if ((await target.everything()).isNotEmpty) continue; // set aside once already: leave this where it is
+            if (there.isEmpty) {
+              await target.replaceWith(data);
+            } else if (jsonEncode(there) != jsonEncode(data)) {
+              final ChildDataMerge m = mergeChildData(e.area, there, data, now: DateTime.now());
+              final Map<String, Object?>? aside = m.aside;
+              if (aside != null) {
+                final LocalNamespace kept =
+                    area(e.area, ownerId: '${_keptPrefix(to)}${sha256Hex(old).substring(0, 10)}');
+                final Map<String, Object?> already = await kept.everything();
+                // Something else was set aside here before: leave the source where it is.
+                if (already.isNotEmpty && jsonEncode(already) != jsonEncode(aside)) continue;
+                await kept.replaceWith(aside);
+              }
+              await target.replaceWith(m.doc);
             }
-            await target.replaceWith(data);
           }
           await source.clear();
         } on Exception {

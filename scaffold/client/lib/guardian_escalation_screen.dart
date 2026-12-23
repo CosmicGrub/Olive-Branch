@@ -24,7 +24,9 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'access_screen.dart';
 import 'alerts_card.dart';
+import 'call_presence.dart' show KioskSurfaceSignal;
 import 'keypad_prefs.dart';
+import 'lock_controller.dart' show Surface;
 
 /// WHAT the grown-up actually used to get in. The banner below says exactly this and nothing more (a tablet that was
 /// opened with the PIN alone must not say "and biometric").
@@ -153,21 +155,33 @@ class _WhileGuardianModeState extends State<_WhileGuardianMode> {
   @override
   void initState() {
     super.initState();
+    KioskSurfaceSignal.current.addListener(_onSurface);
     final DateTime? until = widget.until;
     if (until == null) return;
     final Duration left = until.difference(DateTime.now());
-    _timer = Timer(left.isNegative ? Duration.zero : left, () {
-      if (!mounted) return;
-      final ModalRoute<void>? route = ModalRoute.of(context);
-      if (route == null || !route.isActive) return;
-      Navigator.of(context)
-        ..popUntil((Route<dynamic> r) => r == route)
-        ..pop();
-    });
+    _timer = Timer(left.isNegative ? Duration.zero : left, _close);
+  }
+
+  /// Leaving the app ends guardian mode at once, long before the time is up.
+  void _onSurface() {
+    final Surface? s = KioskSurfaceSignal.current.value;
+    if (s != null && s != Surface.guardianEscalation) _close();
+  }
+
+  bool _closed = false;
+  void _close() {
+    if (_closed || !mounted) return;
+    final ModalRoute<void>? route = ModalRoute.of(context);
+    if (route == null || !route.isActive) return;
+    _closed = true;
+    Navigator.of(context)
+      ..popUntil((Route<dynamic> r) => r == route)
+      ..pop();
   }
 
   @override
   void dispose() {
+    KioskSurfaceSignal.current.removeListener(_onSurface);
     _timer?.cancel();
     super.dispose();
   }
