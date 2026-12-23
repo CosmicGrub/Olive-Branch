@@ -212,7 +212,10 @@ class FamilyAccountService {
 
   AuthSession _install(DeviceIdentity id) {
     final AuthSession s = AuthSession.device(
-        baseUrl: baseUrl, identity: id, store: _identityStore, client: _client, now: _now,
+        baseUrl: baseUrl, identity: id, store: _identityStore,
+        // The session outlives this page, and [dispose] closes a client this service made: let it have its own.
+        client: _ownsClient ? null : _client,
+        now: _now,
         onSignedOut: onSignedOut);
     AuthSession.use(s);
     return s;
@@ -344,6 +347,7 @@ class FamilyAccountService {
           if (c != null) kids.add(c);
         }
         for (final AccountChild c in kids) {
+          if (c.role != 'guardian') continue; // the server lists invites to a guardian only
           for (final Map<String, dynamic> j
               in await fetchGuardianInvitesForChild(baseUrl, c.id, t, client: _client)) {
             final InviteView? v = InviteView.tryParse(j);

@@ -188,23 +188,26 @@ class _ZonePicker extends StatelessWidget {
       );
 }
 
-/// Runs [body] while [setBusy] is true; turns every failure into an [AccountProblem] for [setProblem].
-Future<T?> _guarded<T>(
-  Future<T> Function() body, {
-  required AccountAction action,
-  required void Function(bool) setBusy,
-  required void Function(AccountProblem?) setProblem,
-}) async {
-  setBusy(true);
-  setProblem(null);
-  try {
-    final T r = await body();
-    return r;
-  } catch (e) {
-    setProblem(problemFor(e, action));
-    return null;
-  } finally {
-    setBusy(false);
+extension _Guard on State<StatefulWidget> {
+  /// Runs [body] while [setBusy] is true; turns every failure into an [AccountProblem] for [setProblem]. A page that was
+  /// left while the request was out is told nothing more.
+  Future<T?> _guarded<T>(
+    Future<T> Function() body, {
+    required AccountAction action,
+    required void Function(bool) setBusy,
+    required void Function(AccountProblem?) setProblem,
+  }) async {
+    setBusy(true);
+    setProblem(null);
+    try {
+      final T r = await body();
+      return r;
+    } catch (e) {
+      if (mounted) setProblem(problemFor(e, action));
+      return null;
+    } finally {
+      if (mounted) setBusy(false);
+    }
   }
 }
 
@@ -443,6 +446,14 @@ class _FamilyAccountScreenState extends State<FamilyAccountScreen> {
             onTap: () => _go(JoinInviteScreen(service: widget.service, resume: s.joining)),
           ),
         ),
+      if (s.joining == null)
+        _Tile(
+          key: const Key('tileJoin'),
+          icon: Icons.mail_outline,
+          title: 'I was invited',
+          subtitle: 'Another grown-up sent you an invite code for their child.',
+          onTap: () => _go(JoinInviteScreen(service: widget.service)),
+        ),
       if (s.step == AccountStep.addChild)
         _Tile(
           key: const Key('tileAddChild'),
@@ -556,7 +567,7 @@ class _FamilyAccountScreenState extends State<FamilyAccountScreen> {
         action: a,
         setBusy: (bool b) => setState(() => _busy = b),
         setProblem: (AccountProblem? p) => setState(() => _problem = p));
-    if (ok == true) unawaited(_reload());
+    if (ok == true && mounted) unawaited(_reload());
   }
 }
 
@@ -673,6 +684,7 @@ class _CreateAccountScreenState extends State<CreateAccountScreen> {
         setBusy: (bool b) => setState(() => _busy = b),
         setProblem: (AccountProblem? p) => setState(() => _problem = p));
     // The PIN is not kept on screen once sent.
+    if (!mounted) return;
     _pin.clear();
     _pin2.clear();
     if (ok == true && mounted) Navigator.of(context).pop(true);
@@ -848,6 +860,7 @@ class _RecoverAccountScreenState extends State<RecoverAccountScreen> {
         setBusy: (bool b) => setState(() => _busy = b),
         setProblem: (AccountProblem? p) => setState(() => _problem = p));
     // The PIN is not kept on screen once sent.
+    if (!mounted) return;
     _pin.clear();
     if (ok == true) {
       _code.clear();
@@ -950,6 +963,7 @@ class _AddChildScreenState extends State<AddChildScreen> {
         action: AccountAction.addChild,
         setBusy: (bool b) => setState(() => _busy = b),
         setProblem: (AccountProblem? p) => setState(() => _problem = p));
+    if (!mounted) return;
     _pin.clear();
     if (ok == true && mounted) Navigator.of(context).pop(true);
   }
@@ -1038,6 +1052,7 @@ class _InviteGrownUpScreenState extends State<InviteGrownUpScreen> {
         action: AccountAction.createInvite,
         setBusy: (bool b) => setState(() => _busy = b),
         setProblem: (AccountProblem? p) => setState(() => _problem = p));
+    if (!mounted) return;
     _pin.clear();
     if (made != null && mounted) setState(() => _made = made);
   }
@@ -1273,6 +1288,7 @@ class _ConfirmGrownUpScreenState extends State<ConfirmGrownUpScreen> {
         action: AccountAction.confirmInvite,
         setBusy: (bool b) => setState(() => _busy = b),
         setProblem: (AccountProblem? p) => setState(() => _problem = p));
+    if (!mounted) return;
     _pin.clear();
     if (ok == true && mounted) Navigator.of(context).pop(true);
   }
@@ -1353,6 +1369,7 @@ class _SetAccountPinScreenState extends State<SetAccountPinScreen> {
         action: AccountAction.setPin,
         setBusy: (bool b) => setState(() => _busy = b),
         setProblem: (AccountProblem? pr) => setState(() => _problem = pr));
+    if (!mounted) return;
     _pin.clear();
     _pin2.clear();
     if (ok == true && mounted) Navigator.of(context).pop(true);

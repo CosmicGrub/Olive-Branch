@@ -1,11 +1,13 @@
 // OLIVE BRANCH — the optional family account, on screen. MASTERFILE section 8.5.13. Every screen is driven against the
 // in-memory server that checks each request against the real route table (test/support/).
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show MethodCall, SystemChannels;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:olive_client/auth_session.dart';
 import 'package:olive_client/device_identity.dart';
 import 'package:olive_client/family_account_store.dart' show JoinStage, PendingJoin;
@@ -399,6 +401,52 @@ void main() {
       await tapKey(t, 'lookUpInvite');
       expect(problemText(t), contains("wasn't found"));
       expect(find.byKey(const Key('lookUpInvite')), findsOneWidget);
+    });
+
+    testWidgets('a signed-in phone with no invite open can enter one, with the account it has', (t) async {
+      await size(t);
+      final (Phone _, AccountChild _, CreatedInvite inv) = await sent();
+      AuthSession.use(null);
+      final FakeUser robinUser = server.addUser('Robin', email: 'robin@example.com', pin: '5921');
+      final Phone robin = Phone(server);
+      final String dev = server.mintDevice(robinUser.id);
+      await robin.identities.save(DeviceIdentity(
+          sessionToken: server.sessionFor(robinUser.id), deviceId: dev, role: 'guardian', targetId: robinUser.id,
+          deviceCredential: server.devices[dev]!.credential));
+      await pumpHub(t, robin);
+      await tapKey(t, 'tileJoin');
+      await type(t, 'inviteCodeIn', inv.code);
+      await tapKey(t, 'lookUpInvite');
+      expect(find.byKey(const Key('useMyAccount')), findsOneWidget);
+    });
+
+    testWidgets('leaving a form while its request is out is quiet, whether it works or fails', (t) async {
+      await size(t);
+      for (final bool works in <bool>[true, false]) {
+        AuthSession.use(null);
+        final Completer<void> gate = Completer<void>();
+        final FamilyAccountService slow = FamilyAccountService(
+            baseUrl: kBase, identityStore: DeviceIdentityStore(storage: MemSecure()), now: server.now,
+            client: MockClient((http.Request r) async {
+              await gate.future;
+              if (!works) throw http.ClientException('no route');
+              return server.client.send(r).then(http.Response.fromStream);
+            }));
+        server.addAllowance(kCode);
+        await t.pumpWidget(const SizedBox());
+        await t.pumpWidget(MaterialApp(home: CreateAccountScreen(service: slow, suggestedName: 'Sam', suggestedZone: 'America/Chicago')));
+        await t.pumpAndSettle();
+        await type(t, 'allowanceCode', kCode);
+        await type(t, 'accountPin', '4821');
+        await type(t, 'accountPin2', '4821');
+        await t.ensureVisible(find.byKey(const Key('submitCreateAccount')));
+        await t.tap(find.byKey(const Key('submitCreateAccount')));
+        await t.pump();
+        await t.pumpWidget(const SizedBox());
+        gate.complete();
+        await t.pump(const Duration(seconds: 1));
+        expect(t.takeException(), isNull);
+      }
     });
 
     testWidgets('an invite opened and not finished is offered again on a signed-in phone too', (t) async {
