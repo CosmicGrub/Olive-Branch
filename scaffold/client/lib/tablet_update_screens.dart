@@ -79,6 +79,11 @@ class _TabletUpdateBodyState extends State<_TabletUpdateBody> {
   @override
   void dispose() {
     widget.service.removeListener(_changed);
+    // This card only exists inside Guardian mode (guardian_escalation_screen.dart): being torn down means Guardian
+    // mode itself just exited or was revoked. The service outlives the card, so without this its receiver and the
+    // LAN link it opened would keep running — and keep accepting bytes — on the child-facing surface underneath.
+    // The install hand-over (`_staged`, `_installing`, `_handedOverAt`) is untouched: [stopReceiving] never reaches it.
+    unawaited(widget.service.stopReceiving());
     super.dispose();
   }
 

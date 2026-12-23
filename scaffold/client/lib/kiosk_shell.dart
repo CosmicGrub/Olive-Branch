@@ -253,6 +253,9 @@ class _KioskShellState extends State<KioskShell> with WidgetsBindingObserver {
         escalatedUntil: _state.escalatedUntil,
         onExitKiosk: _exitKiosk,
         childName: widget.childName,
+        // Live, not a snapshot: reads `_state` itself at call time, so a later exit or revoke of Guardian mode is
+        // seen immediately by anything that keeps this closure around past this build (TabletUpdateReceiver).
+        adultPresent: () => lock.canRender(_state, lock.Surface.guardianEscalation, DateTime.now()),
       );
     }
     // child_session is unreached from this shell (see class doc) —

@@ -30,6 +30,7 @@ class GuardianEscalationScreen extends StatelessWidget {
     required this.escalatedUntil,
     required this.onExitKiosk,
     this.childName = 'your child',
+    this.adultPresent,
   });
 
   /// From `LockState.escalatedUntil` — when this scope naturally lapses.
@@ -38,6 +39,13 @@ class GuardianEscalationScreen extends StatelessWidget {
   final DateTime? escalatedUntil;
   final VoidCallback onExitKiosk;
   final String childName;
+
+  /// Whether Guardian mode is live RIGHT NOW — read from `KioskShell`'s own live state (`lock.canRender`), not
+  /// snapshotted from [escalatedUntil]: this screen is rebuilt with a fresh [escalatedUntil] each time the kiosk
+  /// shell's lock state changes, but anything that keeps a closure around past that (`TabletUpdateReceiver`) must see
+  /// escalation end the moment this shell says so, not only once the ORIGINAL deadline it captured lapses on its own.
+  /// Null (test call sites that have no live shell to read) falls back to the snapshot below.
+  final bool Function()? adultPresent;
 
   @override
   Widget build(BuildContext context) {
@@ -73,7 +81,7 @@ class GuardianEscalationScreen extends StatelessWidget {
           const AlertsCard(),
           // Section 7.25: an update for this tablet, handed over by the grown-up's phone or fetched here. Inside Guardian
           // mode only (a grown-up proved themselves to be here); draws nothing on a build with no update machinery.
-          TabletUpdateCard(adultPresent: () => escalatedUntil?.isAfter(DateTime.now()) ?? false),
+          TabletUpdateCard(adultPresent: adultPresent ?? (() => escalatedUntil?.isAfter(DateTime.now()) ?? false)),
           const SizedBox(height: 32),
           SizedBox(height: 52, child: FilledButton.icon(
             key: const Key('exitKioskButton'),
