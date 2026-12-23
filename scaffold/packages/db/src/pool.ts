@@ -5165,16 +5165,21 @@ async function settleDueLostDevice(q: Query, deviceId: string, now: Date): Promi
 /**
  * The standing packages/api/src/api.ts needs on EVERY request that carries a deviceId claim. Fails CLOSED: a device
  * that resolves to no row at all is 'revoked'. A paused device whose notice has run out is rewritten here, once.
+ * A device found again still shows its owner's PIN before it is trusted with anything new (reproof_required,
+ * foundDevice()'s own doc comment) -- checked here, not only in refreshPairedDeviceSession(), so a session token
+ * minted before the device was marked lost cannot simply keep working through the found device's reproof window.
  */
 export async function pairedDeviceStanding(
   pool: pg.Pool, deviceId: string, now: Date = new Date(),
-): Promise<DeviceStanding> {
+): Promise<DeviceStanding | 'pin_required'> {
   return withSystemSession(pool, async (q) => {
     const rows = await q(
-      `SELECT revoked_at, paused_at, lost_revoke_due_at FROM paired_device WHERE id = $1`, [deviceId]);
+      `SELECT revoked_at, paused_at, lost_revoke_due_at, reproof_required FROM paired_device WHERE id = $1`,
+      [deviceId]);
     if (!rows.length) return 'revoked';
     const st = standingOfRow(rows[0], now);
     if (st === 'revoked' && !rows[0].revoked_at) await settleDueLostDevice(q, deviceId, now);
+    if (st === 'active' && rows[0].reproof_required === true) return 'pin_required';
     return st;
   });
 }

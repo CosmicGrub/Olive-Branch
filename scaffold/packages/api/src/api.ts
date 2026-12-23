@@ -160,10 +160,12 @@ export interface DbPort {
    */
   isDeviceRevoked(deviceId: string): Promise<boolean>;
   /**
-   * Optional richer answer (migration 0056): 'paused' is a device a grown-up marked as lost. When a port provides it,
-   * it is what `handle()` asks; a port that does not (a test double) keeps the revoked-or-not behaviour.
+   * Optional richer answer (migration 0056): 'paused' is a device a grown-up marked as lost; 'pin_required' is a
+   * found device whose owner has not yet shown their PIN once (reproof_required, same reason
+   * refreshPairedDeviceSession() already refuses a refresh for it). When a port provides it, it is what `handle()`
+   * asks; a port that does not (a test double) keeps the revoked-or-not behaviour.
    */
-  deviceStanding?(deviceId: string): Promise<'active' | 'paused' | 'revoked'>;
+  deviceStanding?(deviceId: string): Promise<'active' | 'paused' | 'revoked' | 'pin_required'>;
 }
 export type Query = (sql: string, params?: unknown[]) => Promise<any[]>;
 
@@ -496,6 +498,9 @@ export class Api {
       // A phone marked as lost: refused like a revoked one, but with its own word so the phone can lock itself
       // and wait to be told "found" (it is NOT erased). Nothing it asks for is answered.
       if (standing === 'paused') return { status: 401, body: { error: 'device_paused' } };
+      // Found, but its owner has not yet shown their PIN once (reproof_required): a session token minted before
+      // the device was marked lost must not keep working through this window any more than a refresh would.
+      if (standing === 'pin_required') return { status: 401, body: { error: 'pin_required' } };
     }
 
     if (m.route.escalated && !principal.escalated) {

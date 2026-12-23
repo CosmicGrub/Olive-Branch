@@ -251,8 +251,11 @@ let inc2;
   const mb = await markDeviceLost(pool, { deviceId: b.deviceId, userId: dad.userId, fromDeviceId: D1.deviceId, now: t0 });
   const early = await foundDevice(pool, { deviceId: b.deviceId, userId: mom.userId, fromDeviceId: M2.deviceId, incidentId: mb.incidentId, now: new Date(t0.getTime() + LOST_NOTICE_MS - 1) });
   check('C notice', '"I have it" one millisecond before the deadline wins', `${early.ok} ${early.state}`, 'true active');
-  check('C notice', '...and the device is not cut off afterwards (no stale deadline survives)',
-    await pairedDeviceStanding(pool, b.deviceId, new Date(t0.getTime() + 2 * LOST_NOTICE_MS)), 'active');
+  // Not cut off (no stale deadline survives) -- but a found guardian phone still owes its owner's PIN once
+  // (reproof_required), which pairedDeviceStanding() must also refuse an ordinary request on, the same as a
+  // refresh: a session token minted before the device was marked lost must not go on working through this window.
+  check('C notice', '...and the device is not cut off afterwards (no stale deadline survives), but still owes reproof',
+    await pairedDeviceStanding(pool, b.deviceId, new Date(t0.getTime() + 2 * LOST_NOTICE_MS)), 'pin_required');
 
   // found vs confirm at the same instant: exactly one wins, the state is whole either way
   const c = await mk();
