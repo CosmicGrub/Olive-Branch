@@ -19,11 +19,20 @@ import 'form_factors.dart' as ff;
 import 'grownup_labels.dart' show kNeutralHomeNames;
 
 class CustodyNight {
-  const CustodyNight({required this.dateIso, required this.withWhom});
+  const CustodyNight({required this.dateIso, required this.withWhom, String? homeId}) : _homeId = homeId;
   /// yyyy-MM-dd. Internal arithmetic input ONLY — see file header.
   final String dateIso;
   final String withWhom;
+  final String? _homeId;
+
+  /// Which of the two homes this night is in: the name, unless both grown-ups
+  /// have the same one (two "Mommy"s). Compared and coloured by, never shown.
+  String get homeId => _homeId ?? withWhom;
 }
+
+/// The ids of the two homes behind [names].
+List<String> _homeIds(List<String> names) =>
+    names[0] == names[1] ? const <String>['home-1', 'home-2'] : <String>[names[0], names[1]];
 
 /// A simple, warm two-guardian palette. Any name present in a `CustodyNight`
 /// but missing here falls back to `_fallbackBeadColor` rather than throwing —
@@ -34,10 +43,11 @@ const Map<String, Color> demoGuardianColors = <String, Color>{
 };
 
 /// The same two-colour palette keyed by whatever two names a family's rhythm
-/// uses (her own words for her grown-ups, via [GrownupLabels.twoNames]).
+/// uses (her own words for her grown-ups, via [GrownupLabels.twoNames]), or by
+/// home when the two names are the same.
 Map<String, Color> demoGuardianColorsFor(List<String> names) => <String, Color>{
-      names[0]: const Color(0xFFAD1457),
-      if (names[1] != names[0]) names[1]: const Color(0xFF00838F),
+      _homeIds(names)[0]: const Color(0xFFAD1457),
+      _homeIds(names)[1]: const Color(0xFF00838F),
     };
 
 const Color _fallbackBeadColor = Color(0xFF6D4C41);
@@ -51,12 +61,14 @@ const Color _fallbackBeadColor = Color(0xFF6D4C41);
 List<CustodyNight> demoCustodyNights({DateTime? today, List<String> names = kNeutralHomeNames}) {
   final DateTime now = today ?? DateTime.now();
   final DateTime startUtc = DateTime.utc(now.year, now.month, now.day);
-  final List<String> pattern = <String>[names[0], names[0], names[0], names[0], names[1], names[1], names[1]];
+  const List<int> pattern = <int>[0, 0, 0, 0, 1, 1, 1];
+  final List<String> homes = _homeIds(names);
   return <CustodyNight>[
     for (int i = 0; i < 14; i++)
       CustodyNight(
         dateIso: isoDateOnly(startUtc.add(Duration(days: i))),
-        withWhom: pattern[i % pattern.length],
+        withWhom: names[pattern[i % pattern.length]],
+        homeId: homes[pattern[i % pattern.length]],
       ),
   ];
 }
@@ -79,9 +91,12 @@ class WeeksScreen extends StatelessWidget {
   /// Chronological, starting with tonight. `nights.first` is treated as
   /// "who she's with right now" — see the class-level note on §8.2.5.
   final List<CustodyNight> nights;
+  /// Keyed by [CustodyNight.homeId] (the name, for two different names).
   final Map<String, Color> guardianColors;
 
-  Color _colorFor(String name) => guardianColors[name] ?? _fallbackBeadColor;
+  Color _colorFor(CustodyNight n) => guardianColors[n.homeId] ?? _fallbackBeadColor;
+  String _nameOf(String homeId) =>
+      nights.where((CustodyNight n) => n.homeId == homeId).firstOrNull?.withWhom ?? homeId;
 
   @override
   Widget build(BuildContext context) {
@@ -111,7 +126,7 @@ class WeeksScreen extends StatelessWidget {
       );
     }
     final String currentWith = nights.first.withWhom;
-    final int changeIdx = nights.indexWhere((CustodyNight n) => n.withWhom != currentWith);
+    final int changeIdx = nights.indexWhere((CustodyNight n) => n.homeId != nights.first.homeId);
     final int? sleepsUntilChange = changeIdx == -1
         ? null
         : sleepsBetween(nights.first.dateIso, nights[changeIdx].dateIso);
@@ -135,9 +150,9 @@ class WeeksScreen extends StatelessWidget {
             const SizedBox(height: 12),
             _RhythmHeader(
               currentWith: currentWith,
-              currentColor: _colorFor(currentWith),
+              currentColor: _colorFor(nights.first),
               nextWith: changeIdx == -1 ? null : nights[changeIdx].withWhom,
-              nextColor: changeIdx == -1 ? null : _colorFor(nights[changeIdx].withWhom),
+              nextColor: changeIdx == -1 ? null : _colorFor(nights[changeIdx]),
               sleeps: sleepsUntilChange,
             ),
             const SizedBox(height: 24),
@@ -149,7 +164,7 @@ class WeeksScreen extends StatelessWidget {
               for (int i = 0; i < nights.length; i++)
                 _NightBead(
                   night: nights[i],
-                  color: _colorFor(nights[i].withWhom),
+                  color: _colorFor(nights[i]),
                   isToday: i == 0,
                   relativeLabel: _relativeNightLabel(
                     sleepsBetween(nights.first.dateIso, nights[i].dateIso)),
@@ -158,7 +173,7 @@ class WeeksScreen extends StatelessWidget {
             const SizedBox(height: 24),
             Wrap(spacing: 16, runSpacing: 8, children: <Widget>[
               for (final MapEntry<String, Color> e in guardianColors.entries)
-                _LegendChip(name: e.key, color: e.value),
+                _LegendChip(name: _nameOf(e.key), color: e.value),
             ]),
           ],
         );
