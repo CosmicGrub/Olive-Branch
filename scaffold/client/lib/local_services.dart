@@ -484,6 +484,8 @@ class LocalServices {
   Future<void> wipeAll() async {
     await store.wipe();
     await keyring?.erase();
+    // The app stays open after a wipe. Seal what comes next with a key that is kept, not with the one just forgotten.
+    if (keyring != null) store.cipher = FreshKeyCipher(keyring!);
   }
 }
 

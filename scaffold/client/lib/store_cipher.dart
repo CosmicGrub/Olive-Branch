@@ -86,3 +86,25 @@ class StoreCipherKeyring {
   /// Forgets the key. Everything sealed under it becomes unreadable.
   Future<void> erase() => _secure.delete(keyName);
 }
+
+/// The cipher after a wipe: a new key is made and kept the first time something is sealed, so a device nothing was
+/// written to afterwards holds no key at all.
+class FreshKeyCipher implements StoreCipher {
+  FreshKeyCipher(this._keyring);
+  final StoreCipherKeyring _keyring;
+  Future<StoreCipher>? _made;
+
+  Future<StoreCipher> _cipher() async {
+    try {
+      return await (_made ??= _keyring.cipher());
+    } catch (_) {
+      _made = null; // the keystore refused; the next write asks again
+      rethrow;
+    }
+  }
+
+  @override
+  Future<Uint8List> seal(Uint8List plain, List<int> aad) async => (await _cipher()).seal(plain, aad);
+  @override
+  Future<Uint8List> open(Uint8List box, List<int> aad) async => (await _cipher()).open(box, aad);
+}
