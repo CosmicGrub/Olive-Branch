@@ -252,6 +252,7 @@ class TabletUpdateReceiver extends ChangeNotifier {
     final int off = _doc.length;
     final int len = min(kUpdateWindowBytes, _docLen - off);
     _docWindowEnd = off + len;
+    _armStall();
     await _send(NeedMsg(_sid!, obj: UpdateObject.doc, off: off, len: len));
   }
 
@@ -265,11 +266,17 @@ class TabletUpdateReceiver extends ChangeNotifier {
       _strike();
       return;
     }
+    _retries = 0;
     _doc.add(m.data);
     if (_doc.length < _docLen) {
-      if (_doc.length == _docWindowEnd) await _requestDoc();
+      if (_doc.length == _docWindowEnd) {
+        await _requestDoc();
+      } else {
+        _armStall();
+      }
       return;
     }
+    _stall?.cancel();
     final Uint8List doc = _doc.takeBytes();
     if (await sha256HexOf(doc) != _docSha) {
       await _giveUp(TabletUpdateCode.notGenuine, tell: true);
@@ -352,20 +359,31 @@ class TabletUpdateReceiver extends ChangeNotifier {
   }
 
   Future<void> _onStall() async {
-    if (_phase != ReceivePhase.downloading) return;
+    if (_phase != ReceivePhase.downloading && _phase != ReceivePhase.fetchingNotice) return;
     if (_retries >= maxRetries) {
+      // The same bounded give-up as a stalled APK window: without it, a notice request that never gets an answer
+      // (no discovery-presence change to trigger a resume) left the screen stuck on "Looking for your phone" forever.
       _set(ReceivePhase.paused);
       return;
     }
     _retries++;
-    await _requestWindow();
+    if (_phase == ReceivePhase.downloading) {
+      await _requestWindow();
+    } else {
+      await _requestDoc();
+    }
   }
 
   Future<void> _resume() async {
-    if (_phase != ReceivePhase.paused || _offered == null) return;
+    if (_phase != ReceivePhase.paused) return;
     _retries = 0;
-    _set(ReceivePhase.downloading);
-    await _requestWindow();
+    if (_offered != null) {
+      _set(ReceivePhase.downloading);
+      await _requestWindow();
+    } else {
+      _set(ReceivePhase.fetchingNotice);
+      await _requestDoc();
+    }
   }
 
   Future<void> _onApkPiece(PieceMsg m) async {
