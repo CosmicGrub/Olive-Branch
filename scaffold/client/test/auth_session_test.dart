@@ -7,6 +7,7 @@
 // in. Mock http clients only — the server half is
 // server/test/auth_session_route_test.mjs and packages/db/test/
 // device_credential.test.mjs.
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -120,6 +121,21 @@ void main() {
       final results = await Future.wait([s.token(), s.token(), s.token()]);
       expect(results, [fresh, fresh, fresh]);
       expect(seen, hasLength(1));
+    });
+
+    test('a refresh answered after the session ended neither returns a token nor touches the stored identity', () async {
+      final Completer<void> gate = Completer<void>();
+      final s = deviceSession(MockClient((r) async {
+        await gate.future;
+        return json(200, {'sessionToken': tokenExp(t0.add(const Duration(hours: 1)))});
+      }), id: identity(token: 'garbage'));
+      await store.save(identity());
+      final Future<String> late = s.refresh();
+      final Future<void> refused = expectLater(late, throwsA(isA<DeviceRevokedException>()));
+      await s.handleRevoked();
+      gate.complete();
+      await refused;
+      expect(await store.load(), isNull);
     });
 
     test('a storage failure while persisting never fails the refresh', () async {
