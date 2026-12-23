@@ -222,6 +222,28 @@ const site = await serve((req, res) => { if (req.url === '/update-manifest.json'
   for (const s of [target, ok, toClear, toOther, toFile, toCreds, toData, loop, toLook, noLoc, hostile]) await s.close();
 }
 
+// ================================================================ an abandoned redirect/non-200 response is torn down
+{
+  const g = 'abandoned responses';
+  const real = await serve((req, res) => { res.writeHead(200, { 'content-length': apkBytes.length }); res.end(apkBytes); });
+  let written = 0; let timer = null;
+  // A redirect whose body streams forever: never calls res.end(), so the only way this connection ever stops being
+  // fed is the CLIENT destroying it (not just resuming/discarding it) once the redirect itself has been read.
+  const streaming = await serve((req, res) => {
+    res.writeHead(302, { location: real.url('/a.apk') });
+    timer = setInterval(() => { if (!res.destroyed) { res.write(Buffer.alloc(4096)); written += 4096; } }, 2);
+    res.on('close', () => clearInterval(timer));
+  });
+  const r = await download(streaming.url('/x'), { maxBytes: apkBytes.length + 1, to: 'memory', allowLoopbackHttp: true, allowedHosts: ['127.0.0.1'] });
+  check(g, 'the real redirect target is still followed and served correctly', r.bytes.equals(apkBytes), true);
+  const justAfter = written;
+  await new Promise((res2) => setTimeout(res2, 200));
+  const later = written;
+  clearInterval(timer);
+  check(g, 'the abandoned redirect response is destroyed, not drained to completion: it stops growing almost at once', later - justAfter < 4096 * 10, true);
+  await Promise.all([real.close(), streaming.close()]);
+}
+
 // ================================================================ the signing certificate (with a stand-in apksigner)
 {
   const g = 'certificate';

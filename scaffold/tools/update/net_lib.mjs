@@ -40,7 +40,10 @@ export async function download(url, { maxBytes, to = 'memory', path = null, allo
     const res = await open(cur, timeoutMs);
     const status = res.statusCode ?? 0;
     if (status >= 300 && status < 400 && res.headers.location) {
-      res.resume();
+      // Destroyed, not resumed: `res.resume()` drains this abandoned response to completion with no `maxBytes`
+      // cap, and the request timeout above only measures inactivity, so a server that keeps sending data on the
+      // hop we are NOT following could otherwise be drained forever, well past the point this function returns.
+      res.destroy();
       let next;
       try { next = new URL(res.headers.location, cur).href; } catch { throw new Refusal('badRedirect', 'unreadable Location'); }
       const why = redirectProblem(next, { allowLoopbackHttp, allowedHosts });
@@ -49,7 +52,7 @@ export async function download(url, { maxBytes, to = 'memory', path = null, allo
       cur = next;
       continue;
     }
-    if (status !== 200) { res.resume(); throw new Refusal('httpError', `status ${status}`); }
+    if (status !== 200) { res.destroy(); throw new Refusal('httpError', `status ${status}`); }
     const declared = res.headers['content-length'] === undefined ? null : Number(res.headers['content-length']);
     if (declared !== null && declared > maxBytes) { res.destroy(); throw new Refusal('tooMuchData', `declares ${declared} bytes, more than the ${maxBytes} allowed`); }
     const chunks = [];
