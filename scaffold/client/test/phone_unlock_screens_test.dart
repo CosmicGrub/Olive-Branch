@@ -23,6 +23,10 @@ Future<void> _settle(WidgetTester t) async {
   }
 }
 
+/// The text of the picture on screen (the QR widget's own data).
+UnlockChallenge _shown(WidgetTester t) =>
+    UnlockChallenge.parse((t.widget(find.byKey(const Key('adultGateChallengeQr'))) as dynamic).data as String)!;
+
 void main() {
   testWidgets('gate with a phone: the grown-up taps, chooses; phone-only skips the keypad entirely', (t) async {
     final DeviceKey ak = (await t.runAsync(_key))!, ck = (await t.runAsync(_key))!;
@@ -77,6 +81,49 @@ void main() {
     feed!(grant);
     await _settle(t);
     expect(got, kPhoneProof);
+  });
+
+  testWidgets('the very first picture on the tablet is signed, so the phone can tell it from a copy', (t) async {
+    final DeviceKey ak = (await t.runAsync(_key))!, ck = (await t.runAsync(_key))!;
+    final int now = DateTime.now().millisecondsSinceEpoch;
+    final PairingCert cert = (await t.runAsync(() => PairingCert.issue(ak,
+        childDeviceKey: ck.publicKey, familyId: 'f', childId: 'k', certId: 'c', issuedAtMs: now)))!;
+    final ChildUnlockHost host = ChildUnlockHost(childKey: ck, adultKey: ak.publicKey, cert: cert);
+    await t.pumpWidget(MaterialApp(
+        home: AdultGate(digits: 4, onPin: (_) {}, phone: PhoneUnlock(host: host, phoneOnly: true))));
+    await t.tap(find.byKey(const Key('adultGateGrownUp')));
+    await _settle(t);
+    expect(_shown(t).proof, isNotNull);
+  });
+
+  testWidgets('a phone-only tablet can still be disconnected with the phone, and shows no keypad on the way', (t) async {
+    final DeviceKey ak = (await t.runAsync(_key))!, ck = (await t.runAsync(_key))!;
+    final PairedKid kid = PairedKid(certId: 'c', childDeviceKey: ck.publicKey, childId: 'k', deviceName: 'Tablet', issuedAtMs: 1);
+    bool forgotten = false;
+    final ChildUnlockHost host = ChildUnlockHost(childKey: ck, adultKey: ak.publicKey, onForget: () async => forgotten = true);
+    final UnlockResponder phone = UnlockResponder(adultKey: ak, kids: () async => <PairedKid>[kid]);
+    void Function(String)? feed;
+    await t.pumpWidget(MaterialApp(
+        home: AdultGate(
+      digits: 4,
+      onPin: (_) {},
+      phone: PhoneUnlock(host: host, phoneOnly: true, scannerBuilder: (void Function(String) onValue) {
+        feed = onValue;
+        return const SizedBox();
+      }),
+    )));
+    await t.tap(find.byKey(const Key('adultGateGrownUp')));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('adultGateDisconnect')));
+    await _settle(t);
+    expect(find.byType(PinGate), findsNothing);
+    final UnlockChallenge c = _shown(t);
+    expect(c.purpose, UnlockPurpose.forget);
+    await t.tap(find.byKey(const Key('adultGateScanPhone')));
+    await t.pumpAndSettle();
+    feed!((await t.runAsync(() async => phone.grant((await phone.inspect(c.toQr()))!)))!);
+    await _settle(t);
+    expect(forgotten, isTrue);
   });
 
   testWidgets('the grown-up screen: wrong PIN refused, right PIN shows an answer, a stranger tablet is refused', (t) async {
