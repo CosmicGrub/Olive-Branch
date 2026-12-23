@@ -438,7 +438,7 @@ class _Reducer {
     }
 
     for (final _Node n in st.stoodDown) {
-      mark(n, 'last-guardian');
+      mark(n, n.type == EntryType.deviceRevoke ? 'last-guardian-device' : 'last-guardian');
     }
     final Map<String, List<_Node>> adders = <String, List<_Node>>{};
     for (final _Node n in order) {
@@ -641,10 +641,34 @@ class _Reducer {
       // Another grown-up's phone: a visible notice they can cancel.
       if (b['reason'] != 'lost') return 'reason-must-be-lost';
       if (eff < at + kRevokeNoticeMs) return 'notice-too-short';
+    } else if (_connectedByAnother(t, s, signer)) {
+      // A tablet another grown-up of this family connected: the same notice, which they can cancel. Otherwise one parent
+      // could cut the other off from their child's tablet with a single tap.
+      if (eff < at + kRevokeNoticeMs) return 'notice-too-short';
     } else if (eff != at) {
       return 'must-be-immediate';
     }
     return null;
+  }
+
+  /// Who connected child device [t]: the person whose phone signed its entry.
+  String? _connectorOf(LedgerDevice t) {
+    final _Node? add = nodes[t.addedByHex];
+    if (add == null) return null;
+    for (final String h in add.anc) {
+      final Map<String, Object?> b = nodes[h]!.e.body;
+      final DeviceRecord? dev = b['dev'] == null ? null : DeviceRecord.fromValue(b['dev']);
+      if (dev != null && b['gid'] is Uint8List && hexOf(dev.key) == add.signerHex) return hexOf(b['gid']! as Uint8List);
+    }
+    return null;
+  }
+
+  /// True when [t] is a child device connected by a grown-up who is still in the family with a phone, and who is not the
+  /// signer. Once that grown-up has gone, any remaining grown-up may forget the tablet at once.
+  bool _connectedByAnother(LedgerDevice t, _St s, LedgerDevice signer) {
+    if (t.kind != 'child') return false;
+    final String? by = _connectorOf(t);
+    return by != null && by != signer.gidHex && s.members[by]?.kind == 'guardian' && s.devicesOf(by).isNotEmpty;
   }
 
   String? _revokeCancel(_Node n, _St s, LedgerDevice signer) {
@@ -656,15 +680,18 @@ class _Reducer {
     if (eff <= n.e.issuedAtMs) return 'too-late-to-cancel';
     final String targetKey = hexOf(r.e.body['key']! as Uint8List);
     final LedgerDevice? t = s.devices[targetKey];
-    if (t == null || t.gidHex == null || t.gidHex != signer.gidHex) return 'only-the-owner-can-cancel';
+    final String? owner = t == null ? null : (t.kind == 'child' ? _connectorOf(t) : t.gidHex);
+    if (owner == null || owner != signer.gidHex) return 'only-the-owner-can-cancel';
     return null;
   }
 
   String? _leave(_Node n, _St s, LedgerDevice signer) {
     final String gid = hexOf(_gidOf(n.e.body));
     if (gid != signer.gidHex) return 'only-yourself';
-    final int others = s.members.values.where((_Mem m) => m.kind == 'guardian' && m.gidHex != gid).length;
-    if (others < 1) return 'last-guardian';
+    // Somebody with no phone left could not act for the family, so they do not count.
+    final bool another = s.members.values.any(
+        (_Mem m) => m.kind == 'guardian' && m.gidHex != gid && s.devicesOf(m.gidHex).isNotEmpty);
+    if (!another) return 'last-guardian';
     return null;
   }
 
@@ -991,9 +1018,26 @@ class _Reducer {
         break;
       }
     }
-    for (final _Node r in revokes) {
-      if (cancelled.contains(r.h)) continue;
-      if ((r.e.body['eff']! as int) <= asOf) st.deadKeys.add(hexOf(r.e.body['key']! as Uint8List));
+    final List<_Node> inForce = <_Node>[
+      for (final _Node r in revokes) if (!cancelled.contains(r.h) && (r.e.body['eff']! as int) <= asOf) r,
+    ]..sort((_Node a, _Node b) {
+        final int c = (a.e.body['eff']! as int).compareTo(b.e.body['eff']! as int);
+        return c != 0 ? c : a.topo.compareTo(b.topo);
+      });
+    // The same floor for phones: the revoke that would take the family's last grown-up phone waits until there is
+    // another one, and then takes effect by itself.
+    final Set<String> phones = <String>{
+      for (final LedgerDevice d in st.devices.values)
+        if (d.kind == 'guardian' && !st.deadGids.contains(d.gidHex)) d.keyHex,
+    };
+    for (final _Node r in inForce) {
+      final String k = hexOf(r.e.body['key']! as Uint8List);
+      if (phones.length == 1 && phones.contains(k)) {
+        st.stoodDown.add(r);
+        continue;
+      }
+      phones.remove(k);
+      st.deadKeys.add(k);
     }
     st.knownKeys.addAll(st.deadKeys);
     st.devices.removeWhere((String k, LedgerDevice d) =>
@@ -1045,6 +1089,8 @@ class _Reducer {
     // A departure that does not take effect removes nobody, so it must not void anything either. (This fold also counts
     // every vote as the whole ledger sees it.)
     for (final _Node n in _fold(null, now, useVoid: false).stoodDown) {
+      // Phone notices go through the rules below first: two that cross are both void, and neither parent loses out.
+      if (n.type == EntryType.deviceRevoke) continue;
       n.voided = true;
       n.voidReason = 'last-guardian';
     }

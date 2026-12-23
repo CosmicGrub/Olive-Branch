@@ -22,6 +22,7 @@
 import 'package:flutter/material.dart';
 
 import 'access_screen.dart';
+import 'access_settings.dart' show AccessController;
 import 'alerts_card.dart';
 import 'keypad_prefs.dart';
 
@@ -65,7 +66,11 @@ class GuardianEscalationScreen extends StatefulWidget {
     this.childName = 'your child',
     this.proof = const EscalationProof(pin: true),
     this.keypadPrefs,
+    this.access,
   });
+
+  /// The accessibility settings of THIS device. Null = the app's shared ones.
+  final AccessController? access;
 
   /// How this grown-up got in (see [EscalationProof]).
   final EscalationProof proof;
@@ -97,7 +102,7 @@ class _GuardianEscalationScreenState extends State<GuardianEscalationScreen> {
         onPopInvokedWithResult: (bool didPop, Object? _) {
           if (!didPop) setState(() => _access = false);
         },
-        child: AccessScreen(childName: widget.childName, onBack: () => setState(() => _access = false)),
+        child: AccessScreen(childName: widget.childName, controller: widget.access, onBack: () => setState(() => _access = false)),
       );
     }
     final scheme = Theme.of(context).colorScheme;

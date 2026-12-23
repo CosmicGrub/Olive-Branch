@@ -40,10 +40,10 @@ import 'package:flutter/material.dart';
 import 'guardian_escalation_screen.dart';
 import 'keypad_prefs.dart';
 import 'call_presence.dart' show KioskSurfaceSignal;
-import 'call_screen.dart';
 import 'kiosk_lock_colors.dart';
 import 'kiosk_channel.dart';
 import 'lock_controller.dart' as lock;
+import 'access_settings.dart' show AccessController;
 import 'adult_gate.dart';
 import 'daily_time_gate.dart' show GrownUpProofScope;
 import 'local_pin.dart' show kLocalPinMaxDigits;
@@ -58,7 +58,8 @@ class KioskShell extends StatefulWidget {
     this.channel,
     this.phoneUnlock,
     this.childName = 'your child',
-    this.callerName = 'there',
+    this.onLockedOutCall,
+    this.access,
     this.biometricIsReal = true,
     this.keypadPrefs,
   });
@@ -88,11 +89,16 @@ class KioskShell extends StatefulWidget {
 
   /// The grown-up's phone as another way to unlock this tablet (null = no phone paired).
   final PhoneUnlock? phoneUnlock;
-  /// The child's own display name for the "Call" button on the lock-out
-  /// screen (C-22) — what the child's own call screen calls her. Distinct
-  /// from [childName], which is the guardian-facing label on the escalation
-  /// screen.
-  final String callerName;
+  /// What the "Call" button on the lock-out screen (C-22) does. Null hides the
+  /// button, and nothing passes it yet: the only call she could start there
+  /// (`CallScreen` with no session) needs the development room server, so on a
+  /// real tablet the button would ring nobody. A child who is locked out must
+  /// not be offered help that never comes. Pass this only once a tap really
+  /// reaches a grown-up.
+  final VoidCallback? onLockedOutCall;
+
+  /// This device's accessibility settings, for Guardian mode. Null = the app's shared ones.
+  final AccessController? access;
 
   @override
   State<KioskShell> createState() => _KioskShellState();
@@ -263,8 +269,7 @@ class _KioskShellState extends State<KioskShell> with WidgetsBindingObserver {
       return _LockedOutScreen(
         cooldownUntil: _state.cooldownUntil,
         onBreakGlass: _attemptBreakGlass,
-        onCall: () => Navigator.of(context).push(MaterialPageRoute<void>(
-          builder: (_) => CallScreen(who: 'ivy', displayName: widget.callerName))),
+        onCall: widget.onLockedOutCall,
       );
     }
     if (lock.canRender(_state, lock.Surface.guardianEscalation, now)) {
@@ -274,6 +279,7 @@ class _KioskShellState extends State<KioskShell> with WidgetsBindingObserver {
         childName: widget.childName,
         proof: _proof,
         keypadPrefs: widget.keypadPrefs,
+        access: widget.access,
       );
     }
     // child_session is unreached from this shell (see class doc) —
@@ -321,18 +327,17 @@ class _EscalationTrigger extends StatelessWidget {
 }
 
 /// The cooldown screen after repeated wrong PINs. C-22: it is shown to a
-/// child, so it leads with a picture and a few big words, and gives her one
-/// tap to reach a grown-up — the SAME call she already has on her home
-/// screen (CallScreen, who: 'ivy'; no new server route) — instead of only
-/// text she may not be able to read. Calling never changes the lock: this
-/// screen stays fail-closed, the PIN gate still guards the guardian way back
-/// in, and the call opens as a normal route on top of it.
+/// child, so it leads with a picture and a few big words. When the shell was
+/// given a call that works ([KioskShell.onLockedOutCall]) it also gives her one
+/// tap to reach a grown-up; otherwise there is no button, and the words send
+/// her to a grown-up nearby. Calling never changes the lock: this screen stays
+/// fail-closed and the PIN gate still guards the guardian way back in.
 class _LockedOutScreen extends StatelessWidget {
   const _LockedOutScreen({
     required this.cooldownUntil, required this.onBreakGlass, required this.onCall});
   final DateTime? cooldownUntil;
   final VoidCallback onBreakGlass;
-  final VoidCallback onCall;
+  final VoidCallback? onCall;
 
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -352,13 +357,13 @@ class _LockedOutScreen extends StatelessWidget {
                 style: TextStyle(color: KioskLockColors.primaryText, fontSize: 30, fontWeight: FontWeight.w700),
               ),
               const SizedBox(height: 10),
-              const Text(
-                'Need someone? Tap to call.',
+              Text(
+                onCall == null ? 'Need someone? Find a grown-up.' : 'Need someone? Tap to call.',
                 textAlign: TextAlign.center,
-                style: TextStyle(color: KioskLockColors.secondaryText, fontSize: 22),
+                style: const TextStyle(color: KioskLockColors.secondaryText, fontSize: 22),
               ),
-              const SizedBox(height: 28),
-              SizedBox(
+              if (onCall != null) const SizedBox(height: 28),
+              if (onCall != null) SizedBox(
                 width: 240, height: 72,
                 child: FilledButton.icon(
                   key: const Key('lockedOutCall'),
