@@ -239,8 +239,13 @@ class _GuidedAdultHostState extends State<GuidedAdultHost> {
   Widget build(BuildContext context) {
     final GuidedController? c = _ctl;
     final bool show = c != null && !c.finished && !_dismissed;
+    // A coach mark's scrim (guided_widgets.dart's CoachOverlay) absorbs every TAP behind it with an opaque
+    // GestureDetector, including through the lit hole round the real icon it points at — but that stops nothing a
+    // screen reader walks by swipe. Without this, the real home underneath stays in the semantics tree, lit icon
+    // included, so TalkBack can still reach and activate a real, obscured control while the tour holds the screen.
+    final bool coach = show && !c.paused && c.current.kind == GuidedKind.coach;
     return Stack(children: <Widget>[
-      widget.child,
+      coach ? ExcludeSemantics(child: widget.child) : widget.child,
       if (show) Positioned.fill(child: KeyedSubtree(key: ValueKey<String>('guided-${c.current.id}-${c.paused}'), child: _overlay(context, c))),
     ]);
   }
