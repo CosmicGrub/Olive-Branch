@@ -37,7 +37,7 @@
 import pg from 'pg';
 import { randomUUID, randomBytes } from 'node:crypto';
 import { createPool, createDevicePairingCode, cancelDevicePairingCode,
-  redeemDevicePairingCode, pairedDevicesForChild, revokePairedDevice,
+  redeemDevicePairingCode, pairedDevicesForChild, revokePairedDevice, keepPairedDevice,
   isPairedDeviceRevoked, withSession, dbPort, DEVICE_CODE_MAX_ATTEMPTS,
 } from '../src/pool.mjs';
 import { Api } from '../../api/src/api.mjs';
@@ -210,7 +210,7 @@ let guardianDeviceId;
 }
 
 // ===========================================================================
-// E · REVOKE — a co-guardian (family-scoped) can revoke; a stranger's
+// E · REVOKE — the parent who connected it: at once. A co-guardian: after a notice. A stranger's
 // session cannot even find the row (RLS, not app logic).
 // ===========================================================================
 {
@@ -225,14 +225,46 @@ let guardianDeviceId;
   check('E revoke', "ownOnly: the child's device is not_found", ownOnlyChild.reason, 'not_found');
   check('E revoke', 'ownOnly: and it is still NOT revoked', await isPairedDeviceRevoked(pool, redeemedDeviceId), false);
 
-  // GUARDIAN_B (NOT the device's own target — DAD/GUARDIAN_A redeemed it —
-  // but a real co-guardian of the SAME child) can revoke it: family scope,
-  // not narrow ownership.
-  const coGuardianRevoke = await revokePairedDevice(pool, CHILD_A, redeemedDeviceId, GUARDIAN_B, new Date());
-  check('E revoke', 'a co-guardian of the SAME child can revoke a child-role device even '
-    + "though they didn't redeem it themselves", coGuardianRevoke.ok, 'true');
-  check('E revoke', 'the device is really revoked now',
-    await isPairedDeviceRevoked(pool, redeemedDeviceId), true);
+  // GUARDIAN_B is a real co-guardian, but GUARDIAN_A connected this device: B's request starts a
+  // 72-hour notice that A can turn down. Neither parent can cut the other off with a tap.
+  const t0 = new Date(), later = new Date(t0.getTime() + 73 * 3600_000);
+  const mine = async (who) => (await pairedDevicesForChild(pool, CHILD_A, who)).find((d) => d.id === redeemedDeviceId);
+  const asked = await revokePairedDevice(pool, CHILD_A, redeemedDeviceId, GUARDIAN_B, t0);
+  check('E notice', 'a co-guardian may ask', asked.ok, 'true');
+  check('E notice', 'it takes effect 72 hours later',
+    new Date(asked.disconnectsAt).getTime() - t0.getTime(), 72 * 3600_000);
+  check('E notice', 'the device still works during the notice', await isPairedDeviceRevoked(pool, redeemedDeviceId), false);
+  const a1 = await mine(GUARDIAN_A), b1 = await mine(GUARDIAN_B);
+  check('E notice', 'both parents see when it ends, and only A is told "you connected it"',
+    `${a1.disconnectsAt !== null}|${a1.revokedAt}|${a1.connectedByMe}|${b1.disconnectsAt !== null}|${b1.connectedByMe}`,
+    'true|null|true|true|false');
+  const asked2 = await revokePairedDevice(pool, CHILD_A, redeemedDeviceId, GUARDIAN_B, new Date(t0.getTime() + 60_000));
+  check('E notice', 'asking again does not restart the notice', asked2.disconnectsAt, asked.disconnectsAt);
+  const ev = await admin.query(
+    `SELECT count(*)::int AS n FROM security_event WHERE child_id = $1 AND summary LIKE 'A parent asked to disconnect%'`, [CHILD_A]);
+  check('E notice', 'the family sees one content-free notice', ev.rows[0].n, 1);
+  check('E notice', 'the parent who asked cannot turn it down for A',
+    (await keepPairedDevice(pool, CHILD_A, redeemedDeviceId, GUARDIAN_B, t0)).reason, 'only_who_connected_it');
+  check('E notice', 'a stranger cannot even find it',
+    (await keepPairedDevice(pool, CHILD_A, redeemedDeviceId, GUARDIAN_C, t0)).reason, 'not_found');
+  check('E notice', 'the parent who connected it says no',
+    (await keepPairedDevice(pool, CHILD_A, redeemedDeviceId, GUARDIAN_A, t0)).ok, 'true');
+  check('E notice', 'and it stays connected with nothing pending', (await mine(GUARDIAN_A)).disconnectsAt, 'null');
+  await revokePairedDevice(pool, CHILD_A, redeemedDeviceId, GUARDIAN_B, t0);
+  check('E notice', 'after the notice it is too late to say no',
+    (await keepPairedDevice(pool, CHILD_A, redeemedDeviceId, GUARDIAN_A, later)).reason, 'already_disconnected');
+  const byA = await revokePairedDevice(pool, CHILD_A, redeemedDeviceId, GUARDIAN_A, new Date());
+  check('E notice', 'the parent who connected it disconnects at once, even during a notice',
+    `${byA.ok}|${byA.disconnectsAt}|${await isPairedDeviceRevoked(pool, redeemedDeviceId)}`, 'true|undefined|true');
+
+  // Once the parent who connected a device is no longer a guardian, the other can cut it off at once.
+  const aCode = await createDevicePairingCode(pool, 'child', CHILD_A, GUARDIAN_A);
+  const aDev = await redeemDevicePairingCode(pool, aCode.numericCode, 'child', new Date());
+  await admin.query(`UPDATE guardianship SET closed_at = now() WHERE child_id = $1 AND user_id = $2`, [CHILD_A, GUARDIAN_A]);
+  const alone = await revokePairedDevice(pool, CHILD_A, aDev.deviceId, GUARDIAN_B, new Date());
+  await admin.query(`UPDATE guardianship SET closed_at = NULL WHERE child_id = $1 AND user_id = $2`, [CHILD_A, GUARDIAN_A]);
+  check('E notice', 'no notice when the parent who connected it has gone',
+    `${alone.disconnectsAt}|${await isPairedDeviceRevoked(pool, aDev.deviceId)}`, 'undefined|true');
 
   const idempotent = await revokePairedDevice(pool, CHILD_A, redeemedDeviceId, GUARDIAN_A, new Date());
   check('E revoke', 'revoking an already-revoked device is idempotent (ok:true)', idempotent.ok, 'true');

@@ -252,6 +252,49 @@ void main() {
       expect(find.textContaining('Robin joined as parent or guardian'), findsOneWidget);
     });
 
+    testWidgets('a sitter: the parent picks how long, sees when it ends, and can change it with the PIN', (t) async {
+      await size(t);
+      final Phone sam = await signedUp('Sam');
+      final AccountChild kid = await sam.act((s) => s.addChild(
+          displayName: 'Ivy', birthDate: DateTime(2019, 3, 4), homeTz: 'America/Chicago', pin: '4821'));
+      final CreatedInvite inv = await sam.act((s) => s.createInvite(
+          childId: kid.id, role: 'sitter', label: 'Jo', email: 'jo@example.com', pin: '4821'));
+      final Phone jo = Phone(server);
+      await jo.act((s) => s.joinAsNew(inviteCode: inv.code, displayName: 'Jo'));
+      AuthSession.use(sam.session);
+      await pumpHub(t, sam);
+      await tapKey(t, 'waiting_${inv.code}');
+      Future<int> hoursLeft() async =>
+          (server.invites[inv.code]!.accessEndsAt!.difference(server.now()).inMinutes / 60).round();
+      Future<void> pick(String label) async {
+        await tapKey(t, 'sitterTime');
+        await t.pumpAndSettle();
+        await t.tap(find.text(label).last);
+        await t.pumpAndSettle();
+      }
+
+      expect(find.text('1 day'), findsOneWidget, reason: 'a day unless the parent says otherwise');
+      await pick('12 hours');
+      await type(t, 'confirmPin', '4821');
+      await tapKey(t, 'submitConfirm');
+      expect(await hoursLeft(), 12);
+      expect(find.textContaining('Their access ends'), findsOneWidget);
+      await tapKey(t, 'renew_${inv.code}');
+      await pick('3 days');
+      await type(t, 'confirmPin', '0000');
+      await tapKey(t, 'submitConfirm');
+      expect(problemText(t), "That PIN isn't right.");
+      expect(await hoursLeft(), 12);
+      await type(t, 'confirmPin', '4821');
+      await tapKey(t, 'submitConfirm');
+      expect(await hoursLeft(), 72);
+      server.invites[inv.code]!.accessEndsAt = server.now().subtract(const Duration(hours: 1));
+      await t.pumpWidget(const SizedBox());
+      await pumpHub(t, sam);
+      expect(find.textContaining('Their access ended'), findsOneWidget);
+      expect(find.byKey(Key('renew_${inv.code}')), findsOneWidget, reason: 'it can be given again');
+    });
+
     testWidgets('turning them away is one tap and needs no PIN; they can be told no without being shamed', (t) async {
       await size(t);
       final Phone sam = await signedUp('Sam');

@@ -5,7 +5,8 @@ import { generate } from '../gen-call-grant-vectors.mjs';
 
 let pass = 0, fail = 0;
 const ok = (c, n) => { if (c) pass++; else { fail++; console.error('FAIL: ' + n); } };
-const file = JSON.parse(readFileSync(new URL('../../client/test/vectors/call_grant_vectors.json', import.meta.url), 'utf8'));
+const file = JSON.parse(readFileSync(new URL('../../client/test/vectors/call_grant_vectors.json', import.meta.url), 'utf8'),
+  (k, v) => (k === 'waiver' ? undefined : v));
 const { generatedBy, ...body } = file;
 ok(JSON.stringify(body) === JSON.stringify(await generate()), 'call_grant_vectors.json equals a fresh generation (run node tools/gen-call-grant-vectors.mjs)');
 for (const v of file.vectors.filter((x) => x.body.provider === 'jitsi' && !x.body.error)) {

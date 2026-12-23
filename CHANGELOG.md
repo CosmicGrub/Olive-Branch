@@ -16,6 +16,14 @@ Silent deletion is a process failure.
 
 ## [Unreleased]
 
+### Six rules the owner left open, settled (client + server; no outside service, no migration)
+- **A sitter's access ends by itself.** 24 hours unless the parent picks another length (up to 14 days); the parent can change or renew it with their PIN. Sitters let in earlier have no end until a parent sets one.
+- **Accessibility on her own tablet.** Guardian mode opens the accessibility settings of that device, behind the grown-up's PIN.
+- **Neither parent can cut the other off from a child's tablet.** The parent who connected it disconnects it at once; anyone else's request waits 72 hours and that parent can say no. If they have left the family, it is immediate. In the family record and on the server.
+- **Removals win** over an addition made at the same moment (unchanged, now written down).
+- **A family always keeps a grown-up.** When both leave at the same moment, one goes and the other stays in.
+- **No Call button on the lock-out screen** until a tap there can really reach someone; it now says to find a grown-up.
+
 ### Fix red main (after #260 and #261)
 - verify compiles Kotlin for both distribution flavors (the app now has `direct` and `play`, so the plain task name was ambiguous).
 - The update files carry the client contract marker and balanced literal braces; two update tests compile and pass the analyzer; the colour-of-the-day vectors are regenerated for the supersede rule; the data catalogue counts read 51 areas, 31 sealed.

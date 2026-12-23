@@ -369,6 +369,7 @@ budget.windowStart -= 61_000; budget.misses = 0;
   {
     const u = await fresh();
     const code = await issue(u.userId);
+    budget.misses = 0; // six at once each hold a place in the budget (6 here); an earlier miss would make one a 429
     const results = await Promise.all(Array.from({ length: 6 }, () => recover(code, '1357')));
     const won = results.filter((r) => r.status === 201).length;
     check('C race', 'six simultaneous redemptions of one code: exactly ONE wins', won, 1);

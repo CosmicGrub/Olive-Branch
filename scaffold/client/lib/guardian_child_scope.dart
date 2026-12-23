@@ -1,4 +1,5 @@
 // OLIVE BRANCH — whose folder a grown-up's phone keeps a child's on-device records in. MASTERFILE §8.16.
+// UNVERIFIED on a device; pure Dart, runs headless in CI.
 //
 // Everything about a child on this phone (her family structure, medicines, emergency card, capsules) lives under one owner
 // id in the on-device store. It used to be three: the home screen used whatever the store was opened with, the More hub

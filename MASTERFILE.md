@@ -2621,6 +2621,11 @@ POST   /v1/guardian-invites/:inviteId/claim     guardian session. An EXISTING ac
 POST   /v1/guardian-invites/:inviteId/confirm   inviter + own PIN. The ONLY step that creates the invited adult's
                                        guardianship edge, with the invite's role and scope, in the same transaction that
                                        consumes the invite and records a content-free `guardian_added` security event.
+                                       For a sitter, optional `accessHours` (whole hours, 1 to 336; 24 when absent) sets
+                                       when the access ends; the answer carries `accessEndsAt`.
+POST   /v1/guardian-invites/:inviteId/renew     inviter + own PIN + `accessHours`. A new end for a confirmed sitter,
+                                       counted from now: longer, shorter, or again after it ran out. Never reopens
+                                       access that was closed or restricted (409 access_closed).
 POST   /v1/guardian-invites/:inviteId/decline   inviter, no PIN. Turns away whoever presented the invite.
 POST   /v1/auth/recover                no session. Recovery code (operator-issued, section 7.21) + the account PIN gets a
                                        grown-up back in on a new device and signs their other phones out.
@@ -4331,7 +4336,11 @@ enrollment. Documented in the security policy required by §10.1.
 > -code lockout mirroring the kiosk-PIN's own `PIN_MAX_ATTEMPTS`/
 > `PIN_LOCKOUT_MS` shape, atomic mint-session+insert+mark-redeemed),
 > `GET .../paired-devices` (guardian, family-scoped list), and
-> `POST .../paired-devices/:deviceId/revoke` (guardian, live edge). A sixth,
+> `POST .../paired-devices/:deviceId/revoke` (guardian, live edge; a child's
+> device that another live parent connected is cut off only after a 72-hour
+> notice, held as a `revoked_at` in the future, so every reader compares it with
+> the clock; that parent can turn it down with `POST .../revoke/cancel`, and
+> disconnects their own at once). A sixth,
 > `POST /v1/device-pairing-codes/:codeId/cancel`, was added beyond the
 > design spec's own Routes list — a disclosed judgment call, since the
 > spec's own Flow section requires a working Cancel-before-use button and the
@@ -4493,7 +4502,12 @@ Getting named on a court's approved-tools list is worth more than any ad spend.
   market segment.
 - Moderation on any free-text between a child and a non-guardian adult.
 - Block paths, safety contact, escalation route.
-- **Sitter and step-parent tokens are time-boxed and revocable.** No such token
+- **Sitter and step-parent tokens are time-boxed and revocable.** A sitter's access
+  ends by itself: the parent picks how long when they say yes (1 hour to 14 days, 24
+  hours when nothing is picked) and can set a new end later with their PIN. It is
+  `guardianship.expires_at`, checked on every request, so nothing has to run for it to
+  end. A sitter let in before this existed has no end until a parent sets one. A
+  step-parent's access is not timed yet. No link-style token
   exists in the shipped code (the invite routes create no access, §22.2).
   **PLANNED, NOT BUILT (owner decision 2026-11-14; design:
   `docs/planning/VILLAGE-WELCOME-DESIGN.md` 6.2; see §8.28).** The earlier wording,
@@ -9223,7 +9237,8 @@ before this pass began; every item below is held by a test.
 *Settings → Her → Accessibility for her device* (`client/lib/access_screen.dart`),
 reached inside the guardian shell like every other settings screen (her own app has
 no path to it at any depth, §8.1; `access_screen_test.dart` reads the child files to
-hold that). Five switches: **read aloud everywhere**, **reduce motion**, **roomier
+hold that), and from **Guardian mode on her own tablet**, behind the grown-up's PIN,
+which is where the settings take effect on a paired device; it closes with Guardian mode. Five switches: **read aloud everywhere**, **reduce motion**, **roomier
 reading**, **larger targets**, **captions**. Kept on this device in LocalStore area
 `access`, one document per child, **not encrypted** (five booleans, nothing private;
 §8.16.4), through the repository pattern of `her_colour_store.dart`: an abstract

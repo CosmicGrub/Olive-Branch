@@ -876,11 +876,14 @@ const SECURITY_EVENT_SUMMARIES: Record<string, string> = {
   device_paired: 'A device was paired',
   'device_paired:child': 'A child device was paired',
   'device_paired:guardian': 'A guardian device was paired',
+  'device_paired:disconnect_asked': 'A parent asked to disconnect a child device; it stays connected for 72 hours unless the parent who connected it says no',
   export_taken: 'An export of the family records was taken',
   'export_taken:raw': 'A raw export of the family records was taken',
   'export_taken:certified': 'A certified export of the family records was taken',
   invite_created: 'A guardian invite was created',
   guardian_added: 'A grown-up was given access to a child',
+  'guardian_added:sitter': 'A sitter was given access to a child for a limited time',
+  'guardian_added:sitter_renewed': 'A sitter\'s time with a child was changed',
   account_recovered: 'A guardian account was recovered on a new device; its earlier devices were signed out',
 };
 
@@ -1664,7 +1667,8 @@ export async function deactivateAccount(
     // run out its remaining hour.
     await q(
       `UPDATE paired_device SET revoked_at = now()
-        WHERE role = 'guardian' AND target_id = $1 AND revoked_at IS NULL`, [userId]);
+        WHERE role = 'guardian' AND target_id = $1
+          AND (revoked_at IS NULL OR revoked_at > now())`, [userId]);
 
     // The row itself is NEVER deleted. RLS (0011_account_deletion.sql) has
     // no DELETE policy on app_user at all, so a stray "DELETE FROM app_user"
@@ -4725,12 +4729,34 @@ export interface PairedDevice {
   pairedAt: string;
   revokedAt: string | null;
   lastSeenAt: string | null;
+  /** Set while another parent's request to disconnect this child device is still in its notice period. */
+  disconnectsAt: string | null;
+  /** True for a device the caller connected themself (only they can turn a disconnect request down). */
+  connectedByMe: boolean;
 }
 
-function rowToPairedDevice(r: any): PairedDevice {
+/**
+ * How long a child's device stays connected after a parent who did NOT connect it asks for it to be
+ * disconnected (docs/planning/FAMILY-IDENTITY-DESIGN.md 4.4, the same 72 hours as the family record).
+ * `paired_device.revoked_at` then holds the moment the notice ends, in the FUTURE: every reader must
+ * compare it with the clock ([deviceIsRevoked]), never test it for null alone.
+ */
+export const DEVICE_REVOKE_NOTICE_MS = 72 * 3600_000;
+
+/** Allowance for a database and an app server whose clocks differ: an immediate revoke must bite at once. */
+const REVOKE_CLOCK_SKEW_MS = 5 * 60_000;
+
+export function deviceIsRevoked(revokedAt: string | Date | null | undefined, now: Date): boolean {
+  if (revokedAt === null || revokedAt === undefined) return false;
+  return !(new Date(revokedAt).getTime() > now.getTime() + REVOKE_CLOCK_SKEW_MS); // an unreadable time is revoked
+}
+
+function rowToPairedDevice(r: any, now: Date): PairedDevice {
+  const revoked = deviceIsRevoked(r.revoked_at, now);
   return {
     id: r.id, role: r.role, targetId: r.target_id, label: r.label,
-    pairedAt: r.paired_at, revokedAt: r.revoked_at, lastSeenAt: r.last_seen_at,
+    pairedAt: r.paired_at, revokedAt: revoked ? r.revoked_at : null, lastSeenAt: r.last_seen_at,
+    disconnectsAt: revoked ? null : r.revoked_at ?? null, connectedByMe: r.connected_by_me === true,
   };
 }
 
@@ -4959,19 +4985,42 @@ export async function pairedDevicesForChild(
 ): Promise<PairedDevice[]> {
   return withSession(pool, { roleName: 'guardian', userId: callerId, childId: null }, async (q) => {
     const rows = await q(
-      `SELECT * FROM paired_device
-        WHERE (role = 'child' AND target_id = $1)
-           OR (role = 'guardian' AND target_id IN (
+      // The code row is only visible to whoever created it (device_pairing_code_owner_rw), so this
+      // says "you connected it" without telling anyone else who did.
+      `SELECT d.*, EXISTS (SELECT 1 FROM device_pairing_code c
+                            WHERE c.id = d.paired_via AND c.created_by = $2) AS connected_by_me
+         FROM paired_device d
+        WHERE (d.role = 'child' AND d.target_id = $1)
+           OR (d.role = 'guardian' AND d.target_id IN (
                  SELECT DISTINCT user_id FROM effective_guardianship WHERE child_id = $1
                ))
-        ORDER BY paired_at DESC`,
-      [childId],
+        ORDER BY d.paired_at DESC`,
+      [childId, callerId],
     );
-    return rows.map(rowToPairedDevice);
+    const now = new Date();
+    return rows.map((r: any) => rowToPairedDevice(r, now));
   });
 }
 
 export type RevokePairedDeviceError = 'not_found';
+
+/**
+ * The parent who connected this child's device, when they are still a live, unrestricted guardian of the
+ * child; null otherwise (a guardian's own phone, or a parent who has since gone). Read as `system`: a
+ * co-parent's session cannot see who created a pairing code, by design.
+ */
+async function deviceConnector(pool: pg.Pool, childId: string, deviceId: string): Promise<string | null> {
+  return withSystemSession(pool, async (q) => {
+    const rows = await q(
+      `SELECT c.created_by
+         FROM paired_device d JOIN device_pairing_code c ON c.id = d.paired_via
+         JOIN effective_guardianship g ON g.child_id = d.target_id AND g.user_id = c.created_by
+        WHERE d.id::text = $1 AND d.role = 'child' AND d.target_id = $2
+          AND g.role = 'guardian' AND g.restricted = false`,
+      [deviceId, childId]);
+    return rows[0]?.created_by ?? null;
+  });
+}
 
 /**
  * POST .../paired-devices/:deviceId/revoke — scoped to THIS exact childId
@@ -4982,14 +5031,22 @@ export type RevokePairedDeviceError = 'not_found';
  * revokeGuardianInvite()/cancelDevicePairingCode() above both give for not
  * rewriting a real revocation instant on a double-tap.
  *
+ * A child's device that ANOTHER live parent connected is not cut off at once: the
+ * request starts a 72-hour notice ([DEVICE_REVOKE_NOTICE_MS]) that parent can turn
+ * down (keepPairedDevice), and `disconnectsAt` says when it ends. Otherwise one
+ * parent could cut the other off from their child with a tap. Asking again never
+ * restarts the notice. If the parent who connected it has gone, it is immediate.
+ *
  * `ownOnly`: the caller may cut off only a phone of their own (an observer-only
  * guardian who lost it); any other device is `not_found`.
  */
 export async function revokePairedDevice(
   pool: pg.Pool, childId: string, deviceId: string, callerId: string, now: Date,
   opts: { ownOnly?: boolean } = {},
-): Promise<{ ok: true } | { ok: false; reason: RevokePairedDeviceError }> {
-  return withSession(pool, { roleName: 'guardian', userId: callerId, childId: null }, async (q) => {
+): Promise<{ ok: true; disconnectsAt?: string } | { ok: false; reason: RevokePairedDeviceError }> {
+  const connector = opts.ownOnly ? null : await deviceConnector(pool, childId, deviceId);
+  const needsNotice = connector !== null && connector !== callerId;
+  const r = await withSession(pool, { roleName: 'guardian', userId: callerId, childId: null }, async (q) => {
     const rows = await q(
       `SELECT id, revoked_at FROM paired_device
         WHERE id = $1
@@ -5001,11 +5058,43 @@ export async function revokePairedDevice(
         FOR UPDATE`,
       opts.ownOnly ? [deviceId, childId, callerId] : [deviceId, childId],
     );
+    if (!rows.length) return { ok: false, reason: 'not_found' } as const;
+    const current = rows[0].revoked_at;
+    if (deviceIsRevoked(current, now)) return { ok: true } as const;
+    if (needsNotice && current) return { ok: true, disconnectsAt: new Date(current).toISOString() } as const;
+    const at = needsNotice ? new Date(now.getTime() + DEVICE_REVOKE_NOTICE_MS) : now;
+    await q(`UPDATE paired_device SET revoked_at = $2 WHERE id = $1`, [deviceId, at.toISOString()]);
+    return needsNotice
+      ? { ok: true, disconnectsAt: at.toISOString(), started: true } as const : { ok: true } as const;
+  });
+  if (r.ok && 'started' in r) {
+    // The other parent has to be able to see it, or the notice is no notice.
+    await withSystemSession(pool, (q) =>
+      insertSecurityEvent(q, callerId, 'device_paired', { childId, variant: 'disconnect_asked' }));
+    return { ok: true, disconnectsAt: r.disconnectsAt };
+  }
+  return r;
+}
+
+export type KeepPairedDeviceError = 'not_found' | 'only_who_connected_it' | 'already_disconnected';
+
+/**
+ * POST .../paired-devices/:deviceId/revoke/cancel — the parent who connected a child's device turns down
+ * another parent's request to disconnect it. Only during the notice: a device that is already cut off
+ * stays cut off for good. Nothing to turn down is a plain success.
+ */
+export async function keepPairedDevice(
+  pool: pg.Pool, childId: string, deviceId: string, callerId: string, now: Date,
+): Promise<{ ok: true } | { ok: false; reason: KeepPairedDeviceError }> {
+  const connector = await deviceConnector(pool, childId, deviceId);
+  return withSession(pool, { roleName: 'guardian', userId: callerId, childId: null }, async (q) => {
+    const rows = await q(
+      `SELECT revoked_at FROM paired_device
+        WHERE id::text = $1 AND role = 'child' AND target_id = $2 FOR UPDATE`, [deviceId, childId]);
     if (!rows.length) return { ok: false, reason: 'not_found' };
-    if (!rows[0].revoked_at) {
-      await q(`UPDATE paired_device SET revoked_at = $2 WHERE id = $1`,
-        [deviceId, now.toISOString()]);
-    }
+    if (connector !== callerId) return { ok: false, reason: 'only_who_connected_it' };
+    if (deviceIsRevoked(rows[0].revoked_at, now)) return { ok: false, reason: 'already_disconnected' };
+    if (rows[0].revoked_at) await q(`UPDATE paired_device SET revoked_at = NULL WHERE id::text = $1`, [deviceId]);
     return { ok: true };
   });
 }
@@ -5028,7 +5117,8 @@ export type RefreshDeviceSessionError =
  *      missing (against a dummy digest) so latency does not reveal existence.
  *   2. Only a caller who PROVED the credential learns the device was revoked
  *      (device_revoked). A revoked device's credential is dead for good:
- *      nothing here ever clears revoked_at.
+ *      nothing here ever clears revoked_at. A device still inside its
+ *      disconnect notice (a revoked_at in the future) keeps working.
  *   3. A guardian-role device whose account has since been deactivated
  *      (MASTERFILE section 2.10) gets account_deactivated, the same gate
  *      dev-login and WebAuthn login already apply — a deactivated guardian's
@@ -5061,7 +5151,7 @@ export async function refreshPairedDeviceSession(
     const credentialOk = Boolean(row) && typeof row.credential_hash === 'string' &&
       presented.length === stored.length && timingSafeEqual(presented, stored);
     if (!credentialOk) return { ok: false, reason: 'invalid_device_credential' };
-    if (row.revoked_at) return { ok: false, reason: 'device_revoked' };
+    if (deviceIsRevoked(row.revoked_at, now)) return { ok: false, reason: 'device_revoked' };
     if (row.role === 'guardian') {
       const u = await q(`SELECT deactivated_at FROM app_user WHERE id = $1`, [row.target_id]);
       if (!u.length || u[0].deactivated_at) return { ok: false, reason: 'account_deactivated' };
@@ -5087,7 +5177,7 @@ export async function revokeOwnPairedDevice(
 ): Promise<{ ok: boolean }> {
   return withSystemSession(pool, async (q) => {
     const rows = await q(
-      `UPDATE paired_device SET revoked_at = COALESCE(revoked_at, $2)
+      `UPDATE paired_device SET revoked_at = LEAST(revoked_at, $2::timestamptz)
         WHERE id = $1 RETURNING id`,
       [deviceId, now.toISOString()],
     );
@@ -5113,7 +5203,7 @@ export async function isPairedDeviceRevoked(pool: pg.Pool, deviceId: string): Pr
   return withSystemSession(pool, async (q) => {
     const rows = await q(`SELECT revoked_at FROM paired_device WHERE id = $1`, [deviceId]);
     if (!rows.length) return true;
-    return rows[0].revoked_at !== null;
+    return deviceIsRevoked(rows[0].revoked_at, new Date());
   });
 }
 
@@ -5484,7 +5574,7 @@ export async function recoverAccount(
     const device = await enrolGuardianDevice(q, peek, input.deviceLabel, input.now);
     const out = await q(
       `UPDATE paired_device SET revoked_at = $2
-        WHERE role = 'guardian' AND target_id = $1 AND revoked_at IS NULL AND id <> $3
+        WHERE role = 'guardian' AND target_id = $1 AND (revoked_at IS NULL OR revoked_at > $2) AND id <> $3
         RETURNING id`,
       [peek, input.now.toISOString(), device.deviceId]);
     await q(`UPDATE account_recovery_code SET redeemed_device_id = $2 WHERE id = $1`,
@@ -5695,6 +5785,18 @@ async function liveEdgeCounts(q: Query, childId: string): Promise<{ parents: num
 }
 
 /**
+ * A sitter's access always ends by itself (MASTERFILE 8.2 and 22.2: time-boxed). The parent chooses how
+ * long when they say yes; without a choice it is a day. The clock starts at the yes, not when the invite
+ * was sent. The end is `guardianship.expires_at`, which every authorization check and row policy already
+ * honours, so nothing has to run for it to take effect.
+ */
+export const SITTER_HOURS_DEFAULT = 24;
+export const SITTER_HOURS_MAX = 14 * 24;
+export const validSitterHours = (v: unknown): v is number =>
+  typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= SITTER_HOURS_MAX;
+const sitterEnd = (now: Date, hours: number): string => new Date(now.getTime() + hours * 3600_000).toISOString();
+
+/**
  * POST /v1/guardian-invites/:inviteId/confirm — THE step that creates a
  * guardianship edge for an invited adult. Only the inviter can cause it (any
  * other caller is indistinguishable from "no such invite"), only for an
@@ -5705,8 +5807,9 @@ async function liveEdgeCounts(q: Query, childId: string): Promise<{ parents: num
  */
 export async function confirmGuardianInvite(
   pool: pg.Pool, inviteId: string, inviterId: string, now: Date,
+  accessHours: number = SITTER_HOURS_DEFAULT,
 ): Promise<
-  | { ok: true; childId: string; userId: string; role: string }
+  | { ok: true; childId: string; userId: string; role: string; accessEndsAt: string | null }
   | { ok: false; reason: ConfirmInviteError }
 > {
   return withSystemSession(pool, async (q) => {
@@ -5741,17 +5844,63 @@ export async function confirmGuardianInvite(
       return { ok: false, reason: 'family_full' };
     }
 
+    const accessEndsAt = row.role === 'sitter' ? sitterEnd(now, accessHours) : null;
+    // A sitter whose time ran out may be invited again: the same edge gets a new end. Every other
+    // existing edge (live, closed, restricted, another role) is left exactly as it is.
     const inserted = await q(
-      `INSERT INTO guardianship (child_id, user_id, role, scope, valid)
-       VALUES ($1, $2, $3, $4::jsonb, tstzrange(now() - interval '1 minute', NULL))
-       ON CONFLICT (child_id, user_id) DO NOTHING RETURNING id`,
-      [row.child_id, row.claimant_user_id, row.role, JSON.stringify(row.scope ?? {})]);
+      `INSERT INTO guardianship (child_id, user_id, role, scope, valid, expires_at)
+       VALUES ($1, $2, $3, $4::jsonb, tstzrange(now() - interval '1 minute', NULL), $5::timestamptz)
+       ON CONFLICT (child_id, user_id) DO UPDATE SET expires_at = EXCLUDED.expires_at
+         WHERE guardianship.role = 'sitter' AND EXCLUDED.role = 'sitter'
+           AND guardianship.closed_at IS NULL AND guardianship.restricted = false
+           AND guardianship.expires_at <= now()
+       RETURNING id`,
+      [row.child_id, row.claimant_user_id, row.role, JSON.stringify(row.scope ?? {}), accessEndsAt]);
     if (!inserted.length) return { ok: false, reason: 'edge_exists' };
     await q(
       `UPDATE guardian_invite SET confirmed_at = $2, confirmed_by = $3 WHERE id = $1`,
       [inviteId, now.toISOString(), inviterId]);
-    await insertSecurityEvent(q, inviterId, 'guardian_added', { childId: row.child_id });
-    return { ok: true, childId: row.child_id, userId: row.claimant_user_id, role: row.role };
+    await insertSecurityEvent(q, inviterId, 'guardian_added',
+      { childId: row.child_id, variant: row.role === 'sitter' ? 'sitter' : undefined });
+    return { ok: true, childId: row.child_id, userId: row.claimant_user_id, role: row.role, accessEndsAt };
+  });
+}
+
+export type RenewSitterError = 'not_found' | 'not_a_sitter' | 'inviter_not_guardian' | 'access_closed' | 'family_full';
+
+/**
+ * POST /v1/guardian-invites/:inviteId/renew — the parent who let a sitter in sets a new end, counted from
+ * now: longer, shorter, or again after it ran out. It never reopens access that was closed or restricted,
+ * and it gives an end to a sitter from before sitters had one.
+ */
+export async function renewSitterAccess(
+  pool: pg.Pool, inviteId: string, inviterId: string, now: Date, accessHours: number,
+): Promise<{ ok: true; accessEndsAt: string } | { ok: false; reason: RenewSitterError }> {
+  return withSystemSession(pool, async (q) => {
+    const rows = await q(
+      `SELECT * FROM guardian_invite WHERE id = $1 AND invited_by = $2 FOR UPDATE`, [inviteId, inviterId]);
+    const row = rows[0];
+    if (!row || !row.confirmed_at) return { ok: false, reason: 'not_found' };
+    if (row.role !== 'sitter') return { ok: false, reason: 'not_a_sitter' };
+    const inviter = await q(
+      `SELECT 1 FROM effective_guardianship
+        WHERE child_id = $1 AND user_id = $2 AND role = 'guardian' AND restricted = false
+          AND observer_only = false`, [row.child_id, inviterId]);
+    if (!inviter.length) return { ok: false, reason: 'inviter_not_guardian' };
+    await q(`SELECT 1 FROM child WHERE id = $1 FOR UPDATE`, [row.child_id]);
+    const edges = await q(
+      `SELECT id, expires_at, (expires_at IS NOT NULL AND expires_at <= now()) AS ended FROM guardianship
+        WHERE child_id = $1 AND user_id = $2 AND role = 'sitter' AND closed_at IS NULL
+          AND restricted = false FOR UPDATE`, [row.child_id, row.claimant_user_id]);
+    if (!edges.length) return { ok: false, reason: 'access_closed' };
+    // Someone whose time ran out no longer holds one of the child's carer places (G-37).
+    if (edges[0].ended && (await liveEdgeCounts(q, row.child_id)).carers >= MAX_CARER_EDGES_PER_CHILD) {
+      return { ok: false, reason: 'family_full' };
+    }
+    const accessEndsAt = sitterEnd(now, accessHours);
+    await q(`UPDATE guardianship SET expires_at = $2 WHERE id = $1`, [edges[0].id, accessEndsAt]);
+    await insertSecurityEvent(q, inviterId, 'guardian_added', { childId: row.child_id, variant: 'sitter_renewed' });
+    return { ok: true, accessEndsAt };
   });
 }
 
@@ -5783,6 +5932,10 @@ export interface InviteListing {
   createdAt: string; expiresAt: string;
   /** Only once someone has presented the invite: the name they gave. Never an id or email. */
   claimantName: string | null;
+  /** A confirmed sitter whose access was not closed: when it ends (or ended). Null for everyone else. */
+  accessEndsAt: string | null;
+  /** True while a parent can set a new end for this sitter (POST .../renew). */
+  canRenew: boolean;
 }
 
 /** GET /v1/children/:childId/guardian-invites — the CALLER's own invites for this child, with their state. */
@@ -5791,8 +5944,11 @@ export async function guardianInvitesFor(
 ): Promise<InviteListing[]> {
   return withSystemSession(pool, async (q) => {
     const rows = await q(
-      `SELECT i.*, u.display_name AS claimant_name
+      `SELECT i.*, u.display_name AS claimant_name, g.id AS sitter_edge, g.expires_at AS access_ends_at
          FROM guardian_invite i LEFT JOIN app_user u ON u.id = i.claimant_user_id
+         LEFT JOIN guardianship g ON i.confirmed_at IS NOT NULL AND i.role = 'sitter'
+           AND g.child_id = i.child_id AND g.user_id = i.claimant_user_id AND g.role = 'sitter'
+           AND g.closed_at IS NULL AND g.restricted = false
         WHERE i.child_id = $1 AND i.invited_by = $2
         ORDER BY i.created_at DESC, i.id`,
       [childId, inviterId]);
@@ -5809,6 +5965,8 @@ export async function guardianInvitesFor(
         createdAt: new Date(r.created_at).toISOString(),
         expiresAt: new Date(r.expires_at).toISOString(),
         claimantName: r.claimant_user_id ? r.claimant_name : null,
+        accessEndsAt: r.access_ends_at ? new Date(r.access_ends_at).toISOString() : null,
+        canRenew: Boolean(r.sitter_edge),
       };
     });
   });

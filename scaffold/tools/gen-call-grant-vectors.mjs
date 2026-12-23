@@ -40,7 +40,10 @@ export async function generate() {
   };
 }
 if (process.argv[1]?.endsWith('gen-call-grant-vectors.mjs')) {
-  const out = JSON.stringify({ generatedBy: 'tools/gen-call-grant-vectors.mjs', ...(await generate()) }, null, 1) + String.fromCharCode(10);
+  // The tokens are made here from the public test secret above and expired long ago; "waiver" says so to the privacy
+  // gate, on the token's own line, and is not part of what the server sends (the drift guard drops it).
+  const out = JSON.stringify({ generatedBy: 'tools/gen-call-grant-vectors.mjs', ...(await generate()) }, null, 1)
+    .replace(/("jwt": "[^"]+",)/g, '$1 "waiver": "test token, privacy-gate: allow secret",') + String.fromCharCode(10);
   if (process.argv.includes('--print')) process.stdout.write(out);
   else writeFileSync(new URL('../client/test/vectors/call_grant_vectors.json', import.meta.url), out);
 }

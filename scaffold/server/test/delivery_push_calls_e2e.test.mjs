@@ -396,7 +396,8 @@ let intentId;
   const ncRun = await deliverSweep(pool, {});
   process.env.FCM_SERVICE_ACCOUNT_FILE = savedFile;
   check(g, 'with push unconfigured the message is still delivered', await intentState(nc.rows[0].id), 'delivered');
-  check(g, '...nothing was sent and the sweep did not crash', `${fcmSends.length}/${ncRun.pushFailed}`, '0/0');
+  check(g, '...nothing was sent, and the sweep counts the push as failed, not as a silence she asked for',
+    `${fcmSends.length}/${ncRun.pushFailed}/${ncRun.silent}`, '0/1/0');
   fam.other = other; fam.quiet = quiet; fam.mixed = mixed;
 }
 

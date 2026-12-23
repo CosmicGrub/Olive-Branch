@@ -15,6 +15,7 @@
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'auth_session.dart';
+import 'family_account_logic.dart' show shortMoment;
 
 class PairedDevicesListScreen extends StatefulWidget {
   const PairedDevicesListScreen({
@@ -72,12 +73,18 @@ class _PairedDevicesListScreenState extends State<PairedDevicesListScreen> {
   /// so it gets the same confirm-first pattern deletion_screen.dart's own
   /// `_confirmThenDelete` already establishes for this app's other
   /// irreversible action, rather than firing on a bare tap.
-  Future<void> _confirmThenRevoke(BuildContext context, String deviceId, String label) async {
+  Future<void> _confirmThenRevoke(BuildContext context, Map<String, dynamic> d, String label) async {
+    final String deviceId = d['id'] as String;
+    // Another parent connected this tablet: they are asked first (the server holds the 72 hours, not this screen).
+    final bool othersTablet = d['role'] == 'child' && d['connectedByMe'] == false;
     final bool? confirmed = await showDialog<bool>(context: context, builder: (BuildContext ctx) =>
       AlertDialog(
         title: const Text('Revoke this device?'),
-        content: Text('"$label" will be signed out immediately and will need to be '
-          "paired again to reconnect. This can't be undone from here."),
+        content: Text(othersTablet
+          ? 'You did not connect "$label". If the parent who did is still in this family, it stays '
+            'connected for 72 hours and they can say no. Otherwise it is signed out immediately.'
+          : '"$label" will be signed out immediately and will need to be '
+            "paired again to reconnect. This can't be undone from here."),
         actions: <Widget>[
           TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Keep it')),
           FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Revoke')),
@@ -87,20 +94,24 @@ class _PairedDevicesListScreenState extends State<PairedDevicesListScreen> {
     await _revoke(deviceId);
   }
 
-  Future<void> _revoke(String deviceId) async {
+  Future<void> _revoke(String deviceId, {bool keep = false}) async {
     setState(() => _revoking.add(deviceId));
     try {
       final api = await apiFor(widget.baseUrl, userId: widget.guardianId, client: widget.httpClient);
       try {
-        await api.revokePairedDevice(widget.childId, deviceId);
+        await (keep
+            ? api.keepPairedDevice(widget.childId, deviceId)
+            : api.revokePairedDevice(widget.childId, deviceId));
       } finally {
         if (widget.httpClient == null) api.close();
       }
     } catch (_) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text("Couldn't revoke that device. Check your connection and try again."),
-        duration: Duration(seconds: 3)));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(keep
+          ? "Couldn't keep that device connected. Check your connection and try again."
+          : "Couldn't revoke that device. Check your connection and try again."),
+        duration: const Duration(seconds: 3)));
       if (mounted) setState(() => _revoking.remove(deviceId));
       return;
     }
@@ -141,14 +152,27 @@ class _PairedDevicesListScreenState extends State<PairedDevicesListScreen> {
               final id = d['id'] as String;
               final label = d['label'] as String? ?? 'Paired device';
               final revoked = d['revokedAt'] != null;
+              final DateTime? ends = revoked ? null : DateTime.tryParse('${d['disconnectsAt']}');
+              final bool mine = d['connectedByMe'] == true;
               return ListTile(
                 leading: Icon(d['role'] == 'child' ? Icons.child_care : Icons.person_outline),
                 title: Text(label),
                 subtitle: Text(revoked
                   ? 'Revoked'
+                  : ends != null
+                  ? (mine
+                    ? 'Another parent asked to disconnect this. It stops working ${shortMoment(ends)} unless you keep it.'
+                    : 'Stops working ${shortMoment(ends)} unless the parent who connected it says no.')
                   : (d['lastSeenAt'] != null ? 'Last seen ${d['lastSeenAt']}' : 'Never seen since pairing')),
-                trailing: revoked
+                trailing: revoked || (ends != null && !mine)
                   ? null
+                  : ends != null
+                  ? Semantics(
+                      label: 'Keep $label connected',
+                      child: TextButton(
+                        key: Key('keepDeviceButton_$id'),
+                        onPressed: _revoking.contains(id) ? null : () => _revoke(id, keep: true),
+                        child: const Text('Keep it')))
                   : Semantics(
                       // Without this, a screen-reader user hears "Revoke,
                       // button" once per row with no way to tell which
@@ -157,7 +181,7 @@ class _PairedDevicesListScreenState extends State<PairedDevicesListScreen> {
                       label: 'Revoke $label',
                       child: TextButton(
                         key: Key('revokeDeviceButton_$id'),
-                        onPressed: _revoking.contains(id) ? null : () => _confirmThenRevoke(context, id, label),
+                        onPressed: _revoking.contains(id) ? null : () => _confirmThenRevoke(context, d, label),
                         child: _revoking.contains(id)
                           ? const SizedBox(width: 16, height: 16,
                               child: CircularProgressIndicator(strokeWidth: 2))
