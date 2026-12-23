@@ -297,13 +297,15 @@ class _PhonePane extends StatefulWidget {
 }
 
 class _PhonePaneState extends State<_PhonePane> {
-  late UnlockChallenge _challenge = widget.unlock.host.issue(widget.purpose);
+  late UnlockChallenge _challenge;
   bool _scanning = false;
   bool _busy = false;
 
   @override
   void initState() {
     super.initState();
+    // Issued here, not lazily in build: [_prove] signs the outstanding challenge, so there must be one already.
+    _challenge = widget.unlock.host.issue(widget.purpose);
     unawaited(_prove());
   }
 
