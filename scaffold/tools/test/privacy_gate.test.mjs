@@ -87,6 +87,8 @@ const URLCRED = j('postgres://', 'admin', ':', 'Zq8vK2mP9xLw', '@', 'db.internal
   check(g, 'PEM private key block', has(PEM, 'secret'), true);
   check(g, 'JWT', has(JWT, 'secret'), true);
   check(g, 'quoted high-entropy api key assignment', has(ASSIGN, 'secret'), true);
+  check(g, 'a placeholder first on the line does not hide a real value after it',
+    has(j('{"pass', 'word":"${DB_PASSWORD}","api', 'Key":"', 'k3j9X7q2LmV8nB4tR6zP1wY5', '"}'), 'secret'), true);
   check(g, 'credentials inside a URL', has(URLCRED, 'secret'), true);
   check(g, 'private Claude artifact link', has(ARTIFACT, 'private-link'), true);
   check(g, 'private Google doc link', has(GDOC, 'private-link'), true);

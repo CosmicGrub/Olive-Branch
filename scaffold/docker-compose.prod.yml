@@ -235,6 +235,14 @@ services:
       # Checked once at boot; a malformed key refuses to start. Live push is
       # unverified until a real Firebase project exists.
       FCM_SERVICE_ACCOUNT_FILE: ${FCM_SERVICE_ACCOUNT_FILE:-}
+      # Server limits (.env.prod.example, all optional). Empty means the built-in default.
+      DB_POOL_MAX: ${DB_POOL_MAX:-}
+      SHUTDOWN_DEADLINE_MS: ${SHUTDOWN_DEADLINE_MS:-}
+      MAX_UNAUTH_BODY_BYTES: ${MAX_UNAUTH_BODY_BYTES:-}
+      AUTH_RATE_IP_CAPACITY: ${AUTH_RATE_IP_CAPACITY:-}
+      AUTH_RATE_ID_CAPACITY: ${AUTH_RATE_ID_CAPACITY:-}
+      READYZ_DRAIN_MS: ${READYZ_DRAIN_MS:-}
+      READYZ_CACHE_MS: ${READYZ_CACHE_MS:-}
       # Longest a call session stays joinable (minutes).
       CALL_MAX_AGE_MINUTES: "${CALL_MAX_AGE_MINUTES:-240}"
       # Server-snoop hardening (docs/superpowers/specs/2026-11-08-server-snoop-

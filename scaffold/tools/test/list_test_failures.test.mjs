@@ -111,6 +111,14 @@ const run = (text, args = []) => {
 
   const bad = spawnSync('bash', [SH, '/no/such/file.log'], { encoding: 'utf8' });
   check(g, 'unreadable file -> exit 2', bad.status, 2);
+  // Once a test was skipped the counter reads "+passed ~skipped -failed".
+  const skipped = `${CR}00:03 +1 ~2: a test` + pad(`${CR}00:04 +1 ~2 -1: after a skip [E]`) + '\n';
+  check(g, 'a failure after a skipped test is named, without the counter',
+    run(skipped).file.stdout, 'FAILED: after a skip\n');
+  check(g, 'a skip counter with a failure but no name -> exit 3, not "all green"',
+    run(`${CR}00:04 +1 ~2 -1: Some tests failed.\n`).file.status, 3);
+  check(g, 'skips without a failure are not a failure',
+    run(`${CR}00:04 +5 ~2: All tests passed!\n`).file.stdout, '');
   const two = spawnSync('bash', [SH, 'a', 'b'], { encoding: 'utf8' });
   check(g, 'too many arguments -> exit 2', two.status, 2);
 }
