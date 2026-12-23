@@ -87,6 +87,8 @@ const URLCRED = j('postgres://', 'admin', ':', 'Zq8vK2mP9xLw', '@', 'db.internal
   check(g, 'PEM private key block', has(PEM, 'secret'), true);
   check(g, 'JWT', has(JWT, 'secret'), true);
   check(g, 'quoted high-entropy api key assignment', has(ASSIGN, 'secret'), true);
+  check(g, 'a real key after a placeholder on the same line',
+    has(j('{"password":"${DB_', 'PASSWORD}","apiKey":"', 'k3j9X7q2LmV8nB4tR6zP1wY5', '"}'), 'secret'), true);
   check(g, 'credentials inside a URL', has(URLCRED, 'secret'), true);
   check(g, 'private Claude artifact link', has(ARTIFACT, 'private-link'), true);
   check(g, 'private Google doc link', has(GDOC, 'private-link'), true);
@@ -221,6 +223,15 @@ const URLCRED = j('postgres://', 'admin', ':', 'Zq8vK2mP9xLw', '@', 'db.internal
   const bin = scanDiff(['diff --git a/k.jks b/k.jks', 'new file mode 100644', 'Binary files /dev/null and b/k.jks differ'].join('\n'), { identities: [] });
   check(g, 'a binary keystore added is caught by name even without text lines',
     bin.findings.map((f) => f.rule).join(','), 'sensitive-file');
+  const named = (...l) => scanDiff(l.join('\n'), { identities: [] }).findings.map((f) => `${f.file}:${f.rule}`).join(',');
+  check(g, 'an empty added file is caught by name (its only path is in the diff header)',
+    named('diff --git a/.env b/.env', 'new file mode 100644', 'index 0000000..e69de29', 'diff --git a/x.txt b/x.txt', 'new file mode 100644'), '.env:sensitive-file');
+  check(g, 'a raw binary patch (a piped diff) is caught by name',
+    named('diff --git a/my b/k.jks b/my b/k.jks', 'new file mode 100644', 'GIT binary patch', 'literal 3', 'Kabcd', '', 'literal 0', 'HcmV?d00001', ''), 'my b/k.jks:sensitive-file');
+  check(g, 'a pure rename to a sensitive name is caught',
+    named('diff --git a/x.txt b/.env', 'similarity index 100%', 'rename from x.txt', 'rename to .env'), '.env:sensitive-file');
+  check(g, 'deleting an empty sensitive file is not a hit',
+    named('diff --git a/.env b/.env', 'deleted file mode 100644', 'index e69de29..0000000'), '');
   check(g, 'scanText treats every line as added and numbers them',
     scanText(`ok\n${MAIL}\n`, 'msg', { identities: [] }).findings.map((f) => `${f.file}:${f.line}`).join(), 'msg:2');
   check(g, 'empty diff is clean, not an error', scanDiff('', { identities: [] }).findings.length, 0);
@@ -358,6 +369,13 @@ const URLCRED = j('postgres://', 'admin', ':', 'Zq8vK2mP9xLw', '@', 'db.internal
     git('add', 'z.p12');
     check(g, 'a keystore AFTER another binary in the same diff -> exit 1', run([]).status, 1);
     git('reset', '-q', 'pic.png', 'z.p12'); rmSync(join(repo, 'pic.png')); rmSync(join(repo, 'z.p12'));
+
+    // An empty file: git prints the header and nothing else.
+    writeFileSync(join(repo, '.env'), '');
+    git('add', '-f', '.env');
+    r = run([]);
+    check(g, 'PLANTED empty .env staged -> exit 1', `${r.status}/${/\[sensitive-file\]/.test(r.stderr)}`, '1/true');
+    git('reset', '-q', '.env'); rmSync(join(repo, '.env'));
 
     writeFileSync(join(repo, 'id.txt'), `by ${WHO}\n`);
     git('add', 'id.txt');

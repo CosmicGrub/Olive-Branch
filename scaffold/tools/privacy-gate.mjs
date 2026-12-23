@@ -109,7 +109,7 @@ const SECRET_PATTERNS = [
   ['bearer-token', /\bBearer\s+(?!\$|\{|<|token\b|xxx|your|test|abc|dev)[A-Za-z0-9._~+/-]{24,}=*/],
 ];
 // name = "value" / name: "value" where the value looks like a real credential.
-const ASSIGN_RE = /\b([A-Za-z0-9_.-]{0,40}(?:password|passwd|passphrase|secret|token|api[_-]?key|apikey|private[_-]?key|credential|store_?pass)[A-Za-z0-9_.-]{0,40})\b["']?\s{0,4}[:=]\s{0,4}["']([^"'\s]{12,200})["']/i;
+const ASSIGN_RE = /\b([A-Za-z0-9_.-]{0,40}(?:password|passwd|passphrase|secret|token|api[_-]?key|apikey|private[_-]?key|credential|store_?pass)[A-Za-z0-9_.-]{0,40})\b["']?\s{0,4}[:=]\s{0,4}["']([^"'\s]{12,200})["']/gi;
 const PLACEHOLDER_VALUE = /^(?:\$|\{\{|<|%|\$\{|process\.env|env\[|change[-_]?me|your[-_]|example|dummy|sample|placeholder|test|fake|mock|redacted|xxx|\*{3,}|\.{3,}|none|null|undefined|secret$|password|devsecret|devkey|abcdef|12345)/i;
 function entropy(s) {
   const f = new Map(); for (const ch of s) f.set(ch, (f.get(ch) ?? 0) + 1);
@@ -229,8 +229,8 @@ function secretHits(s) {
     if (entropy(pw) < 2.8) continue;
     hits.push(['secret', `url-credentials: ${m[0]}`]);
   }
-  const a = ASSIGN_RE.exec(s);
-  if (a) {
+  // every assignment on the line: a placeholder first must not hide a real value after it
+  for (const a of s.matchAll(ASSIGN_RE)) {
     const v = a[2];
     const wordy = /^[a-z0-9]+(?:[-_.][a-z0-9]+)+$/i.test(v) && !/[A-Z].*[a-z].*[0-9]|[0-9].*[A-Za-z].*[0-9].*[A-Za-z]/.test(v) && v.length < 40;
     if (!PLACEHOLDER_VALUE.test(v) && !/[${}<>]/.test(v) && !/^(?:https?:\/\/|\/)/.test(v) && !wordy
@@ -369,13 +369,24 @@ const unquote = (p) => {
   if (s.startsWith('"') && s.endsWith('"')) s = s.slice(1, -1).replace(/\\"/g, '"').replace(/\\\\/g, '\\');
   return s;
 };
+/** Destination path in "a/x b/x" (the text after "diff --git "): the only place an empty or binary file is named. */
+function headerPath(head) {
+  if (head.endsWith('"')) return unquote(/"((?:[^"\\]|\\.)*)"$/.exec(head)?.[0] ?? head);
+  const mid = (head.length - 1) / 2;
+  if (head[mid] === ' ' && head.slice(0, mid).replace(/^a\//, '') === head.slice(mid + 1).replace(/^b\//, '')) return head.slice(mid + 1);
+  const at = head.lastIndexOf(' b/'); // the two sides differ (a rename in a piped diff)
+  return at >= 0 ? head.slice(at + 1) : head;
+}
 /** Parse a unified diff into [{file, line, text}] added lines + [{file}] touched paths. */
 export function parseAddedLines(diff) {
   const added = [], paths = [];
   let file = null, ln = 0;
+  let header = null; // the current "diff --git" path, until another line names or deletes the file
+  const flush = () => { if (header !== null) paths.push(header.replace(/^b\//, '')); header = null; };
   for (const raw of String(diff).split('\n')) {
-    if (raw.startsWith('diff --git ')) { file = null; continue; }
+    if (raw.startsWith('diff --git ')) { flush(); file = null; header = headerPath(raw.slice(11)); continue; }
     if (raw.startsWith('+++ ')) {
+      header = null;
       const p = unquote(raw.slice(4));
       if (p === '/dev/null') { file = null; continue; }
       file = p.replace(/^b\//, '');
@@ -385,7 +396,10 @@ export function parseAddedLines(diff) {
     if (raw.startsWith('--- ') || raw.startsWith('index ') || raw.startsWith('new file') ||
         raw.startsWith('deleted file') || raw.startsWith('similarity') || raw.startsWith('rename ') ||
         raw.startsWith('old mode') || raw.startsWith('new mode') || raw.startsWith('Binary files')) {
+      if (raw.startsWith('deleted file')) header = null;
+      if (raw.startsWith('rename to ')) header = unquote(raw.slice(10));
       if (raw.startsWith('Binary files') && file === null) {
+        header = null;
         const m = /^Binary files .* and (.+) differ$/.exec(raw);
         if (m && m[1] !== '/dev/null') paths.push(unquote(m[1]).replace(/^b\//, ''));
       }
@@ -398,6 +412,7 @@ export function parseAddedLines(diff) {
     else if (raw.startsWith(' ')) ln++;
     // '-' lines and '\ No newline' do not advance the new-file line counter
   }
+  flush();
   return { added, paths };
 }
 
@@ -434,17 +449,11 @@ function git(args) {
 }
 const DIFF_OPTS = ['--no-color', '--no-ext-diff', '-U0', '--diff-filter=ACMR', '--no-renames', '--binary'];
 function stripBinaryBlobs(diff) {
-  // --binary emits base85 "literal" blocks; we only want the headers for those.
-  // A binary patch has no "+++" line, so its path is kept as one: the sensitive-file rule
-  // (keystores, .p12) must still see it. --no-renames makes both sides of the header equal.
-  const out = []; let skip = false, head = '';
+  // --binary emits base85 "literal" blocks; we only want the headers for those
+  // (parseAddedLines takes the path of a file with no "+++" line from its header).
+  const out = []; let skip = false;
   for (const l of diff.split('\n')) {
-    if (l.startsWith('diff --git ')) head = l.slice(11);
-    if (l.startsWith('GIT binary patch')) {
-      const right = head.startsWith('"') ? /"((?:[^"\\]|\\.)*)"$/.exec(head)?.[0] : head.slice((head.length + 1) / 2);
-      out.push(`+++ ${right || head}`);
-      skip = true; continue;
-    }
+    if (l.startsWith('GIT binary patch')) { skip = true; continue; }
     if (skip) { if (l.startsWith('diff --git ')) skip = false; else continue; }
     out.push(l);
   }
