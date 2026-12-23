@@ -3,8 +3,10 @@
 // §8.4, §8.8.5, §8.13, §8.21.
 //
 // Reached from the Settings hub (Her group), inside the guardian shell, the way
-// every other settings screen is: a grown-up has already passed the guardian
-// gate to be here, and her own app has no path to it at any depth (§8.1).
+// every other settings screen is, and from Guardian mode on her own tablet,
+// which is where these settings take effect on a paired device. Either way a
+// grown-up has already passed the guardian gate to be here, and her own
+// screens have no path to it at any depth (§8.1).
 //
 // A text size (Standard, Large, Largest) with a live preview, and five switches,
 // each written plainly and each honest about what it does:
@@ -25,7 +27,7 @@ import 'access_settings.dart';
 import 'ui/olive_ui.dart';
 
 class AccessScreen extends StatefulWidget {
-  const AccessScreen({super.key, required this.childName, this.controller, this.childAge});
+  const AccessScreen({super.key, required this.childName, this.controller, this.childAge, this.onBack});
   final String childName;
 
   /// Null means the app's shared controller.
@@ -33,6 +35,10 @@ class AccessScreen extends StatefulWidget {
 
   /// For the read-aloud default line only.
   final int? childAge;
+
+  /// Where this is shown inside another screen rather than opened as a route (Guardian mode on her tablet): the way
+  /// back. Null = the normal back button of a route.
+  final VoidCallback? onBack;
 
   @override
   State<AccessScreen> createState() => _AccessScreenState();
@@ -68,7 +74,15 @@ class _AccessScreenState extends State<AccessScreen> {
   Widget build(BuildContext context) {
     final String name = widget.childName;
     return Scaffold(
-      appBar: AppBar(title: const Text('Accessibility for her device')),
+      appBar: AppBar(
+        leading: widget.onBack == null
+            ? null
+            : IconButton(
+                key: const Key('accessBack'),
+                icon: const BackButtonIcon(),
+                tooltip: MaterialLocalizations.of(context).backButtonTooltip,
+                onPressed: widget.onBack),
+        title: const Text('Accessibility for her device')),
       body: SafeArea(
         child: ListenableBuilder(
           listenable: _c,
