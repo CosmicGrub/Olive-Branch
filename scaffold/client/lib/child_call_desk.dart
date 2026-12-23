@@ -20,11 +20,15 @@ import 'api_client.dart';
 import 'auth_session.dart';
 import 'call_knock.dart' show KnockEnd;
 import 'call_knock_screen.dart' show CallKnockScreen;
+import 'call_presence.dart';
+import 'call_screen.dart' show CallScreen;
 import 'game_logic.dart' show neutralGrownUp;
 import 'incoming_call.dart';
 import 'incoming_call_channel.dart';
+import 'lock_controller.dart' show Surface;
 import 'push_config.dart';
 import 'push_service.dart';
+import 'wear_sync_channel.dart';
 
 class ChildCallDesk {
   ChildCallDesk({
@@ -34,6 +38,7 @@ class ChildCallDesk {
     this.httpClient,
     this.incomingCallChannel,
     this.pushService,
+    this.wearSync,
   });
 
   final String baseUrl;
@@ -47,6 +52,9 @@ class ChildCallDesk {
   /// Injectable for tests: the guarded door to push. Null = the real one, which does nothing at all unless the build was
   /// given Firebase settings and this device has a signed-in session.
   final PushService? pushService;
+
+  /// Injectable for tests: the watch bridge. Null = the real one (Android only).
+  final WearSyncChannel? wearSync;
 
   /// What her home last knew. The push itself carries no name (it is content-free), so until the home knows who is
   /// free the knock says a neutral phrase.
@@ -67,7 +75,9 @@ class ChildCallDesk {
   // past the knock's ninety seconds, or the load fails and attach never runs). Only the push-token registration
   // ([startPush]) needs a session. A second call does nothing, so a home that comes back cannot knock twice.
   void attach() {
-    if (_disposed || _calls != null || _pushIsOff) return;
+    if (_disposed) return;
+    _listenToWatch();
+    if (_calls != null || _pushIsOff) return;
     final IncomingCallController calls = IncomingCallController(
       navigatorKey: navigatorKey,
       channel: incomingCallChannel ?? IncomingCallChannel(),
@@ -81,6 +91,21 @@ class ChildCallDesk {
     );
     _calls = calls;
     unawaited(calls.attach());
+  }
+
+  bool _watching = false;
+
+  // "Call Dad" on her watch (§21.5). Needs no push, and like a knock it may sit on top of the PIN pad: calling never
+  // changes the lock. It never covers a grown-up in Guardian mode, and a second tap opens no second call.
+  void _listenToWatch() {
+    if (_watching) return;
+    _watching = true;
+    (wearSync ?? WearSyncChannel()).listenForCallDad(() {
+      if (_disposed || CallPresence.inCall) return;
+      if (KioskSurfaceSignal.current.value == Surface.guardianEscalation) return;
+      unawaited(navigatorKey.currentState?.push(MaterialPageRoute<void>(
+          builder: (_) => CallScreen(who: 'ivy', displayName: childName.isEmpty ? 'there' : childName))));
+    });
   }
 
   /// Registers this device for push with the session her home just opened. Each load of the home starts it again: the

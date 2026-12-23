@@ -14,14 +14,17 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:olive_client/adult_gate.dart';
 import 'package:olive_client/call_presence.dart';
+import 'package:olive_client/call_screen.dart';
 import 'package:olive_client/child_call_desk.dart';
 import 'package:olive_client/child_home_live.dart';
 import 'package:olive_client/incoming_call_channel.dart';
 import 'package:olive_client/kiosk_channel.dart';
+import 'package:olive_client/lock_controller.dart' show Surface;
 import 'package:olive_client/main_live.dart';
 import 'package:olive_client/push_channel.dart';
 import 'package:olive_client/push_config.dart';
 import 'package:olive_client/push_service.dart';
+import 'package:olive_client/wear_sync_channel.dart';
 
 const String _session = '3f2c1a9e-7d4b-4c1e-9a55-0b1c2d3e4f50';
 
@@ -32,7 +35,14 @@ class _NoStream extends MockStreamHandler {
   void onCancel(Object? arguments) {}
 }
 
+class _Watch extends WearSyncChannel {
+  void Function()? tapped;
+  @override
+  void listenForCallDad(void Function() onCallDadRequested) => tapped = onCallDadRequested;
+}
+
 void main() {
+  late _Watch watch;
   const MethodChannel phone = MethodChannel('test/kiosk_call_phone');
   late List<String> phoneCalls;
   late StreamController<RemoteMessage> messages;
@@ -43,6 +53,7 @@ void main() {
     phoneCalls = <String>[];
     messages = StreamController<RemoteMessage>.broadcast();
     desks = 0;
+    watch = _Watch();
     final m = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     m.setMockStreamHandler(KioskChannel.eventChannel, _NoStream());
     m.setMockMethodCallHandler(phone, (MethodCall c) async {
@@ -73,6 +84,7 @@ void main() {
       navigatorKey: nav,
       httpClient: server(),
       incomingCallChannel: IncomingCallChannel(channel: phone),
+      wearSync: watch,
       pushService: PushService(
         config: FcmConfig.tryParse(
             projectId: 'olive-test-project', appId: '1:123456789012:android:0123456789abcdef',
@@ -155,5 +167,24 @@ void main() {
     await start(t, localHome: true);
     expect(desks, 0);
     expect(phoneCalls, isEmpty);
+  });
+
+  testWidgets('"Call Dad" on her watch opens the call while the PIN pad is up, but never over a grown-up', (t) async {
+    await start(t);
+    await putDown(t);
+    final Surface? surface = KioskSurfaceSignal.current.value;
+    KioskSurfaceSignal.current.value = Surface.guardianEscalation;
+    watch.tapped!();
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 500));
+    expect(find.byType(CallScreen), findsNothing);
+    KioskSurfaceSignal.current.value = surface;
+    watch.tapped!();
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 500));
+    expect(find.byType(CallScreen), findsOneWidget);
+    expect(t.widget<CallScreen>(find.byType(CallScreen)).displayName, 'Ivy');
+    await t.pumpWidget(const SizedBox());
+    await t.pump(const Duration(seconds: 30));
   });
 }

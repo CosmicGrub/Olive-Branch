@@ -1222,6 +1222,7 @@ class BirthdayScreen extends StatelessWidget {
 class AgeHome34 extends StatelessWidget {
   const AgeHome34({
     super.key, required this.snapshot, required this.childName, this.onCall, this.onStories, this.onColour, this.speak,
+    this.showStories = true, this.showColour = true,
   });
   final FamilyChildSnapshot snapshot;
   final String childName;
@@ -1229,6 +1230,9 @@ class AgeHome34 extends StatelessWidget {
   final void Function(BuildContext context)? onStories;
   final void Function(BuildContext context)? onColour;
   final Future<void> Function(String)? speak;
+
+  /// False when a guardian hid the activity: its tile is not drawn.
+  final bool showStories, showColour;
 
   @override
   Widget build(BuildContext context) {
@@ -1276,9 +1280,10 @@ class AgeHome34 extends StatelessWidget {
           _gap(),
         ],
         Row(children: <Widget>[
-          Expanded(child: tile(const Key('age34Stories'), Icons.menu_book_outlined, 'Stories', () => onStories?.call(context))),
-          const SizedBox(width: AppSpacing.md),
-          Expanded(child: tile(const Key('age34Colour'), Icons.palette_outlined, 'Colour', () => onColour?.call(context))),
+          if (showStories)
+            Expanded(child: tile(const Key('age34Stories'), Icons.menu_book_outlined, 'Stories', () => onStories?.call(context))),
+          if (showStories && showColour) const SizedBox(width: AppSpacing.md),
+          if (showColour) Expanded(child: tile(const Key('age34Colour'), Icons.palette_outlined, 'Colour', () => onColour?.call(context))),
         ]),
         if (snapshot.birthday?.lineShown ?? false) ...<Widget>[
           _gap(),

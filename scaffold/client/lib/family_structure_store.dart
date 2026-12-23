@@ -189,7 +189,11 @@ class FamilyOverview {
 /// What the child shell is given: her derived view (no role words), the quiet birthday
 /// facts if a guardian left them on, and a recent released story.
 class FamilyChildSnapshot {
-  const FamilyChildSnapshot({required this.view, this.birthday, this.story, this.heroName});
+  const FamilyChildSnapshot({required this.view, this.birthday, this.story, this.heroName, this.birthMonthDay});
+
+  /// 'MM-DD' whenever a birth date is on file, also when no birthday is SHOWN to her ([birthday] is null then): her
+  /// age moves on the day either way. For the age tick only, never drawn.
+  final String? birthMonthDay;
   /// The label of the person the youngest band's big call tile is for (a name a guardian chose).
   final String? heroName;
   final ChildView view;
@@ -462,7 +466,8 @@ class FamilyService {
     for (final Person p in released.people) {
       if (p.id == view.heroPersonId) heroName = p.label.trim();
     }
-    return FamilyChildSnapshot(view: view, birthday: birthday, story: story, heroName: heroName);
+    return FamilyChildSnapshot(view: view, birthday: birthday, story: story, heroName: heroName,
+        birthMonthDay: info?.nextOn.substring(5));
   }
 }
 

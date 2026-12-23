@@ -19,6 +19,7 @@ import 'package:olive_client/feelings_corner_screen.dart';
 import 'package:olive_client/my_marks.dart';
 import 'package:olive_client/rhythm_voice_repositories.dart';
 import 'package:olive_client/showcase_screen.dart';
+import 'package:olive_client/wants_needs.dart';
 import 'package:olive_client/weeks_screen.dart';
 
 const FamilyPrincipal guardian = FamilyPrincipal(roleName: 'guardian', userId: 'g1');
@@ -273,6 +274,56 @@ void main() {
       await t.tap(find.byKey(const Key('moreTile.growth')));
       await t.pumpAndSettle();
       expect(find.byType(MyDoorScreen), findsOneWidget);
+    });
+
+    testWidgets('5-7: My list stays reachable from More, unless a guardian hid it', (WidgetTester t) async {
+      await big(t);
+      await t.pumpWidget(app(kidHome(await snap())));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('bandTile.more')));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('moreMyList')));
+      await t.pumpAndSettle();
+      expect(find.byType(WantsNeedsScreen), findsOneWidget);
+      await t.pumpWidget(const SizedBox());
+      await t.pumpWidget(app(kidHome(await snap(), overrides: const <String, ActivityOverride>{'tile:myList': ActivityOverride(activityKey: 'tile:myList', visible: false)})));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('bandTile.more')));
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('moreMyList')), findsNothing);
+    });
+
+    testWidgets('Draw & colour leaves out what a guardian hid, and goes when both are hidden', (WidgetTester t) async {
+      await big(t);
+      const ActivityOverride off = ActivityOverride(activityKey: 'x', visible: false);
+      await t.pumpWidget(app(kidHome(await snap(), overrides: const <String, ActivityOverride>{'activity:doodle': off})));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('bandTile.more')));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('moreTile.draw')));
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('drawDoodle')), findsNothing);
+      expect(find.byKey(const Key('drawColouring')), findsOneWidget);
+      await t.pumpWidget(const SizedBox());
+      await t.pumpWidget(app(kidHome(await snap(), overrides: const <String, ActivityOverride>{'activity:doodle': off, 'activity:colouring': off})));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('bandTile.more')));
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('moreTile.draw')), findsNothing);
+    });
+
+    testWidgets('the 3-4 home draws no tile for what a guardian hid', (WidgetTester t) async {
+      await big(t);
+      await t.pumpWidget(app(kidHome(await snap(years: 4), years: 4), years: 4));
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('age34Stories')), findsOneWidget);
+      expect(find.byKey(const Key('age34Colour')), findsOneWidget);
+      const ActivityOverride off = ActivityOverride(activityKey: 'x', visible: false);
+      await t.pumpWidget(app(kidHome(await snap(years: 4), years: 4, overrides: const <String, ActivityOverride>{'tile:storyteller': off, 'activity:colouring': off}), years: 4));
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('age34Stories')), findsNothing);
+      expect(find.byKey(const Key('age34Colour')), findsNothing);
+      expect(find.byType(AgeHome34), findsOneWidget);
     });
 
     testWidgets('Draw & colour offers a doodle or a colouring page', (WidgetTester t) async {
