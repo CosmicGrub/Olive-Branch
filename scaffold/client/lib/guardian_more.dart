@@ -866,12 +866,16 @@ class GuardianMoreScreen extends StatelessWidget {
             principal: LearnPrincipal('guardian', guardianId ?? 'local-guardian'),
             store: learnStore ?? LocalStoreLearnStore.forGuardian(guardianId), childAge: childAge))),
         // The guided first run, again, on this phone (guided_adult.dart). It asks for nothing and changes nothing.
-        SettingsRow(id: 'tour', icon: Icons.replay, title: 'Show me around again',
-          subtitle: 'The welcome and the tour of your home, from the start. Nothing changes',
-          onTap: () {
-            Navigator.of(context).popUntil((route) => route.isFirst);
-            GuidedReplay.ask();
-          }),
+        // GuidedReplay.ask() is only ever consumed by GuidedAdultHost, which only OliveLocalGuardian mounts above its
+        // home — never OliveLiveGuardian (LiveGuardianHomeScreen, reached when `live`). `local` alone will not do
+        // here: OliveLiveGuardian can ALSO carry a GuardianLocalScope (local PIN recovery), with no host mounted.
+        if (!live)
+          SettingsRow(id: 'tour', icon: Icons.replay, title: 'Show me around again',
+            subtitle: 'The welcome and the tour of your home, from the start. Nothing changes',
+            onTap: () {
+              Navigator.of(context).popUntil((route) => route.isFirst);
+              GuidedReplay.ask();
+            }),
         SettingsRow(id: 'learnchoices', icon: Icons.tune_outlined, title: 'Your Learn choices',
           subtitle: 'Every extra is optional',
           onTap: () => _open(context, LearnSettingsScreen(
