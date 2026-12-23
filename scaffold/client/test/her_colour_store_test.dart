@@ -77,6 +77,23 @@ void main() {
     });
   });
 
+  group('her answer under a colour day', () {
+    test('clearing the colour day gives her own answer back, and still asks', () async {
+      final s = make();
+      await s.answer('sea');
+      await s.setColourDay('mint');
+      expect((await s.today()).colourId, 'mint');
+      await s.clearColourDay();
+      expect((await s.today()).colourId, 'sea');
+      expect((await s.today()).chosenBy, 'child');
+      expect((await s.today()).ask, isTrue);
+      clock = clock.add(const Duration(minutes: 1));
+      final t = await s.answer('sunny');
+      expect(t.colourId, 'sunny');
+      expect(t.ask, isFalse);
+    });
+  });
+
   group('what the guardian is told', () {
     test('one neutral sentence and the time, nothing else', () async {
       final s = make();

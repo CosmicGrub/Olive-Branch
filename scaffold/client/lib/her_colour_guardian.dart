@@ -53,6 +53,9 @@ class _HerColourGuardianScreenState extends State<HerColourGuardianScreen> {
   @override
   void initState() {
     super.initState();
+    // The shared store was built before anyone knew her age; the styles it may save must be the ones offered here.
+    final GuardianColourStore s = _store;
+    if (s is LocalColourStore) s.useAge(widget.childAge);
     _load();
   }
 
@@ -207,7 +210,7 @@ class _StyleThumb extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return Semantics(
-      button: true, selected: selected, inMutuallyExclusiveGroup: true, label: '$label style', excludeSemantics: true,
+      button: true, selected: selected, inMutuallyExclusiveGroup: true, label: '$label style', excludeSemantics: true, onTap: onTap,
       child: InkWell(
         borderRadius: BorderRadius.circular(16), onTap: onTap,
         child: Container(
