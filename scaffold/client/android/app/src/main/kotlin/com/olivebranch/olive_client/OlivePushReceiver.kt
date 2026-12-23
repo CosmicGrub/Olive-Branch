@@ -33,7 +33,10 @@ class OlivePushReceiver : BroadcastReceiver() {
             when (kind) {
                 KIND_CALL_INCOMING ->
                     if (!OliveNotifications.appInForeground(context)) OliveNotifications.postRing(context, ref!!)
-                KIND_CALL_CANCELLED -> OliveNotifications.cancelRing(context, ref)
+                KIND_CALL_CANCELLED -> {
+                    OliveNotifications.callCancelled(context, ref!!)
+                    IncomingCallBridge.cancel(ref)
+                }
             }
         } catch (e: RuntimeException) {
             // A push must never be able to crash the app. Nothing is shown; the knock times out on its own.

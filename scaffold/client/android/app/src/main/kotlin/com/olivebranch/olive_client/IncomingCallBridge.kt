@@ -99,6 +99,13 @@ object IncomingCallBridge {
         }
     }
 
+    /** The caller hung up: a ring waiting for Dart is dropped, and one Dart already has is put away. Main thread. */
+    fun cancel(rawRef: String) {
+        val ref = OliveNotifications.canonicalRef(rawRef)
+        if (pendingRing?.get(K_REF) == ref) pendingRing = null
+        if (attached) channel?.invokeMethod(E_CANCEL, mapOf(K_REF to ref))
+    }
+
     /** The activity is no longer in front: give the lock screen back. */
     fun onActivityStopped(activity: Activity) {
         showOverLockScreen(activity, false)

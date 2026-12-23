@@ -86,6 +86,31 @@ object OliveNotifications {
         ringPrefs(context).edit().remove(canonicalRef(ref)).commit()
     }
 
+    // Pushes can arrive out of order. A hang-up that lands before its own ring is remembered here for one knock's
+    // window, so the late ring is not put up for a call that is already over.
+    private const val CANCELLED_PREFS = "olive_rings_cancelled"
+
+    private fun recordCancelled(context: Context, ref: String, at: Long) {
+        val prefs = context.getSharedPreferences(CANCELLED_PREFS, Context.MODE_PRIVATE)
+        val edit = prefs.edit()
+        for ((key, value) in prefs.all) {
+            if (value !is Long || at - value > RING_WINDOW_MS || value > at) edit.remove(key)
+        }
+        edit.putLong(canonicalRef(ref), at).commit()
+    }
+
+    private fun wasCancelled(context: Context, ref: String, now: Long): Boolean {
+        val at = context.getSharedPreferences(CANCELLED_PREFS, Context.MODE_PRIVATE).getLong(canonicalRef(ref), 0L)
+        return at in 1L..now && now - at <= RING_WINDOW_MS
+    }
+
+    /** The caller hung up: the ring comes down, and one for the same call that is still on its way never goes up. */
+    fun callCancelled(context: Context, ref: String) {
+        if (!isSessionId(ref)) return
+        recordCancelled(context, ref, System.currentTimeMillis())
+        cancelRing(context, ref)
+    }
+
     fun ensureChannels(context: Context) {
         val nm = context.getSystemService(NotificationManager::class.java) ?: return
         val calls = NotificationChannel(
@@ -126,6 +151,7 @@ object OliveNotifications {
     fun postRing(context: Context, rawRef: String) {
         if (!isSessionId(rawRef)) return
         val ref = canonicalRef(rawRef)
+        if (wasCancelled(context, ref, System.currentTimeMillis())) return
         val nm = context.getSystemService(NotificationManager::class.java) ?: return
         if (!nm.areNotificationsEnabled()) return
         ensureChannels(context)

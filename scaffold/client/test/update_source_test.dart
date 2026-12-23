@@ -250,4 +250,11 @@ void main() {
       }
     });
   });
+
+  test('a session that cannot be created or opened is a refusal, never an exception out of install()', () {
+    final String kt = read('android/app/src/direct/kotlin/com/olivebranch/olive_client/UpdateBridge.kt').replaceAll('\r\n', '\n');
+    expect(RegExp(r'val id = try \{\s*installer\.createSession\(params\)\s*\} catch').hasMatch(kt), isTrue);
+    expect(RegExp(r'val session = try \{\s*installer\.openSession\(id\)\s*\} catch').hasMatch(kt), isTrue);
+    expect(kt, contains('installer.abandonSession(id)'), reason: 'a session that will not open is not left behind');
+  });
 }
