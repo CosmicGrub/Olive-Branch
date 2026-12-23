@@ -825,7 +825,7 @@ class ChildPairing {
 
 /// Why a pairing attempt did not finish. [versionMismatch] is for the GROWN-UP's phone only: the other side runs a
 /// different pairing version. The child's surface never branches on it (one calm fallback for every failure).
-enum PairingFailure { unreachable, notMatched, declined, timedOut, malformed, versionMismatch }
+enum PairingFailure { unreachable, notMatched, declined, timedOut, malformed, versionMismatch, cancelled }
 
 class PairingResult {
   const PairingResult.ok(ChildPairing this.pairing) : failure = null;
@@ -881,6 +881,9 @@ class ChildPairingClient {
     void Function(PairingMatch match)? onMatched,
     bool waitForCode = false,
     void Function()? onWaitingForCode,
+    // The caller's attempt was abandoned (back, or a new attempt started): checked between polls, never mid-message, so a
+    // live exchange already under way still finishes its own round before this is noticed.
+    bool Function()? isCancelled,
   }) async {
     if ((sid == null) == (handle == null)) {
       throw ArgumentError('pair() needs exactly one of sid (from a QR) or handle (from discovery)');
@@ -897,6 +900,7 @@ class ChildPairingClient {
           });
           if (q == null || q['t'] != 'rdy-ok') return const PairingResult.failed(PairingFailure.unreachable);
           if (q['rd'] == 1) break;
+          if (isCancelled?.call() ?? false) return const PairingResult.failed(PairingFailure.cancelled);
           if (idle > giveUpAfter) return const PairingResult.failed(PairingFailure.timedOut);
           await _delay(pollEvery);
           idle += pollEvery;
@@ -971,6 +975,7 @@ class ChildPairingClient {
         if (r == null) return const PairingResult.failed(PairingFailure.declined);
         if (r['t'] == 'approved') return _open(await _decrypt(key, r['sealed'] as String), apk, afp, fid);
         nonce = unb64(r['n'] as String);
+        if (isCancelled?.call() ?? false) return const PairingResult.failed(PairingFailure.cancelled);
         await _delay(pollEvery);
         waited += pollEvery;
       }
