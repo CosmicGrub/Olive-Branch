@@ -1,4 +1,5 @@
 // OLIVE BRANCH — who may unlock a tablet that a grown-up paired on the same network, as it stands RIGHT NOW.
+// UNVERIFIED until CI runs it (client/test/).
 //
 // Two things change while the gate is already on the screen, and both have to count at once, not after a restart:
 //  * the grown-up's phone says "only my phone unlocks this" ([makePhoneOnly]): the old code stops working that moment,

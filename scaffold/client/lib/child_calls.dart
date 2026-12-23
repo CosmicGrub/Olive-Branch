@@ -1,4 +1,5 @@
 // OLIVE BRANCH — who listens for a call on her device. MASTERFILE §5.20, §5.25.2, §7.18, §11.
+// UNVERIFIED until CI runs it (client/test/).
 //
 // The knock and the push that brings it used to belong to her home screen. The kiosk shell takes her home off the
 // screen whenever it shows something else (the PIN gate, the "take a little break" screen, Guardian mode), so a tablet

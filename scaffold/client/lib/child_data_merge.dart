@@ -1,4 +1,5 @@
 // OLIVE BRANCH — putting two halves of one child's data back together.
+// UNVERIFIED until CI runs it (client/test/).
 //
 // Earlier builds kept some of a grown-up's records about the child under two different names on the same phone: the
 // home screen wrote to one and More to the other. LocalServices.adoptChildData gives both to the child; where both
