@@ -151,7 +151,11 @@ Future<void> _openLocalStorage(String guardianId) async {
 /// Boots the real (connected) guardian shell for [guardianId] — the common tail of the dev path
 /// and a freshly-redeemed pairing. Also what GuardianSetupScreen's `onComplete` re-invokes
 /// ("the very next boot proceeds to GuardianHome normally").
+///
+/// A device that is cut off during this boot has already been sent back to pairing ([_returnToPairing]); the calls below
+/// swallow that failure, so this stops instead of putting the shell of an ended session over it.
 Future<void> bootLiveGuardian({required String guardianId, required AuthSession session}) async {
+  if (session.hasEnded) return;
   // Installed BEFORE anything below calls apiFor() — every live screen reads the same
   // process-wide session (audit G-02/G-06).
   AuthSession.use(session);
@@ -167,6 +171,14 @@ Future<void> bootLiveGuardian({required String guardianId, required AuthSession 
   final bool localPinSet = await _safe(local.pin.isSet, false);
   final GuardianEntry entry = resolveGuardianEntry(serverHasPin: serverHasPin, localPinSet: localPinSet);
   final LocalFamily? family = await _safe(local.families.load, null);
+  if (session.hasEnded) return;
+  // Signed up, and the app was closed before a child was added: there is no child to open the connected home on, and that
+  // home would only say it cannot load. Back to the local home, whose Settings carry on with the account.
+  if (family != null && localPinSet &&
+      await accountWaitsForChild(buildNamesChild: kHasChildIdDartDefine, record: accountRecordStoreFor(LocalServices.current))) {
+    await bootGuardianFlow(DeviceRole.other);
+    return;
+  }
   final GuardianLocalController controller = GuardianLocalController(local, family: family);
   // Offline (the server could not be asked) with a local family: its own home, not an error.
   if (serverHasPin == null && entry == GuardianEntry.home && family != null) {

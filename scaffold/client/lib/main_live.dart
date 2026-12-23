@@ -211,9 +211,11 @@ Future<AppTheme> _fetchInitialTheme(String childId) async {
 Future<void> _bootLiveApp({required String childId, required AuthSession session}) async {
   // Installed BEFORE anything below calls apiFor() — every live screen under
   // OliveLive reads the same process-wide session (audit G-02/G-06).
+  if (session.hasEnded) return;
   AuthSession.use(session);
   // Resolved BEFORE runApp() -- see _fetchInitialTheme()'s own doc comment.
   final initialTheme = await _fetchInitialTheme(childId);
+  if (session.hasEnded) return; // see _bootWithOnboardingGate
   runApp(OliveLive(initialTheme: initialTheme, childId: childId, session: session));
 }
 
@@ -281,15 +283,24 @@ Future<void> _openLocalStorage(String childId) async {
   }
 }
 
+void _requireInstalled(AuthSession session) {
+  if (session.hasEnded || !identical(AuthSession.current, session)) throw StateError('the session has ended');
+}
+
 /// One try at delivering the pairing-last draft: ask the server first (its own
 /// profile wins), then send the one answer the child session can write.
 Future<DraftSyncOutcome> _attemptDraftSync(
     String childId, AuthSession session, OnboardingDraftRepository repo) =>
   syncOnboardingDraft(
     repo: repo,
-    fetchHasOnboarded: () async =>
-        _fetchHasOnboarded(childId, await _resolveSessionToken(session)),
+    // Only ever through the session it was started for. A retry outlives the boot, and apiFor() uses whatever session is
+    // installed by then: after a sign-out that may be another connection's.
+    fetchHasOnboarded: () async {
+      _requireInstalled(session);
+      return _fetchHasOnboarded(childId, await _resolveSessionToken(session));
+    },
     putGender: (String? gender) async {
+      _requireInstalled(session);
       final api = await apiFor(_dartDefineBaseUrl, childId: childId);
       try {
         await api.putChildGender(childId, gender);
@@ -311,9 +322,15 @@ Future<DraftSyncOutcome> _attemptDraftSync(
 /// A fresh, concrete token is resolved once here ([_resolveSessionToken])
 /// and reused for BOTH the `hasOnboarded` check and (when the gate engages)
 /// [_OnboardingBootApp]'s own live wiring — one resolution, not two.
+///
+/// A device that is cut off DURING this boot has already been sent back to
+/// pairing ([_returnToPairing], fired once by the session): every step below
+/// stops there, because the calls above it swallow their failures and a second
+/// `runApp()` would put her home, or the tour, over the pairing screen.
 Future<void> _bootWithOnboardingGate({
   required String childId, required AuthSession session,
 }) async {
+  if (session.hasEnded) return;
   // Installed first: _fetchHasOnboarded below goes through apiFor().
   AuthSession.use(session);
   // On-device storage first: the onboarding answer below is remembered there.
@@ -342,6 +359,7 @@ Future<void> _bootWithOnboardingGate({
   final token = await _resolveSessionToken(session);
   final hasOnboarded = await resolveHasOnboarded(
       fetch: () => _fetchHasOnboarded(childId, token), cache: profile);
+  if (session.hasEnded) return;
   if (hasOnboarded) {
     await _bootLiveApp(childId: childId, session: session);
     return;
@@ -363,6 +381,10 @@ Future<void> _bootWithOnboardingGate({
     },
   ));
 }
+
+@visibleForTesting
+Future<void> bootChildForTest({required String childId, required AuthSession session}) =>
+    _bootWithOnboardingGate(childId: childId, session: session);
 
 /// The one live entry point (owner requirement 2026-11-08: the onboarding follows ROLES).
 /// `main()` is [runLive] on the unified target; main_live_guardian.dart calls it with

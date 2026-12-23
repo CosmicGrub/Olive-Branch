@@ -170,6 +170,18 @@ Future<String> resolveLiveChildId({
   return fallback;
 }
 
+/// True when this phone's account was made but no child is on it yet, so the connected shell has nothing to open. A phone
+/// paired with a code has no record and is not this case; neither is a build that names a child. Never throws.
+Future<bool> accountWaitsForChild({required bool buildNamesChild, required AccountRecordStore record}) async {
+  if (buildNamesChild) return false;
+  try {
+    final AccountRecord? r = await record.load();
+    return r != null && r.stage == AccountStage.signedUp && r.childId == null;
+  } catch (_) {
+    return false;
+  }
+}
+
 /// Forgets what this phone remembers about an account: the recorded step and child, and any invite being joined.
 /// Called when the sign-in on this phone ends or is replaced by another grown-up's, so the connected shell can never
 /// open on a child that belonged to the previous account, and the account page never offers to "finish joining" with
