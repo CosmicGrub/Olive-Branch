@@ -118,10 +118,30 @@ class LocalOnboardingDraftRepository implements OnboardingDraftRepository {
   }
 
   @override
-  Future<void> save(OnboardingDraft draft) => _ns.put(_key, draft.toJson());
+  Future<void> save(OnboardingDraft draft) async {
+    await _ns.delete(_childKey); // new answers belong to whoever is paired next
+    await _ns.put(_key, draft.toJson());
+  }
 
   @override
-  Future<void> clear() => _ns.delete(_key);
+  Future<void> clear() async {
+    await _ns.delete(_key);
+    await _ns.delete(_childKey);
+  }
+
+  static const String _childKey = 'draftChild';
+
+  /// Ties a waiting draft to the first child this device is paired as. A draft that is already another child's (the
+  /// delivery never got through, and the device was then paired again) is dropped: it is not this child's answer.
+  Future<void> bindTo(String childId) async {
+    if (await _ns.get(_key) == null) return;
+    final Object? owner = await _ns.get(_childKey);
+    if (owner == null) {
+      await _ns.put(_childKey, childId);
+    } else if (owner != childId) {
+      await clear();
+    }
+  }
 }
 
 /// What one attempt to deliver the draft came to.

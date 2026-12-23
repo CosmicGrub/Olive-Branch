@@ -331,6 +331,11 @@ Future<void> _bootWithOnboardingGate({
   // never runs again, and a failed delivery keeps the draft and retries.
   final draftRepo = LocalOnboardingDraftRepository(
       LocalServices.current.area('onboarding', ownerId: kPendingDeviceScope));
+  try {
+    await draftRepo.bindTo(childId);
+  } catch (_) {
+    // Could not be written: the draft is delivered now or stays as it was.
+  }
   await carryOverFirstRun(
     childId: childId, profile: profile, draftRepo: draftRepo,
     pendingNicknames: LocalNicknameRepository(

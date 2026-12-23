@@ -321,6 +321,23 @@ void main() {
     });
   });
 
+  group('a draft belongs to the first child it was paired with', () {
+    test('the same child keeps it across restarts; another child never gets it; new answers start free', () async {
+      final repo = LocalOnboardingDraftRepository(LocalServices.memory(isLive: true, childId: 'c', demoSeeds: false)
+          .area('onboarding', ownerId: kPendingDeviceScope));
+      await repo.bindTo('child-a'); // nothing waiting: nothing to bind
+      await repo.save(const OnboardingDraft(complete: true));
+      await repo.bindTo('child-a');
+      await repo.bindTo('child-a');
+      expect(await repo.load(), isNotNull);
+      await repo.bindTo('child-b');
+      expect(await repo.load(), isNull);
+      await repo.save(const OnboardingDraft(complete: true));
+      await repo.bindTo('child-b');
+      expect(await repo.load(), isNotNull);
+    });
+  });
+
   group('deliverPendingDraft (the boot step after a successful redeem)', () {
     test('uploaded: remembers on the device that the tour is done, no retry', () async {
       int delivered = 0;
