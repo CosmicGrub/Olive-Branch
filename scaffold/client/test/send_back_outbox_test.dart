@@ -7,9 +7,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:image_picker/image_picker.dart' show XFile;
 import 'package:olive_client/api_client.dart';
 import 'package:olive_client/child_receive.dart';
+import 'package:olive_client/local_repositories.dart' show OutboxRepository;
 import 'package:olive_client/local_services.dart';
+import 'package:olive_client/local_store.dart';
 import 'package:olive_client/offline_outbox.dart';
 import 'package:olive_client/send_back_outbox.dart';
+import 'package:olive_client/store_cipher.dart';
 
 import 'send_back_fakes.dart';
 
@@ -274,6 +277,29 @@ void main() {
       expect(server.calls, hasLength(2));
     });
 
+    test('ignoreBackoffForId bypasses the wait for that one recording only, never the rest of the queue', () async {
+      final OutboxItem early = await queue.keep(_clip(), 1);
+      clock.advance(const Duration(seconds: 1));
+      final OutboxItem late = await queue.keep(_clip(), 2);
+      server.uploadFails = const SocketException('unreachable');
+      await queue.drain(server.transport); // oldest first: `early` fails and the drain stops there.
+      expect((await disk.load()).map((OutboxItem i) => i.attempts), <int>[1, 0]);
+      clock.advance(const Duration(seconds: 1));
+      await queue.drain(server.transport); // `early` is inside its own backoff now, so this round reaches `late`.
+      expect((await disk.load()).map((OutboxItem i) => i.attempts), <int>[1, 1]);
+      server.uploadFails = null;
+      server.calls.clear();
+      // A receipt screen's own retry timer fired for `early` alone; `late` is still well inside its own backoff.
+      await queue.drain(server.transport,
+          backoff: (_) => const Duration(minutes: 10), ignoreBackoffForId: early.id);
+      expect(server.calls, <String>['upload:4', 'send:children/c/messages/key-1:1'],
+          reason: 'only the recording whose own timer fired is tried');
+      expect((await queue.report(early.id)).status, SendBackStatus.sent);
+      final OutboxItem lateStill = (await disk.load()).single;
+      expect(lateStill.id, late.id);
+      expect(lateStill.attempts, 1, reason: 'the other recording keeps its own backoff and spends no attempt');
+    });
+
     test('a recording whose copy has gone is let go without claiming it was sent', () async {
       final OutboxItem item = await queue.keep(_clip(), 1);
       files.files.clear();
@@ -299,6 +325,72 @@ void main() {
     });
   });
 
+  group('a purge mid-drain is never followed by resurrected data', () {
+    test('a generation bump while the upload is in flight stops the drain before it writes anything back, '
+        'or sends', () async {
+      int gen = 0;
+      final SendBackQueue q = queueOver(disk, files, clock, generation: () => gen);
+      await q.keep(_clip(), 900);
+      final List<Object?> beforeDrain = List<Object?>.from(disk.rows);
+      final Map<String, List<int>> filesBeforeDrain = Map<String, List<int>>.from(files.files);
+      await q.drain(SendBackTransport(
+        upload: (List<int> bytes) async {
+          gen++; // forgetChild/wipeAll ran on the owning LocalServices while this await was pending.
+          return 'children/c/messages/key-1';
+        },
+        send: (String key, int ms) async =>
+            fail('must never message for a child whose data was cleared out from under this drain'),
+      ));
+      expect(disk.rows, beforeDrain, reason: 'the stale in-memory snapshot (with the new key attached) must never '
+          'be written back once the generation has moved on');
+      expect(files.files, filesBeforeDrain);
+    });
+
+    test('a generation bump while the message send is in flight still skips the final write-back', () async {
+      int gen = 0;
+      final SendBackQueue q = queueOver(disk, files, clock, generation: () => gen);
+      final OutboxItem item = await q.keep(_clip(), 900);
+      await q.drain(SendBackTransport(
+        upload: (List<int> bytes) async => 'children/c/messages/key-1',
+        send: (String key, int ms) async => gen++, // the purge lands between a successful send and the save.
+      ));
+      // The in-memory snapshot already dropped the row (sent()) and marked it settled, but by the time the loop
+      // reaches the trailing save, that snapshot is stale: the row must still be the one on disk (now carrying
+      // the uploaded key, from the earlier save that ran before the generation moved), never removed by a save
+      // that should not have run.
+      final OutboxItem stillThere = (await disk.load()).single;
+      expect(stillThere.id, item.id);
+      final Map<Object?, Object?> payload = stillThere.payload! as Map<Object?, Object?>;
+      expect(payload['uploadedStorageKey'], 'children/c/messages/key-1');
+    });
+
+    test('forgetChild landing mid-upload: the real on-device row and recording are not resurrected', () async {
+      final Directory tmp = Directory.systemTemp.createTempSync('olive_outbox_purge');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      final LocalServices services = LocalServices.memory(
+          childId: 'ivy', recordingsRoot: Directory('${tmp.path}${Platform.pathSeparator}$kRecordingsFolderName'));
+      LocalServices.install(services);
+      addTearDown(LocalServices.resetForTest);
+      final SendBackQueue q =
+          SendBackQueue.forChild('ivy', files: DirectoryRecordingStore('ivy', documentsDirectory: () async => tmp));
+      final OutboxItem item = await q.keep(_clip(), 900);
+      await q.drain(SendBackTransport(
+        upload: (List<int> bytes) async {
+          // The grown-up removes the child (or wipes the device) while this upload is still awaiting a response.
+          await services.forgetChild('ivy');
+          return 'children/ivy/messages/key-1';
+        },
+        send: (String key, int ms) async =>
+            fail('must never message for a child this device was just told to forget'),
+      ));
+      final OutboxRepository repo = OutboxRepository(services.area('outbox', ownerId: 'ivy'));
+      expect(await repo.load(), isEmpty, reason: 'forgetChild already removed it; the drain must not write it back');
+      // Never settled by this run (it returned before reaching either _settled[...] assignment) and genuinely
+      // gone from the outbox: report()'s own "gone without an answer" rule, untouched by this fix.
+      expect((await q.report(item.id)).status, SendBackStatus.refused);
+    });
+  });
+
   group('one lock for the receipts and the recordings', () {
     test('a receipt being recorded while a recording is being kept loses neither row', () async {
       final OutboxLock lock = OutboxLock();
@@ -318,6 +410,30 @@ void main() {
       addTearDown(LocalServices.resetForTest);
       expect(identical(OutboxLock.forChild('ivy'), OutboxLock.forChild('ivy')), isTrue);
       expect(identical(OutboxLock.forChild('ivy'), OutboxLock.forChild('zed')), isFalse);
+    });
+  });
+
+  group('durable means the store actually persists, not just that the area opened', () {
+    test('a live build fallen back to the in-memory store (main_live.dart\'s own last resort) is honest: not '
+        'durable, so keep() refuses rather than promising "Kept safe"', () async {
+      LocalServices.install(LocalServices.memory(childId: 'ivy', isLive: true, demoSeeds: false));
+      addTearDown(LocalServices.resetForTest);
+      final SendBackQueue q = SendBackQueue.forChild('ivy');
+      expect(q.durable, isFalse);
+      await expectLater(q.keep(_clip(), 1), throwsA(isA<SendBackNotKept>()));
+    });
+
+    test('the real directory-backed store is durable', () async {
+      final Directory tmp = Directory.systemTemp.createTempSync('olive_outbox_durable');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      LocalServices.install(LocalServices(
+        store: LocalStore(backend: DirectoryStoreBackend(tmp), cipher: AesGcmStoreCipher(AesGcmStoreCipher.newKey())),
+        childId: 'ivy',
+        isLive: true,
+        demoSeeds: false,
+      ));
+      addTearDown(LocalServices.resetForTest);
+      expect(SendBackQueue.forChild('ivy').durable, isTrue);
     });
   });
 

@@ -128,22 +128,26 @@ class DirectoryRecordingStore implements RecordingStore {
 
 /// Her recordings waiting to go, for one child on this device.
 class SendBackQueue {
-  SendBackQueue._(this._load, this._save, this._now, this._files, this._lock, this.durable);
+  SendBackQueue._(this._load, this._save, this._now, this._files, this._lock, this.durable, [this._generation]);
 
-  /// A queue over explicit load/save functions and a recording store (tests).
+  /// A queue over explicit load/save functions and a recording store (tests). [generation], when given, is read
+  /// once at the start of each [drain] and compared again before every write-back — see [drain]'s own doc comment.
   factory SendBackQueue.over({
     required Future<List<OutboxItem>> Function() load,
     required Future<void> Function(List<OutboxItem>) save,
     required RecordingStore files,
     DateTime Function()? now,
     OutboxLock? lock,
+    int Function()? generation,
   }) =>
-      SendBackQueue._(load, save, now ?? DateTime.now, files, lock ?? OutboxLock(), true);
+      SendBackQueue._(load, save, now ?? DateTime.now, files, lock ?? OutboxLock(), true, generation);
 
   static final Expando<Map<String, SendBackQueue>> _byServices = Expando<Map<String, SendBackQueue>>('sendBackQueues');
 
   /// The queue for [childId] on this device, backed by the catalogued 'outbox' area. One per device store. If the
-  /// store refuses the area (a demo scope in a live build) nothing can be kept durably, and [keep] says so.
+  /// store refuses the area (a demo scope in a live build) nothing can be kept durably, and [keep] says so. Also
+  /// not durable when the area opens but the backing store itself does not persist (see [LocalServices.isPersistent]):
+  /// opening an in-memory area always succeeds, so that alone is never proof a recording will survive a restart.
   factory SendBackQueue.forChild(String childId, {RecordingStore? files}) {
     final LocalServices services = LocalServices.current;
     final Map<String, SendBackQueue> cache = _byServices[services] ??= <String, SendBackQueue>{};
@@ -153,7 +157,8 @@ class SendBackQueue {
         return SendBackQueue._(repo.load, (List<OutboxItem> items) async {
           final int skipped = await repo.save(items);
           if (skipped > 0) throw const FormatException('a row could not be written down');
-        }, DateTime.now, files ?? DirectoryRecordingStore(childId), OutboxLock.forChild(childId), true);
+        }, DateTime.now, files ?? DirectoryRecordingStore(childId), OutboxLock.forChild(childId),
+            services.isPersistent, () => services.generation);
       } catch (e) {
         debugPrint('[olive.sendBack] on-device outbox unavailable, nothing can be kept: $e');
         return SendBackQueue._(() async => <OutboxItem>[], (List<OutboxItem> items) async {},
@@ -168,7 +173,13 @@ class SendBackQueue {
   final RecordingStore _files;
   final OutboxLock _lock;
 
-  /// False when the store refused the area: a recording cannot be kept for later, so it is never promised.
+  /// Reads the owning [LocalServices]' current generation (bumped by [LocalServices.forgetChild] and
+  /// [LocalServices.wipeAll]). Null for a queue built with [SendBackQueue.over] that was not given one: such a
+  /// queue never treats itself as stale.
+  final int Function()? _generation;
+
+  /// False when the store refused the area, or the area opened but is not actually persistent: a recording cannot
+  /// be kept for later, so it is never promised.
   final bool durable;
 
   int _counter = 0;
@@ -233,21 +244,35 @@ class SendBackQueue {
   /// Tries each waiting recording once, oldest first. A recording is never given up on and never deleted for a server
   /// answer other than "yes" (sent) or "that is already delivered": every other refusal or silence keeps the copy and
   /// tries again later, because the only copy of what she made is on this device. One that failed less than its
-  /// backoff ago is not tried and no attempt is spent (the time is stored with the row, so a fresh start waits too); [ignoreBackoff] is for the caller
-  /// that has itself just waited out the backoff. Stops at the first failure so a server that is down is not asked for
-  /// everything. Never throws.
+  /// backoff ago is not tried and no attempt is spent (the time is stored with the row, so a fresh start waits too);
+  /// [ignoreBackoffForId] is for the caller that has itself just waited out ONE recording's own backoff (a receipt
+  /// screen's retry timer) — it bypasses the wait for that one row only, never for the rest of the child's queue,
+  /// so a short timer on one recording can never burn through another's remaining attempts early. Stops at the
+  /// first failure so a server that is down is not asked for everything.
+  ///
+  /// [LocalServices.forgetChild] or [LocalServices.wipeAll] running while this is in flight (awaiting a response)
+  /// must never be followed by this drain writing its now-stale in-memory snapshot back, or sending what it
+  /// points at: every write-back and every send is guarded by re-reading [LocalServices.generation] and comparing
+  /// it with what this drain started with, via [_generation]. Never throws.
   Future<void> drain(SendBackTransport transport,
-      {Duration Function(int attempts)? backoff, bool ignoreBackoff = false}) async {
+      {Duration Function(int attempts)? backoff, String? ignoreBackoffForId}) async {
     final Duration Function(int attempts) wait = backoff ?? sendBackBackoff;
     try {
       await _lock.run(() async {
+        final int? startGeneration = _generation?.call();
+        bool stale() => _generation != null && _generation!() != startGeneration;
         List<OutboxItem> items = await _load();
         final DateTime now = _now();
         final List<OutboxItem> due = items.where(_isSendBack).toList()
           ..sort((OutboxItem a, OutboxItem b) => a.createdAt.compareTo(b.createdAt));
         bool changed = false;
         for (final OutboxItem item in due) {
-          if (!ignoreBackoff && insideBackoff(item, now, backoff: (int a) => wait(a).inMilliseconds)) continue;
+          if (stale()) {
+            debugPrint('[olive.sendBack] drain stopped: this child\'s data was cleared mid-drain');
+            return;
+          }
+          if (item.id != ignoreBackoffForId &&
+              insideBackoff(item, now, backoff: (int a) => wait(a).inMilliseconds)) continue;
           final Map<Object?, Object?> payload = item.payload! as Map<Object?, Object?>;
           final String path = payload['localPath']! as String;
           final Object? dm = payload['durationMs'];
@@ -270,12 +295,20 @@ class SendBackQueue {
                 continue;
               }
               key = await transport.upload(bytes);
+              if (stale()) {
+                debugPrint('[olive.sendBack] drain stopped: this child\'s data was cleared mid-drain');
+                return;
+              }
               // Written down at once, so a stop between the two calls never uploads the same recording twice.
               items = <OutboxItem>[
                 for (final OutboxItem i in items)
                   i.id == item.id ? i.withPayload(<Object?, Object?>{...payload, 'uploadedStorageKey': key}) : i,
               ];
               await _save(items);
+            }
+            if (stale()) {
+              debugPrint('[olive.sendBack] drain stopped: this child\'s data was cleared mid-drain');
+              return;
             }
             await transport.send(key, dm);
             items = sent(items, item.id);
@@ -309,7 +342,7 @@ class SendBackQueue {
             break;
           }
         }
-        if (changed) await _save(items);
+        if (changed && !stale()) await _save(items);
       });
     } catch (e) {
       debugPrint('[olive.sendBack] drain skipped: $e');
@@ -338,7 +371,7 @@ Future<void> drainSendBacks({
   http.Client? httpClient,
   SendBackQueue? queue,
   Duration Function(int attempts)? backoff,
-  bool ignoreBackoff = false,
+  String? ignoreBackoffForId,
 }) async {
   try {
     await withChildApi<void>(
@@ -353,7 +386,7 @@ Future<void> drainSendBacks({
             },
           ),
           backoff: backoff,
-          ignoreBackoff: ignoreBackoff),
+          ignoreBackoffForId: ignoreBackoffForId),
     );
   } catch (e) {
     debugPrint('[olive.sendBack] not sent this run: $e');

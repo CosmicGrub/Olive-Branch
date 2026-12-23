@@ -139,12 +139,20 @@ abstract class StoreBackend {
   Future<int> quarantineCount();
   /// Removes EVERY document, including quarantined copies.
   Future<void> deleteEverything();
+
+  /// Whether a document written here is still there after this process ends. False for a backend that only ever
+  /// held things in memory: a caller that is about to promise "kept safe" must ask this, not just whether opening
+  /// the namespace succeeded (opening one always succeeds here too).
+  bool get persistent;
 }
 
 /// Holds everything in a map. For tests and for the offline preview build.
 class MemoryStoreBackend implements StoreBackend {
   final Map<String, Uint8List> _files = <String, Uint8List>{};
   final List<Uint8List> _quarantine = <Uint8List>[];
+
+  @override
+  bool get persistent => false;
 
   /// Test hook: what is actually "on disk" for [name] (for ciphertext checks).
   Uint8List? rawFor(String name) => _files[name];
@@ -179,6 +187,9 @@ class DirectoryStoreBackend implements StoreBackend {
   DirectoryStoreBackend(this.root, {DateTime Function()? clock}) : _clock = clock ?? DateTime.now;
   final Directory root;
   final DateTime Function() _clock;
+
+  @override
+  bool get persistent => true;
 
   File _file(String name) => File('${root.path}${Platform.pathSeparator}$name.json');
   Directory get _quarantineDir => Directory('${root.path}${Platform.pathSeparator}quarantine');
@@ -407,6 +418,11 @@ class LocalStore {
   final StoreCipher? cipher;
 
   final Map<String, LocalNamespace> _open = <String, LocalNamespace>{};
+
+  /// Whether this store's backend actually keeps what it is given past this run. See [StoreBackend.persistent]:
+  /// opening a namespace on a non-persistent backend (the in-memory one) always succeeds, so that alone is never
+  /// proof a caller may promise durable retention.
+  bool get isPersistent => backend.persistent;
 
   static const int _envelopeVersion = 1;
 

@@ -71,5 +71,5 @@ class FakeClock {
   void advance(Duration d) => t = t.add(d);
 }
 
-SendBackQueue queueOver(FakeOutboxDisk disk, FakeRecordings files, FakeClock clock) =>
-    SendBackQueue.over(load: disk.load, save: disk.save, files: files, now: clock.now);
+SendBackQueue queueOver(FakeOutboxDisk disk, FakeRecordings files, FakeClock clock, {int Function()? generation}) =>
+    SendBackQueue.over(load: disk.load, save: disk.save, files: files, now: clock.now, generation: generation);

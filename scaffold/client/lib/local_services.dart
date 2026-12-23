@@ -417,6 +417,19 @@ class LocalServices {
   /// there is no such folder (tests, the in-memory preview).
   final Directory? recordingsRoot;
 
+  /// Whether a document kept here is still there after this process ends. False for the in-memory fallback
+  /// [LocalServices.boot] installs when the platform store could not be opened (still a live build, still a real
+  /// childId) — a caller must ask this before promising durable retention, not merely that opening an area
+  /// succeeded, which an in-memory store always does too.
+  bool get isPersistent => store.isPersistent;
+
+  /// Bumped by [forgetChild] and [wipeAll]. A drain already in flight (send_back_outbox.dart's [SendBackQueue])
+  /// holds an in-memory snapshot of what it loaded before either of those ran; reading this before writing that
+  /// snapshot back is how it notices its data was cleared out from under it, rather than resurrecting rows (and
+  /// sending what they point at) a purge that landed mid-drain was supposed to remove. Plain in-memory counter:
+  /// this instance's own epoch, not persisted and not shared with another [LocalServices].
+  int generation = 0;
+
   /// The folder name a child's recordings use under the recordings root.
   static String recordingsFolderFor(String childId) => childId.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
 
@@ -492,6 +505,9 @@ class LocalServices {
 
   /// Everything this device holds for one child profile.
   Future<void> forgetChild(String id) async {
+    // Bumped first: a drain already reading or about to write this child's outbox (see [generation]'s own doc
+    // comment) must see the new epoch as soon as there is anything here for it to race against.
+    generation++;
     await store.deleteWithPrefix('child.${scopeChild(id)}.');
     await _removeRecordings(childId: id);
   }
@@ -500,6 +516,7 @@ class LocalServices {
   /// encryption key. Pairing credentials in secure storage are NOT touched;
   /// that is the paired-devices screen's job.
   Future<void> wipeAll() async {
+    generation++;
     await store.wipe();
     await keyring?.erase();
     await _removeRecordings();

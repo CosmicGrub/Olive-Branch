@@ -189,7 +189,9 @@ class _ReceiptScreenState extends State<ReceiptScreen> {
       httpClient: widget.httpClient,
       queue: queue,
       backoff: widget.retryBackoff,
-      ignoreBackoff: ignoreBackoff,
+      // Only THIS recording has waited out its own backoff (the timer below fired for [id] alone): bypassing the
+      // wait must never reach any other recording still queued for this child.
+      ignoreBackoffForId: ignoreBackoff ? id : null,
     );
     final SendBackReport report = await queue.report(id);
     if (!mounted) return;
