@@ -283,6 +283,19 @@ void main() {
       expect(r.received, hasLength(1));
     });
 
+    test('two copies of one frame opened at the same moment: only one gets through', () async {
+      final _Rig r = await _rig(requireConfirm: false);
+      final PlaySession? s = await _hello(r, r.child);
+      final Uint8List f = await s!.sealTurn(utf8.encode('{"move":1}'));
+      final List<int> codes = await Future.wait(<Future<int>>[_rawPost(r.peer, '/t', f), _rawPost(r.peer, '/t', f)]);
+      expect(codes..sort(), <int>[HttpStatus.ok, HttpStatus.unauthorized]..sort());
+      expect(r.received, hasLength(1));
+      final Uint8List g = await s.sealTurn(utf8.encode('{"move":2}'));
+      final List<Uint8List?> both = await Future.wait(<Future<Uint8List?>>[
+        r.admission.openTurn(g, '127.0.0.1'), r.admission.openTurn(g, '127.0.0.1')]);
+      expect(both.where((Uint8List? x) => x != null), hasLength(1));
+    });
+
     test('reordering is refused: frame 2 first makes frame 1 stale', () async {
       final _Rig r = await _rig(requireConfirm: false);
       final PlaySession? s = await _hello(r, r.child);
