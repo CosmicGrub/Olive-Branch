@@ -16,6 +16,7 @@
 //   - Nothing here asks a server anything: offline is the normal state, not a fault.
 //   - Layout: every row sizes to its content, so 2.0x text grows the page instead of overflowing it.
 import 'dart:async';
+import 'dart:math';
 
 import 'package:flutter/material.dart';
 
@@ -122,10 +123,15 @@ class _TeenTodayState extends State<TeenToday> {
   List<TeenEvent> _today = const <TeenEvent>[];
   FreeTimes _free = const FreeTimes();
 
+  bool _onTop = false;
+
+  /// Reads on the way in and again each time she comes back from a screen that may have changed it.
   @override
-  void initState() {
-    super.initState();
-    unawaited(_load());
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final bool top = ModalRoute.isCurrentOf(context) ?? true;
+    if (top && !_onTop) unawaited(_load());
+    _onTop = top;
   }
 
   Future<void> _load() async {
@@ -173,9 +179,12 @@ class _TeenTodayState extends State<TeenToday> {
 
 // =============================================================== calendar ===
 class TeenCalendarScreen extends StatefulWidget {
-  const TeenCalendarScreen({super.key, required this.age, this.repository, this.clock});
+  const TeenCalendarScreen({super.key, required this.age, this.repository, this.ladder, this.clock});
   final int age;
   final TeenRepository? repository;
+
+  /// Where a step moved later is kept (the same place [TeenLadderScreen] reads).
+  final LadderRepository? ladder;
   final DateTime Function()? clock;
 
   @override
@@ -191,6 +200,9 @@ class _TeenCalendarState extends State<TeenCalendarScreen> {
   /// only herself on each one).
   Set<String> _defaultTo = const <String>{};
 
+  /// The age she edits from: 14, or later if her guardians moved the step. Null until it has been read.
+  int? _editsFrom;
+
   DateTime _now() => (widget.clock ?? DateTime.now)();
 
   @override
@@ -201,6 +213,16 @@ class _TeenCalendarState extends State<TeenCalendarScreen> {
     _m = n.month;
     _d = n.day;
     unawaited(_load());
+    unawaited(_loadEditAge());
+  }
+
+  Future<void> _loadEditAge() async {
+    int from = kOwnCalendarAge;
+    try {
+      final LadderState? s = await (widget.ladder ?? LadderRepository.forChild()).load();
+      from = max(from, s?.agesLater[Grant.ownCalendar] ?? from);
+    } catch (_) {}
+    if (mounted) setState(() => _editsFrom = from);
   }
 
   Future<void> _load() async {
@@ -263,7 +285,8 @@ class _TeenCalendarState extends State<TeenCalendarScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final bool edit = canEditOwnCalendar(widget.age);
+    final int? from = _editsFrom;
+    final bool edit = from != null && canEditOwnCalendar(widget.age, from: from);
     final List<(String, String)> people = teenGrownUps(context);
     final DateTime n = _now();
     final Map<int, DayMark> marks = <int, DayMark>{
@@ -271,9 +294,9 @@ class _TeenCalendarState extends State<TeenCalendarScreen> {
     };
     final List<TeenEvent> day = eventsOn(_events, _y, _m, _d);
     return TeenPage(title: 'My calendar', bodyKey: const Key('teenCalendar'), children: <Widget>[
-      if (!edit)
-        const OliveBanner('You can look at the calendar now. You can add your own things from 14.',
-            icon: 'calendar', key: Key('teenCalendarLookOnly')),
+      if (from != null && !edit)
+        OliveBanner('You can look at the calendar now. You can add your own things from $from.',
+            icon: 'calendar', key: const Key('teenCalendarLookOnly')),
       OliveCard(child: MonthCalendar(
         year: _y, month: _m, today: n.year == _y && n.month == _m ? n.day : null, selected: _d, marks: marks,
         showLegend: false, onSelect: (int d) => setState(() => _d = d), onPrevious: () => _shift(-1), onNext: () => _shift(1),
@@ -752,7 +775,7 @@ class _TeenJournalState extends State<TeenJournalScreen> {
             if (i > 0) const Divider(height: 20),
             Column(key: Key('journalEntry.${_entries[i].id}'), crossAxisAlignment: CrossAxisAlignment.start, children: <Widget>[
               Text(friendlyDate(_entries[i].createdAt), style: OliveText.strong(context)),
-              Text(_entries[i].body, maxLines: 4, overflow: TextOverflow.ellipsis, style: OliveText.body(context)),
+              Text(_entries[i].body, style: OliveText.body(context)),
             ]),
           ],
         ])),
