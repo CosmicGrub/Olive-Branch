@@ -78,6 +78,14 @@ class PlaySessionController extends ChangeNotifier implements PlayLink {
   StreamSubscription<PlayInbound>? _inSub;
   StreamSubscription<PeerPresence>? _presSub;
   Timer? _quietTimer;
+
+  /// Waits between tries when the other device is still there but a send did not get through. Bounded: after the last
+  /// one the message is still kept, and the next message or the next away-and-back sends it.
+  static const List<Duration> resendAfter = <Duration>[
+    Duration(seconds: 1), Duration(seconds: 3), Duration(seconds: 8), Duration(seconds: 20),
+  ];
+  Timer? _resendTimer;
+  int _resendTry = 0;
   bool _disposed = false;
 
   PlayNoticeKind _notice = PlayNoticeKind.none;
@@ -137,6 +145,7 @@ class PlaySessionController extends ChangeNotifier implements PlayLink {
       _changed();
     } else {
       _everPresent = true;
+      _resendTry = 0;
       _quietTimer?.cancel();
       _notice = PlayNoticeKind.none;
       _changed();
@@ -164,7 +173,23 @@ class PlaySessionController extends ChangeNotifier implements PlayLink {
   }
 
   // ------------------------------------------------------------- sending --
-  Future<bool> _sendEnv(PlayEnvelope e) => transport.send(e.toJson());
+  Future<bool> _sendEnv(PlayEnvelope e) async {
+    final bool ok = await transport.send(e.toJson());
+    if (!ok) _armResend();
+    return ok;
+  }
+
+  /// A send failed while the other device still counts as here, so no away-and-back will ever bring it again.
+  void _armResend() {
+    if (_disposed || _endedForGood || _resendTimer != null || _resendTry >= resendAfter.length) return;
+    if (transport.currentPresence != PeerPresence.present) return; // coming back resends
+    _resendTimer = _makeTimer(resendAfter[_resendTry++], () async {
+      _resendTimer = null;
+      if (_disposed || _endedForGood || transport.currentPresence != PeerPresence.present) return;
+      await _announce(); // a guest's hello is answered, and the answer makes it resend what it kept
+      if (_resendTimer == null) _resendTry = 0; // everything got through
+    });
+  }
 
   /// Everything that may never leave this device in a state or a move: the game's own hidden keys, and a seed in any game.
   late final List<String> _neverCross = <String>[...neverSentKeys, ...spec.allHiddenKeys];
@@ -184,12 +209,14 @@ class PlaySessionController extends ChangeNotifier implements PlayLink {
       blockedSends++;
       return;
     }
+    _resendTry = 0;
     await _sendEnv(session.stamp(PlayKind.move, spec.id, p: payload));
   }
 
   @override
   Future<void> broadcastState() async {
     if (!ctx.isAuthority || _endedForGood) return;
+    _resendTry = 0;
     await _sendState();
     await _persist();
   }
@@ -418,6 +445,7 @@ class PlaySessionController extends ChangeNotifier implements PlayLink {
     if (_endedForGood) return;
     _endedForGood = true;
     _quietTimer?.cancel();
+    _resendTimer?.cancel();
     _notice = PlayNoticeKind.ended;
     if (ctx.isAuthority) unawaited(store?.clear(spec.id));
     _changed();
@@ -461,6 +489,7 @@ class PlaySessionController extends ChangeNotifier implements PlayLink {
     if (_disposed) return;
     _disposed = true;
     _quietTimer?.cancel();
+    _resendTimer?.cancel();
     unawaited(_inSub?.cancel());
     unawaited(_presSub?.cancel());
     super.dispose();

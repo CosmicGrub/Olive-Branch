@@ -133,6 +133,9 @@ export function generate() {
   run('a guest that knows the session says hello again: a resume, no counter reset', A, [
     rx(hello({ sid: '', n: 0 }), 'a'), rx(env({ n: 1 }), 'a'), rx(hello({ n: 1 }), 'a'), rx(env({ n: 1 }), 'a'), rx(env({ n: 2 }), 'a'),
   ]);
+  run('a restarted dealer whose hello arrived first: the guest answers with the new id and its old counter, and its next move counts', A, [
+    tx('hello', { resume: true }), rx(hello({ n: 3 }), 'a'), rx(env({ n: 4 }), 'a'), rx(hello({ n: 6 }), 'a'), rx(env({ n: 6 }), 'a'),
+  ]);
   run('a hello from an older session carries an ack that means nothing here: it is not refused for it', A, [
     tx('state', { x: 1 }), rx(hello({ sid: OTHER, n: 3, ack: 99 }), 'a'), rx(env({ n: 4 }), 'a'),
   ]);

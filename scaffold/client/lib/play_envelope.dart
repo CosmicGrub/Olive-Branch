@@ -208,6 +208,9 @@ class PlayEnvelopeSession {
   List<PlayEnvelope> unacked = <PlayEnvelope>[];
   bool overflowed = false;
 
+  /// The authority has heard its guest in this session. Until then a guest's hello sets the baseline to count from.
+  bool heardPeer = false;
+
   /// Build the next outgoing envelope and keep it if it must be kept.
   ///
   /// A control message (`hello`, `req_state`) carries the highest `n` used so far WITHOUT using a new one, so asking for
@@ -258,12 +261,11 @@ class PlayEnvelopeSession {
         }
         return const PlayVerdict.control();
       }
-      // The authority hears a guest. A guest with no memory of this session starts counting again.
-      if (!sameSession) {
-        lastPeerN = env.n;
-      } else {
-        _takeAck(env.ack);
-      }
+      // The authority hears a guest. A guest with no memory of this session starts counting again. The first hello we
+      // hear is never a resume, even with our id on it: a guest that adopted a restarted dealer keeps its own counter.
+      if (!sameSession || !heardPeer) lastPeerN = env.n;
+      if (sameSession) _takeAck(env.ack);
+      heardPeer = true;
       return const PlayVerdict.control();
     }
 
@@ -279,6 +281,7 @@ class PlayEnvelopeSession {
 
     if (env.n == lastPeerN + 1) {
       lastPeerN = env.n;
+      heardPeer = true;
       return const PlayVerdict.applied();
     }
     if (env.n <= lastPeerN) return PlayVerdict.no(env.n == lastPeerN ? 'duplicate' : 'stale');

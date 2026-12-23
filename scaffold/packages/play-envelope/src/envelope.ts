@@ -165,12 +165,14 @@ export interface PlaySession {
   unacked: Envelope[];
   /** True once the retained list overflowed: the peer must be given a fresh state instead. */
   overflowed: boolean;
+  /** The authority has heard its guest in this session. Until then a guest's hello sets the baseline to count from. */
+  heardPeer: boolean;
 }
 
 export function newSession(o: { role: Role; mySeat: string; authoritySeat: string; sid: string }): PlaySession {
   return {
     role: o.role, mySeat: o.mySeat, authoritySeat: o.authoritySeat, sid: o.role === 'authority' ? o.sid : '',
-    sendN: 0, lastPeerN: 0, peerAck: 0, unacked: [], overflowed: false,
+    sendN: 0, lastPeerN: 0, peerAck: 0, unacked: [], overflowed: false, heardPeer: false,
   };
 }
 
@@ -243,9 +245,11 @@ export function receive(s: PlaySession, env: Envelope, senderSeat: string): Verd
       return { accept: true, control: true };
     }
     // The authority hears a guest. A guest with no memory of this session (empty or stale sid) starts counting again
-    // from its own counter; a guest that knows the session is a resume and changes no counter.
-    if (!sameSession) s.lastPeerN = env.n;
-    else takeAck(s, env.ack);
+    // from its own counter; a guest that knows the session is a resume and changes no counter. The first hello we hear
+    // is never a resume, even with our id on it: a guest that adopted a restarted dealer keeps its own counter.
+    if (!sameSession || !s.heardPeer) s.lastPeerN = env.n;
+    if (sameSession) takeAck(s, env.ack);
+    s.heardPeer = true;
     return { accept: true, control: true };
   }
 
@@ -261,7 +265,7 @@ export function receive(s: PlaySession, env: Envelope, senderSeat: string): Verd
   }
 
   // move, rematch, rematch_ok, bye: strictly in order.
-  if (env.n === s.lastPeerN + 1) { s.lastPeerN = env.n; return { accept: true, control: false }; }
+  if (env.n === s.lastPeerN + 1) { s.lastPeerN = env.n; s.heardPeer = true; return { accept: true, control: false }; }
   if (env.n <= s.lastPeerN) return no(env.n === s.lastPeerN ? 'duplicate' : 'stale');
   return no('gap', true);
 }

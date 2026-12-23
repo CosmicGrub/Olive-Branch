@@ -194,6 +194,11 @@ const verdict = (s, e, from) => { const v = receive(s, e, from); return v.accept
   receive(a, env({ t: 'hello', sid: '', n: 1, p: {} }), 'a'); receive(a, env({ n: 2 }), 'a'); receive(a, env({ n: 3 }), 'a');
   receive(a, env({ t: 'hello', sid: '', n: 1, p: {} }), 'a');
   check(g, 'a guest that restarted (no session) is counted afresh', verdict(a, env({ n: 2 }), 'a'), 'accept');
+  const fresh = authority();
+  receive(fresh, env({ t: 'hello', n: 5, p: {} }), 'a');
+  check(g, 'a restarted dealer counts a guest that already adopted it from where that guest is', verdict(fresh, env({ n: 6 }), 'a'), 'accept');
+  receive(fresh, env({ t: 'hello', n: 8, p: {} }), 'a');
+  check(g, 'after that a hello is a resume again and hides no lost message', verdict(fresh, env({ n: 8 }), 'a'), 'gap');
 }
 {
   const g = 'rematch';
