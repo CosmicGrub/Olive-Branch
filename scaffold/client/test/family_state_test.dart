@@ -173,6 +173,20 @@ void main() {
       expect(r.skippedCertIds.toSet(), <String>{'bad', 'c12', 'c13'});
     });
 
+    test('a tablet connected twice is carried over once, from its latest pairing, and shuts nobody out', () async {
+      final List<PairedKid> kids = <PairedKid>[
+        PairedKid(certId: 'a-old', childDeviceKey: tabA.publicKey, childId: 'ivy', deviceName: 'Old name', issuedAtMs: 1000),
+        PairedKid(certId: 'b-new', childDeviceKey: tabA.publicKey, childId: 'ivy', deviceName: 'New name', issuedAtMs: 2000),
+        PairedKid(certId: 'c', childDeviceKey: tabB.publicKey, childId: 'ivy', deviceName: 'Second tablet', issuedAtMs: 1500),
+      ];
+      final FoundingResult r = await FamilyFounder.foundFromLegacy(
+          adult: adult, adultName: 'Mom', kids: kids, nowMs: t0, repo: MemoryFamilyRepository(), random: Random(21));
+      final LedgerState s = await r.context.state(nowMs: t0 + hour);
+      expect(s.deviceFor(tabA.publicKey)!.name, 'New name');
+      expect(s.deviceFor(tabB.publicKey), isNotNull, reason: 'the entry after the repeated one still counts');
+      expect(r.skippedCertIds, <String>['a-old']);
+    });
+
     test('a ledger-founded family does not change what the old pairing flow needs: the file that computes the id is not touched by the ledger code', () async {
       for (final String f in <String>['pairing_protocol.dart', 'lan_pairing_transport.dart', 'connect_child_screen.dart', 'child_connect_screen.dart']) {
         final String src = File('lib/$f').readAsStringSync();

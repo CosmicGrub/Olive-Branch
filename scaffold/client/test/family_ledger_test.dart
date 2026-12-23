@@ -328,6 +328,28 @@ void main() {
       expect(s.voided.values.single, 'device-key-claimed-by-an-earlier-entry');
     });
 
+    test('an addition that was turned down does not take the device key from an approved one beside it', () async {
+      final Fam f = await Fam.found(mom);
+      await f.welcomeParent(mom, dad, others: <P>[]);
+      f.clock += 4 * day;
+      final List<Uint8List> head = (await f.state()).heads;
+      final LedgerEntry a = await f.add(mom, EntryType.deviceAdd, f.childBody(kid, childId: 'a'), prev: head);
+      final LedgerEntry b = await f.add(dad, EntryType.deviceAdd, f.childBody(kid, childId: 'b'), prev: head);
+      final int before = f.votes.length;
+      // Whichever comes first in the one order everyone uses is the one that is turned down here.
+      await f.vote(kid, a, 'yes');
+      await f.vote(kid, b, 'yes');
+      final String second = (await f.state(f.clock + day)).voided.keys.single;
+      final LedgerEntry loses = second == a.hashHex ? b : a, wins = second == a.hashHex ? a : b;
+      f.votes.removeRange(before, f.votes.length);
+      await f.vote(kid, loses, 'no');
+      await f.vote(kid, wins, 'yes');
+      final LedgerState s = await f.state(f.clock + day);
+      expect(s.childDeviceKeys.length, 1);
+      expect(s.voided, isEmpty);
+      expect(s.deviceFor(kid.key.publicKey)!.childId, wins.body['childId']);
+    });
+
     test('whatever a voided entry made possible is void too: a person it added cannot act', () async {
       final Fam f = await Fam.found(mom);
       await f.welcomeParent(mom, dad, others: <P>[]);

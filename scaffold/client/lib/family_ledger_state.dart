@@ -900,6 +900,15 @@ class _Reducer {
   // Removal beats a concurrent add
   // ------------------------------------------------------------------------------------------------------------
 
+  /// A proposal that is over without taking effect. Votes after its expiry never count, so this does not turn back by
+  /// itself (only a yes from before the expiry that arrives late can still complete it).
+  bool _cameToNothing(_Node n) {
+    final _Gate? g = n.gate;
+    if (g == null || _activation(n, now) != null) return false;
+    final int? exp = g.exp;
+    return g.declined || (exp != null && exp <= now);
+  }
+
   void _markVoids() {
     final List<_Node> good = <_Node>[for (final _Node n in order) if (n.reject == null) n];
     final Set<String> cancelled = <String>{
@@ -960,11 +969,14 @@ class _Reducer {
         n.voidReason = 'signer-removed-concurrently';
         continue;
       }
-      // (c) Two concurrent additions of the same device key: the canonically earlier one keeps it.
+      // (c) Two concurrent additions of the same device key: the canonically earlier one keeps it. One that came to
+      // nothing (void, turned down, or run out unanswered) never held the key, so it cannot take it from another. One
+      // that is still being answered can.
       if (n.type == EntryType.memberAdd || n.type == EntryType.deviceAdd) {
         final String kh = hexOf(DeviceRecord.fromValue(n.e.body['dev'])!.key);
         for (final _Node o in adders[kh] ?? const <_Node>[]) {
           if (identical(o, n) || o.topo > n.topo || n.anc.contains(o.h) || o.anc.contains(n.h)) continue;
+          if (o.voided || _cameToNothing(o)) continue;
           n.voided = true;
           n.voidReason = 'device-key-claimed-by-an-earlier-entry';
           break;

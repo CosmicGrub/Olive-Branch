@@ -305,11 +305,20 @@ class FamilyFounder {
     final List<LedgerEntry> entries = <LedgerEntry>[genesis];
     final List<String> skipped = <String>[];
     final List<PairedKid> ordered = List<PairedKid>.of(kids)..sort((PairedKid a, PairedKid b) => a.certId.compareTo(b.certId));
+    // A tablet connected twice is in the list twice. The ledger takes a device key once (and refuses everything chained
+    // after a second one), so only its latest pairing is carried over; the older ones are reported as skipped.
+    final Map<String, PairedKid> latest = <String, PairedKid>{};
+    for (final PairedKid k in ordered) {
+      final PairedKid? o = latest[hexOf(k.childDeviceKey)];
+      final bool usable = _clean(k.childId, 64).isNotEmpty;
+      if (usable && (o == null || k.issuedAtMs > o.issuedAtMs)) latest[hexOf(k.childDeviceKey)] = k;
+    }
     int added = 0;
     for (final PairedKid k in ordered) {
       final String cid = _clean(k.childId, 64);
       final String dn = _clean(k.deviceName, 40);
-      if (cid.isEmpty || k.childDeviceKey.length != 32 || added >= kMaxChildDevices) {
+      if (cid.isEmpty || k.childDeviceKey.length != 32 || added >= kMaxChildDevices ||
+          !identical(latest[hexOf(k.childDeviceKey)], k) || bytesEqual(k.childDeviceKey, device.publicKey)) {
         skipped.add(k.certId);
         continue;
       }
