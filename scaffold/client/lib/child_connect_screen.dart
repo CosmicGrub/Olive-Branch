@@ -139,6 +139,11 @@ class _ChildConnectScreenState extends State<ChildConnectScreen> {
   PairingMatch? _match;
   bool _scanHandled = false;
 
+  /// Bumped every time an exchange is abandoned (Back, a reset) or a new one starts, so a [_run] left over from an
+  /// earlier attempt recognises it is no longer the current one and neither acts on what it gets back nor keeps
+  /// polling for it.
+  int _runId = 0;
+
   // The pictures involved in this attempt. Neither authorizes anything; they only decide which window is meant.
   PairingPicture? _adultPic; // the grown-up's picture this device looked at (Mode A)
   PairingPicture? _ownPic; // this device's own picture, on show (Mode B)
@@ -169,6 +174,7 @@ class _ChildConnectScreenState extends State<ChildConnectScreen> {
   }
 
   void _reset() {
+    _runId++; // any _run() still in flight from before is no longer the current attempt
     _helloTimer?.cancel();
     _codeTimer?.cancel();
     _code = null;
@@ -248,6 +254,7 @@ class _ChildConnectScreenState extends State<ChildConnectScreen> {
 
   /// "Connect to a phone": show six numbers and this tablet's picture, then wait for the grown-up's phone.
   Future<void> _openCode({bool simulated = false}) async {
+    _runId++; // a fresh code retires whatever attempt (code, keypad or scan) came before it
     _codeTimer?.cancel();
     final String code = newPairingCode();
     PairingPicture? pic;
@@ -382,6 +389,9 @@ class _ChildConnectScreenState extends State<ChildConnectScreen> {
   }
 
   Future<void> _run({required NearbyWindow target, required String password, bool viaQr = false, Uint8List? fp, bool viaCode = false}) async {
+    // This call is itself the current attempt from here on; an older one still running recognises, by its own
+    // [myRun], that it no longer is and neither acts on what it gets back nor keeps polling for it.
+    final int myRun = ++_runId;
     // The code way keeps showing the numbers until the grown-up has typed them and the phone has answered.
     setState(() { if (!viaCode) _stage = _Stage.working; _match = null; });
     final DeviceKey key;
@@ -389,9 +399,10 @@ class _ChildConnectScreenState extends State<ChildConnectScreen> {
       key = await DeviceKey.loadOrCreate(widget.deviceKeys);
     } catch (_) {
       // Key storage failed: the same calm picture as any other failure, never a spinner with no way out.
-      if (mounted) _fail();
+      if (mounted && myRun == _runId) _fail();
       return;
     }
+    if (myRun != _runId) return;
     final ChildPairingClient client = ChildPairingClient(
       childKey: key,
       transport: _simPhone != null && target.host == 'simulated' ? LoopbackPairingTransport(_simPhone!.window) : widget.transportFor(target.host, target.port),
@@ -416,18 +427,19 @@ class _ChildConnectScreenState extends State<ChildConnectScreen> {
       expectedFamilyId: widget.claimedFamilyId,
       expectedFamilyKey: claimedKey,
       waitForCode: viaCode,
+      isCancelled: () => myRun != _runId,
       onMatched: (PairingMatch m) {
-        if (mounted) setState(() { _match = m; _stage = _Stage.working; });
+        if (mounted && myRun == _runId) setState(() { _match = m; _stage = _Stage.working; });
       },
     );
-    if (!mounted) return;
+    if (!mounted || myRun != _runId) return;
     if (viaCode && !r.ok && r.failure == PairingFailure.notMatched && _codeTries < 3 && _code != null) {
       // The grown-up mistyped the numbers (the phone keeps count and asks them again): ask the same window again, quietly.
       _codeTries++;
       setState(() { _stage = _Stage.code; _match = null; });
       _codeTimer?.cancel();
       _codeTimer = Timer(widget.codeRetryEvery, () {
-        if (mounted && _stage == _Stage.code) unawaited(_run(target: target, password: password, viaCode: true));
+        if (mounted && _stage == _Stage.code && myRun == _runId) unawaited(_run(target: target, password: password, viaCode: true));
       });
       return;
     }
