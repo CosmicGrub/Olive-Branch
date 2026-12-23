@@ -5721,7 +5721,8 @@ async function liveEdgeCounts(q: Query, childId: string): Promise<{ parents: num
  * guardianship edge for an invited adult. Only the inviter can cause it (any
  * other caller is indistinguishable from "no such invite"), only for an
  * invite someone has actually presented (claimed), and only while the inviter
- * still holds a live guardian edge to the child themself. The edge carries
+ * still holds a live guardian edge to the child themself, and not an observer
+ * one (§17.3 is read-only; adding a grown-up is a write). The edge carries
  * exactly the invite's role and scope. Edge insert and invite consumption are
  * one transaction: there is no state with one and not the other.
  */
@@ -5745,7 +5746,8 @@ export async function confirmGuardianInvite(
 
     const inviter = await q(
       `SELECT 1 FROM effective_guardianship
-        WHERE child_id = $1 AND user_id = $2 AND role = 'guardian' AND restricted = false`,
+        WHERE child_id = $1 AND user_id = $2 AND role = 'guardian' AND restricted = false
+          AND observer_only = false`,
       [row.child_id, inviterId]);
     if (!inviter.length) return { ok: false, reason: 'inviter_not_guardian' };
     const claimant = await q(

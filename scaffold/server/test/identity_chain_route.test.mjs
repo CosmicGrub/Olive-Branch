@@ -418,6 +418,22 @@ let NANA;
   check('C closed', '...and no edge was created', (await admin.query(`SELECT count(*)::int n FROM guardianship WHERE user_id = $1`, [cBoot.body.userId])).rows[0].n, 0);
   await admin.query(`UPDATE guardianship SET closed_at = NULL, closed_reason = NULL WHERE child_id = $1 AND user_id = $2`, [CHILD_A2, A.userId]);
 
+  // an observer (§17.3) is read-only: no inviting, no confirming
+  const obs = (await call('POST', `/v1/children/${CHILD_A2}/guardianships`, A.tok, inviteBody(emailFor('observed')))).body.invite.id;
+  await call('POST', `/v1/guardian-invites/${obs}/accept`, null);
+  const oBoot = await call('POST', `/v1/guardian-invites/${obs}/bootstrap`, null, { displayName: 'Observed' });
+  track(oBoot.body.userId);
+  const setObserver = (v) => admin.query(`UPDATE guardianship SET observer_only = $3 WHERE child_id = $1 AND user_id = $2`, [CHILD_A2, A.userId, v]);
+  await setObserver(true);
+  const oInvite = await call('POST', `/v1/children/${CHILD_A2}/guardianships`, A.tok, inviteBody(emailFor('observer2')));
+  check('C observer', 'an observer-only guardian cannot invite -> 403', `${oInvite.status} ${oInvite.body?.error}`, '403 not_a_guardian_of_child');
+  const oConf = await call('POST', `/v1/guardian-invites/${obs}/confirm`, A.tok, { pin: '4821' });
+  check('C observer', 'an inviter who is observer-only cannot confirm -> 403', `${oConf.status} ${oConf.body?.error}`, '403 inviter_not_guardian');
+  check('C observer', '...and no edge was created', (await admin.query(`SELECT count(*)::int n FROM guardianship WHERE user_id = $1`, [oBoot.body.userId])).rows[0].n, 0);
+  await setObserver(false);
+  check('C observer', 'the same invite confirms once the inviter is a full guardian again',
+    (await call('POST', `/v1/guardian-invites/${obs}/confirm`, A.tok, { pin: '4821' })).status, 200);
+
   // database-level: the new invariants hold even for a direct writer
   let dbRefused = 'accepted';
   try { await admin.query(`UPDATE guardian_invite SET confirmed_at = now() WHERE id = $1`, [ri]); } catch { dbRefused = 'refused'; }

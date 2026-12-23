@@ -630,11 +630,12 @@ export function registerRoutes(api, pool, storage = defaultMediaStorage, opts = 
       // The first lock: does this caller actually hold a LIVE, unrestricted
       // guardian edge to this exact child? edgesFor() returns every edge —
       // closed, expired, restricted included, per its own doc comment — so
-      // every one of those is checked explicitly, not assumed away.
+      // every one of those is checked explicitly, not assumed away. An observer
+      // (§17.3) is read-only, so adding a grown-up is refused as well.
       const now = new Date();
       const edges = await edgesFor(pool, c.principal.userId);
       const isLiveGuardian = edges.some((e) =>
-        e.childId === c.childId && e.role === 'guardian' && !e.restricted &&
+        e.childId === c.childId && e.role === 'guardian' && !e.restricted && !e.observerOnly &&
         !e.closedAt && (!e.expiresAt || new Date(e.expiresAt) > now));
       if (!isLiveGuardian) return { status: 403, body: { error: 'not_a_guardian_of_child' } };
 
