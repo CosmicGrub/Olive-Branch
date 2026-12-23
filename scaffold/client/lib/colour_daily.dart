@@ -89,7 +89,7 @@ class _ColourDailyScreenState extends State<ColourDailyScreen> {
             if (_all) Wrap(
               key: const Key('colourAll'), alignment: WrapAlignment.center, spacing: 12, runSpacing: 12,
               children: [for (final s in palette) Semantics(
-                button: true, label: s.label, excludeSemantics: true,
+                button: true, label: s.label, excludeSemantics: true, onTap: () => _pick(s),
                 child: InkWell(
                   key: Key('all_${s.id}'), customBorder: const CircleBorder(), onTap: () => _pick(s),
                   child: Container(width: 64, height: 64,
