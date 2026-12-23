@@ -218,6 +218,7 @@ void main() {
     test('cleaned, capped, round-tripped, and never read by the suggestions', () {
       expect(cleanCompassWords('  two   spaces\nand a\u0001 break  '), 'two spaces and a break');
       expect(cleanCompassWords('x' * 400).length, maxCompassWords);
+      expect(cleanCompassWords('\u{1F33F}' * 200), '\u{1F33F}' * 200, reason: 'counted as the field counts');
       const CompassAnswers a = CompassAnswers(who: <String>{'siblings'}, whoWords: 'Nana lives next door', needsWords: 'a night-light');
       final CompassAnswers back = CompassAnswers.fromJson(jsonDecode(jsonEncode(a.toJson())));
       expect(back, a);
