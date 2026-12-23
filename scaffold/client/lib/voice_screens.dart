@@ -18,6 +18,7 @@
 //    strip is never stored.
 // A grown-up's view of the worries she chose to show is in
 // rhythm_voice_guardian_screens.dart; this file never imports it.
+import 'dart:async';
 import 'package:flutter/material.dart';
 
 import 'family_structure_logic.dart' show FamilyPrincipal;
@@ -46,23 +47,58 @@ class _FeelingsWeatherScreenView extends StatefulWidget {
   State<_FeelingsWeatherScreenView> createState() => _FeelingsWeatherScreenState();
 }
 
-class _FeelingsWeatherScreenState extends State<_FeelingsWeatherScreenView> {
+class _FeelingsWeatherScreenState extends State<_FeelingsWeatherScreenView> with WidgetsBindingObserver {
   String? _picked;
   bool _loaded = false;
   FamilyPrincipal get _me => childPrincipalFor(widget.service);
 
+  /// The day [_picked] is about.
+  late String _day;
+  Timer? _tick;
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _tick = Timer.periodic(const Duration(minutes: 1), (_) => _newDay());
+    _read();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _newDay();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _tick?.cancel();
+    super.dispose();
+  }
+
+  /// Yesterday's sky is not today's: a screen left open past midnight asks again.
+  void _newDay() {
+    if (widget.service.today() == _day) return;
+    setState(() => _picked = null);
+    _read();
+  }
+
+  void _read() {
+    final String day = _day = widget.service.today();
     widget.service.weatherToday(_me).then((FeelingToday? f) {
-      if (mounted) setState(() { _picked = f?.weather; _loaded = true; });
+      if (mounted && day == _day) setState(() { _picked = f?.weather; _loaded = true; });
     });
   }
 
   Future<void> _pick(String id) async {
     SensoryScope.tap(context);
     final RvResult r = await widget.service.pickTodayWeather(_me, id);
-    if (r.ok && mounted) setState(() => _picked = id);
+    if (r.ok && mounted) {
+      setState(() {
+        _day = widget.service.today();
+        _picked = id;
+      });
+    }
   }
 
   Future<void> _clear() async {
@@ -136,14 +172,15 @@ class _WorryBoxScreenState extends State<_WorryBoxScreenView> {
       r = await widget.service.putWorryDrawing(_me, _strokes, showGrownUp: show);
     }
     if (!mounted) return;
-    _picture = null;
-    _strokes = const <List<double>>[];
     if (r.ok) {
+      _picture = null;
+      _strokes = const <List<double>>[];
       _go(_WorryMode.home, message: show ? 'Your grown-up can see this one.' : 'It is in the box.');
     } else if (r.reason == 'box_full') {
-      _go(_WorryMode.home, message: 'The box is full. Let one float away first.');
+      // What she made stays here, so she can put it in once there is room.
+      _go(_WorryMode.choose, message: 'The box is full. Let one float away first.');
     } else {
-      _go(_WorryMode.home, message: 'That did not go in. Try again.');
+      _go(_WorryMode.choose, message: 'That did not go in. Try again.');
     }
   }
 
@@ -194,11 +231,13 @@ class _WorryBoxScreenState extends State<_WorryBoxScreenView> {
               onTap: () => _go(_WorryMode.draw))),
         ]),
         const SizedBox(height: 12),
-        SizedBox(height: 64, child: OutlinedButton.icon(
-            key: const Key('worryLook'), icon: const Icon(Icons.inventory_2_outlined), label: const Text('Look in the box'),
-            onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
-                builder: (_) => WorryShelfScreen(service: widget.service, speak: widget.speak))))),
+        _look(context),
       ]);
+
+  Widget _look(BuildContext context) => SizedBox(height: 64, child: OutlinedButton.icon(
+      key: const Key('worryLook'), icon: const Icon(Icons.inventory_2_outlined), label: const Text('Look in the box'),
+      onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
+          builder: (_) => WorryShelfScreen(service: widget.service, speak: widget.speak)))));
 
   Widget _pick(BuildContext context, Speak? speak) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: <Widget>[
         Text('Which picture is closest?', style: Theme.of(context).textTheme.titleLarge),
@@ -240,6 +279,13 @@ class _WorryBoxScreenState extends State<_WorryBoxScreenView> {
             : SizedBox(width: 160, height: 160, child: WorryDrawingView(strokes: _strokes)),
       ),
       const SizedBox(height: 16),
+      if (_message != null) ...<Widget>[
+        Text(_message!, key: const Key('worryMessage'), textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.titleMedium),
+        const SizedBox(height: 12),
+        _look(context),
+        const SizedBox(height: 16),
+      ],
       Text('Then you choose', style: Theme.of(context).textTheme.titleLarge),
       const SizedBox(height: 10),
       PictureTile(key: const Key('worryKeep'), picture: 'worry-other', label: 'Keep it in the box',

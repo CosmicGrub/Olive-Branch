@@ -35,6 +35,20 @@ void main() {
           reason: 'her pick is still there when she comes back today');
     });
 
+    testWidgets('left open past midnight it asks again: yesterday\'s sky is not shown as today\'s', (WidgetTester t) async {
+      DateTime at = DateTime(2026, 11, 8, 19);
+      final RhythmVoiceService s = RhythmVoiceService.memory(childId: 'ivy', clock: () => at);
+      await t.pumpWidget(app(FeelingsWeatherScreen(service: s)));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(Key('weather_${weatherIds.first}')));
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('weatherClear')), findsOneWidget);
+      at = DateTime(2026, 11, 9, 7);
+      await t.pump(const Duration(minutes: 1));
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('weatherClear')), findsNothing);
+    });
+
     testWidgets('it is private: there is no way to show it, send it, or look back', (WidgetTester t) async {
       await phone(t);
       await t.pumpWidget(app(FeelingsWeatherScreen(service: freshService())));
@@ -235,6 +249,14 @@ void main() {
       await t.tap(find.byKey(const Key('worryKeep')));
       await t.pumpAndSettle();
       expect(find.text('The box is full. Let one float away first.'), findsOneWidget);
+      expect((await s.myWorries(ivy)).length, maxWorries);
+      // What she picked is still in her hand: once there is room, the same tap puts it in.
+      expect(find.byKey(const Key('worryLook')), findsOneWidget);
+      await s.floatAwayWorry(ivy, (await s.myWorries(ivy)).first.id);
+      await t.ensureVisible(find.byKey(const Key('worryKeep')));
+      await t.tap(find.byKey(const Key('worryKeep')));
+      await t.pumpAndSettle();
+      expect(find.text('It is in the box.'), findsOneWidget);
       expect((await s.myWorries(ivy)).length, maxWorries);
     });
 
