@@ -322,8 +322,9 @@ export async function runRematerializeSweep(pool, opts = {}) {
 
 // --------------------------------------------------------------- deliver ----
 export const DEFAULT_DELIVER_BATCH = 200;
-/** The longest one sweep may spend on pushes: they run while the `deliver` lock is held. */
-export const DEFAULT_PUSH_BUDGET_MS = 15_000;
+/** The longest one sweep may spend on pushes: they run while the `deliver` lock is held, and must end inside the
+ *  delivery container's 15 s stop grace (docker-compose.prod.yml). */
+export const DEFAULT_PUSH_BUDGET_MS = 10_000;
 const PUSH_CONCURRENCY = 8;
 /** Nothing went wrong: her quiet hours, no push-capable device, or a server with no provider set up. */
 const SILENT_PUSH_CODES = new Set(['gated_quiet_hours', 'no_push_capability', 'fcm_config_missing', 'apns_config_missing']);

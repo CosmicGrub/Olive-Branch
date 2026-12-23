@@ -413,7 +413,7 @@ let M1, ART1;
   check(g, 'an overdue "next bedtime" message rolls forward instead of arriving now', `${oe.state}/${oe.scheduled_at > new Date()}`, 'ready/true');
   check(g, 'an overdue message for a named night expires', (await dbRow(dated)).state, 'expired');
   check(g, 'an overdue "send now" message is still delivered', (await dbRow(now1)).state, 'delivered');
-  await putParts(dadTok, [bedtimeAt(-5)]);
+  await putParts(dadTok, [bedtimeAt(0)]);
 
   // section 18.3: a child recorded as deceased halts all automation -- nothing is delivered
   const dead = await send(CHILD, dadTok);
