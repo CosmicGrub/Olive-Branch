@@ -170,7 +170,7 @@ Future<void> bootLiveGuardian({required String guardianId, required AuthSession 
   final GuardianLocalController controller = GuardianLocalController(local, family: family);
   // Offline (the server could not be asked) with a local family: its own home, not an error.
   if (serverHasPin == null && entry == GuardianEntry.home && family != null) {
-    runApp(OliveLocalGuardian(initialTheme: initialTheme, controller: controller));
+    runApp(OliveLocalGuardian(initialTheme: initialTheme, controller: controller, childId: childId));
     return;
   }
   runApp(OliveLiveGuardian(
@@ -242,6 +242,23 @@ Future<void> _startUpdater() async {
   }
 }
 
+/// The home's own Emergency card, Meds, Handover and Expenses tiles used to save under the device's scope while More
+/// used [kLiveChildId]. They share one now: a document that exists only under the device's scope is copied across once,
+/// so nothing a grown-up wrote disappears. One already under [kLiveChildId] is never overwritten.
+Future<void> adoptHomeTileDocuments(LocalServices s) async {
+  for (final String area in const <String>['emergencycard', 'coordination']) {
+    try {
+      final from = s.area(area), to = s.area(area, ownerId: kLiveChildId);
+      if ((await to.list()).isNotEmpty) continue;
+      for (final String k in await from.list()) {
+        await to.put(k, await from.get(k));
+      }
+    } catch (_) {
+      // Left where it is; the next launch tries again.
+    }
+  }
+}
+
 /// A grown-up role with no identity: the local family. Runs the guardian onboarding when there
 /// is no local family and PIN yet, otherwise opens the offline home. [reuseStorage] keeps the
 /// already-open store (the unified entry opened it to read the role).
@@ -252,6 +269,7 @@ Future<void> bootGuardianFlow(DeviceRole role, {bool reuseStorage = false}) asyn
   final bool pinSet = await _safe(local.pin.isSet, false);
   if (family != null && pinSet) {
     unawaited(_startUpdater());
+    await adoptHomeTileDocuments(LocalServices.current);
     final GuardianLocalController controller =
         GuardianLocalController(local, family: family, onConnect: _openConnect, onAccount: _openAccount);
     runApp(OliveLocalGuardian(initialTheme: defaultAppTheme, controller: controller));
@@ -453,8 +471,9 @@ class _OliveLiveGuardianState extends State<OliveLiveGuardian> {
 /// The offline guardian: the local family's home, no server and no session. Same theme handling
 /// as [OliveLiveGuardian].
 class OliveLocalGuardian extends StatefulWidget {
-  const OliveLocalGuardian({super.key, this.initialTheme = defaultAppTheme, required this.controller});
+  const OliveLocalGuardian({super.key, this.initialTheme = defaultAppTheme, required this.controller, this.childId = kLiveChildId});
   final AppTheme initialTheme;
+  final String childId;
   final GuardianLocalController controller;
 
   @override
@@ -479,7 +498,7 @@ class _OliveLocalGuardianState extends State<OliveLocalGuardian> {
           listenable: widget.controller,
           builder: (BuildContext context, Widget? _) {
             final LocalFamily? f = widget.controller.family;
-            return f == null ? const Scaffold(body: Center(child: CircularProgressIndicator())) : LocalGuardianHome(family: f);
+            return f == null ? const Scaffold(body: Center(child: CircularProgressIndicator())) : LocalGuardianHome(family: f, childId: widget.childId);
           },
         ),
       );
