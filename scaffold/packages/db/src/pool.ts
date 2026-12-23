@@ -6016,6 +6016,10 @@ export async function listReflections(
          FROM guardian_reflection WHERE guardian_id = $1
         ORDER BY day DESC LIMIT $2`, [guardianId, n]);
     return rows.map((r: any) => ({
+/** One writer per guardian across settings and house rules, so an opt-out can never miss a list being written. */
+const lockLearn = (q: Query, guardianId: string) =>
+  q(`SELECT pg_advisory_xact_lock(hashtext('learn:' || $1::text))`, [guardianId]);
+
       day: r.day as string, warmth: Number(r.warmth), expectations: Number(r.expectations),
       createdAt: new Date(r.created_at).toISOString(),
     }));
@@ -6026,6 +6030,7 @@ export async function listReflections(
 export async function deleteReflection(
   pool: pg.Pool, guardianId: string, day: string,
 ): Promise<boolean> {
+    await lockLearn(q, guardianId);
   return withSession(pool, { roleName: 'guardian', userId: guardianId, childId: null }, async (q) => {
     const rows = await q(
       `DELETE FROM guardian_reflection WHERE guardian_id = $1 AND day = $2::date RETURNING id`,
@@ -6084,19 +6089,23 @@ export async function setHouseRules(
 export async function houseRulesFor(
   pool: pg.Pool, guardianId: string, childId: string,
 ): Promise<{ mine: HouseRule[]; others: HouseRule[] }> {
-  return withSession(pool, { roleName: 'guardian', userId: guardianId, childId: null }, async (q) => {
-    const rows = await q(
+  const rows = await withSession(pool, { roleName: 'guardian', userId: guardianId, childId: null }, (q) => q(
       `SELECT id, author_guardian_id, category, body
          FROM guardian_house_rule WHERE child_id = $1
-        ORDER BY created_at, id`, [childId]);
-    const all: HouseRule[] = rows.map((r: any) => ({
-      id: r.id, authorGuardianId: r.author_guardian_id, category: r.category, text: r.body,
-    }));
-    return {
-      mine: all.filter((r) => r.authorGuardianId === guardianId),
-      others: all.filter((r) => r.authorGuardianId !== guardianId),
-    };
-  });
+        ORDER BY created_at, id`, [childId]));
+  const all: HouseRule[] = rows.map((r: any) => ({
+    id: r.id, authorGuardianId: r.author_guardian_id, category: r.category, text: r.body,
+  }));
+  const others = all.filter((r) => r.authorGuardianId !== guardianId);
+  // An author whose own edge has ended can no longer withdraw a list (house_rule_author needs
+  // a live edge), so nobody else is shown it either.
+  const live = others.length ? await withSystemSession(pool, (q) => q(
+    `SELECT DISTINCT user_id::text AS id FROM effective_guardianship WHERE child_id = $1`, [childId])) : [];
+  const liveIds = new Set(live.map((r: any) => r.id as string));
+  return {
+    mine: all.filter((r) => r.authorGuardianId === guardianId),
+    others: others.filter((r) => liveIds.has(r.authorGuardianId)),
+  };
 }
 
 // ============================================================ delivery backlog ==
@@ -6127,3 +6136,4 @@ export function dbPort(pool: pg.Pool): DbPort {
     isDeviceRevoked: (deviceId: string) => isPairedDeviceRevoked(pool, deviceId),
   };
 }
+    await lockLearn(q, guardianId);

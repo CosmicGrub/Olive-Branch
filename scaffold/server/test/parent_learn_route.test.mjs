@@ -247,6 +247,23 @@ const today = new Date().toISOString().slice(0, 10);
   const mom2 = await call('GET', path, T.mom);
   check(g, "DAD turning the setting off removes his list from MOM's view", `${mom2.body.others.length}`, '0');
   check(g, 'and MOM still has her own', mom2.body.mine.length, 1);
+
+  // the opt-out racing a list being written: whoever wins, no list outlives the opt-in
+  let leaked = 0;
+  for (let i = 0; i < 15; i++) {
+    await call('PUT', '/v1/learn/settings', T.dad, { rulesList: true });
+    await Promise.all([call('PUT', path, T.dad, good), call('PUT', '/v1/learn/settings', T.dad, { rulesList: false })]);
+    leaked += (await admin.query(`SELECT 1 FROM guardian_house_rule WHERE author_guardian_id = $1`, [DAD])).rowCount;
+  }
+  check(g, 'an opt-out racing a PUT never leaves rules behind', leaked, 0);
+
+  // an author whose edge has ended cannot withdraw the list, so nobody else is shown it
+  await call('PUT', '/v1/learn/settings', T.dad, { rulesList: true });
+  await call('PUT', path, T.dad, good);
+  await admin.query(`UPDATE guardianship SET valid = tstzrange(lower(valid), now() - interval '1 minute') WHERE child_id = $1 AND user_id = $2`, [CHILD, DAD]);
+  check(g, "a former guardian's rules are not shown", (await call('GET', path, T.mom)).body.others.length, 0);
+  await admin.query(`UPDATE guardianship SET valid = tstzrange(lower(valid), null) WHERE child_id = $1 AND user_id = $2`, [CHILD, DAD]);
+  await call('PUT', '/v1/learn/settings', T.dad, { rulesList: false });
 }
 
 await cleanup();
