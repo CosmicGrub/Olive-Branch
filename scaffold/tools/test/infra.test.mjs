@@ -250,6 +250,16 @@ const serviceBlock = (text, name) => {
   }
 }
 
+// ---- F · operations runbook --------------------------------------------------------
+// Compose prefers a shell variable over --env-file, so an env file sourced into the operator's own shell
+// (IMAGE_TAG=main-...) silently overrides the OLD env file during a rollback. Source it in a subshell only.
+{
+  const book = rd(SCAFFOLD + '../docs/planning/OPERATIONS-RUNBOOK.md');
+  const sourced = [...book.matchAll(/(.{0,2})set -a; \. /g)];
+  check('F runbook', 'the env file is sourced somewhere (the check sees it)', sourced.length > 0, 'true');
+  check('F runbook', 'and only ever inside a subshell', sourced.every((m) => m[1] === '( '), 'true');
+}
+
 let g = '';
 for (const r of rows) {
   if (r.g !== g) { g = r.g; console.log(`\n${g}`); }
