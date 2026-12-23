@@ -141,6 +141,12 @@ class CareProfileService {
     return ok;
   }
 
+  /// How long the locked parts stay open if nothing more is read or written. Zero when they are closed.
+  Duration get openFor => isUnlocked ? _openUntil!.difference(_clock()) : Duration.zero;
+
+  /// She is typing in a locked part: that counts as use.
+  void keepOpen() => _touch();
+
   /// Closes the locked parts now (a screen calls this when it goes away).
   void lock() => _openUntil = null;
 
