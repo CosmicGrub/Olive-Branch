@@ -733,8 +733,8 @@ scr('g-data','Data on this phone',function(c,g){
 def('gDownload',function(c){var g=G();var ok0=dlJson('olive-branch-my-copy.json',{exportedAt:new Date(T()).toISOString(),by:myName(),family:g.fam,history:g.hist,emergencyCard:g.srv.emerg.data,medications:g.srv.meds.map(function(m){return {name:m.name,dose:m.dose,kind:m.kind};}),handoverNotes:g.srv.notes,note:'Simulation data. Contains nothing from the private journal or worry box.'});toast(c,ok0?'Copy saved as a file.':'Your browser blocked the download.');});
 def('gWipe',function(c){gate(c,'Wipe this phone','gWipeDo');});
 GATED.gWipeDo=function(c){openM('wipe',{});};
-MODALS.wipe=function(c,g,m){return K.modal({ic:'trash',tone:'bad',title:'Wipe this phone?',body:'Unsent drafts and anything waiting to send ('+g.outbox.length+') are lost. You will be signed out. Nothing on the server is deleted.',actions:btn('Keep things as they are','gClose',null,{kind:'ghost'})+btn('Wipe this phone','gWipeGo',null,{kind:'danger'}),stack:true}).replace('<div class="scrim">','<div class="scrim" data-act="gClose">');};
-def('gWipeGo',function(c){U(function(s,g){g.ui.modal=null;g.outbox=[];g.fdraft=null;g.f={};g.local.drafts=0;g.local.wiped++;});
+MODALS.wipe=function(c,g,m){return K.modal({ic:'trash',tone:'bad',title:'Wipe this phone?',body:'Unsent drafts and anything waiting to send ('+(g.outbox.length+(g.noteQueue||[]).length+((sx().msg&&sx().msg.outbox)||[]).length)+') are lost. You will be signed out. Nothing on the server is deleted.',actions:btn('Keep things as they are','gClose',null,{kind:'ghost'})+btn('Wipe this phone','gWipeGo',null,{kind:'danger'}),stack:true}).replace('<div class="scrim">','<div class="scrim" data-act="gClose">');};
+def('gWipeGo',function(c){U(function(s,g){g.ui.modal=null;g.outbox=[];g.noteQueue=[];if(s.msg){s.msg.outbox=[];s.msg.draft=null;}g.fdraft=null;g.f={};g.local.drafts=0;g.local.wiped++;});
  call(c,'POST','/v1/auth/session/sign-out',{},function(){});L.reroot('g',signedOutScreen());toast(c,'Wiped. Sign in again with your PIN.');});
 
 /* ---- account deletion with the 6 to 12 month recovery window */
@@ -1065,7 +1065,11 @@ def('gNoteSend',function(c){var g=G(),text=g.f.note;U(function(s,gg){gg.ui.modal
   if(res.status===0||res.code==='offline'){U(function(s,gg){gg.noteQueue=(gg.noteQueue||[]).concat([{text:text,t:T()}]);delete gg.f.note;});toast(c,'Banked. It is added in order when you are back online.');return;}
   toast(c,res.code==='validation_failed'||res.code==='too_long'?(res.message||'Check the note'):friendly(res));});});
 def('gNoteFix',function(c,seq){U(function(s,g){g.f.note='Correction to note #'+seq+': ';});toast(c,'A correction is a new note. Finish it above.');});
-L.on('net:change',function(){L.safe('grd noteQueue',function(){var g=sx().grd;if(!g||!g.noteQueue||!g.noteQueue.length)return;var q=g.noteQueue.slice();g.noteQueue=[];q.forEach(function(x){srvNote(gid(),x.text);});L.queueRender();});});
+L.on('net:change',function(){L.safe('grd noteQueue',function(){var g=sx().grd;if(!g||!g.noteQueue||!g.noteQueue.length)return;if(L.online('g'))flushNotes();});});
+var noteBusy=false;
+/* One at a time, in order, through the same request a fresh note makes. A note leaves the queue only once it is in the log. */
+function flushNotes(){var q=G().noteQueue||[];if(noteBusy||!q.length)return;noteBusy=true;
+ call({dev:'g'},'POST','/v1/handover-notes',{text:q[0].text},function(good){noteBusy=false;if(!good)return;U(function(s,g){g.noteQueue=(g.noteQueue||[]).slice(1);});L.queueRender();flushNotes();});}
 
 /* ================================================================================ CARE: schedule viewer/editor, swaps, overlap */
 function upcoming(n){var out=[],t=ymd(T(),herTz());for(var i=0;i<n;i++){var d=addDays(t,i);out.push({date:d,house:houseOn(d),prev:houseOn(addDays(d,-1))});}return out;}

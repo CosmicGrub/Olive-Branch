@@ -511,7 +511,7 @@ release (D10): Connect 4 first, then War, Puzzle, Pictionary, Uno last.
 |---|---|
 | `v` | Integer protocol version. A receiver accepts `v <= own`, ignores unknown fields (GameSuite `NetJson`, `RemoteStateChecks.kt:11-12`), and answers `hello_ok` with the highest common version. A message with no `v` is the legacy dialect, handled by a shim for one release. |
 | `sid` | 64-bit random session id minted by the authority at `hello`. Replaces GameSuite's `SyncEpoch` (a fresh `sid` simply resets both counters, no epoch arithmetic). Messages with an unknown `sid` are dropped (stray/hostile). |
-| `n` / `ack` | Per-sender monotonic counter and the highest peer `n` seen. Receiver drops `n <= lastN` for ordering-sensitive kinds (`event`, `intent`); a `state` snapshot is idempotent, latest `n` wins, older is dropped. A gap in `event` kinds triggers `req_state`. This is `co_view_logic.dart` C3, applied to games. |
+| `n` / `ack` | Per-sender monotonic counter, and the highest peer `n` up to which **every** `intent` and `event` has been processed (never past a gap). For those two kinds the receiver drops `n <= ack`, holds anything after a gap (bounded) until the missing one arrives, and the sender re-sends what is not acked: a snapshot cannot bring back an `intent` the authority never got. A `state` snapshot is idempotent and outside that order: latest `n` wins, older is dropped. A gap in `event` kinds also triggers `req_state`. This is `co_view_logic.dart` C3, applied to games. |
 | `t` | `hello`, `hello_ok`, `state` (authority to peer, already redacted for that recipient), `intent` (peer to authority), `event` (lockstep move), `req_state`, `rematch`, `rematch_ok`, `bye`. |
 | `g` | Game id from the registry (5.3). |
 | `p` | Game payload. **Audited by `auditLiveView` on send and on receive.** The receive-side audit is new: a peer must not be able to push `score`/`streak`/`countdown` keys into the child's screen. |
@@ -691,7 +691,9 @@ resume stores the pile order (`UnoGame.kt:216-217,119-121`). For Olive Branch:
   share a seed: both devices derive the same outcome and the digest in 5.8 proves it.
 - **Hidden-information** games (Uno, War) must keep the shuffle on the authority only and send redacted copies. A shared
   seed would give the peer the whole deck. Seeds are for the authority's own determinism: reproducible tests, small
-  snapshots (seed + move count instead of pile order), and reproducing a reported bug.
+  and reproducing a reported bug. A resume snapshot still stores the draw pile's order and the generator's state: a
+  reshuffle depends on which cards were played (`uno_session.dart` `_ensureDrawable`), so seed + move count cannot
+  rebuild it.
 - Specify the PRNG and the shuffle in the TS reference and publish vectors; do not rely on `dart:math` `Random(seed)`
   staying stable across SDK versions.
 
