@@ -189,9 +189,46 @@ void main() {
       expect(adult.controller.peer, isNull);
       expect(adult.controller.awaitingGrownUp, isFalse);
       // The child's device finds the grown-up's again: a fresh hello asks again.
-      child.discovery.lose('Player 1');
+      child.discovery.lose(adult.discovery);
       child.discovery.see(adult.discovery, seat: 1);
       await until(() => adult.controller.awaitingGrownUp, what: 'the card again');
+    });
+
+    test('with two children nearby, the grown-up plays with the one whose hello took the seat, not the one it found first', () async {
+      final DeviceKey adultKey = await newKey(), kidA = await newKey(), kidB = await newKey();
+      final Device adult = makeDevice(role: 'dad', credentials: PlayCredentials(
+          own: adultKey, peerKeys: <Uint8List>[kidA.publicKey, kidB.publicKey], adult: true));
+      Device kid(DeviceKey k) => makeDevice(role: 'ivy', credentials: PlayCredentials(own: k, peerKeys: <Uint8List>[adultKey.publicKey], adult: false));
+      final Device a = kid(kidA), b = kid(kidB);
+      for (final Device d in <Device>[adult, a, b]) {
+        addTearDown(d.controller.dispose);
+        await d.controller.start();
+      }
+      adult.discovery.see(b.discovery, seat: 2); // the grown-up's hello reaches B first ...
+      await until(() => adult.controller.peer != null, what: 'hello to B');
+      adult.discovery.see(a.discovery, seat: 2);
+      a.discovery.see(adult.discovery, seat: 1); // ... and A takes the grown-up's seat
+      await until(() => adult.controller.awaitingGrownUp, what: 'card');
+      adult.controller.admission!.confirm();
+      await until(() => adult.controller.phase == PairingPhase.found, what: 'found');
+      expect(adult.controller.peer!.token, a.discovery.token);
+      await adult.controller.sendTurn(<String, dynamic>{'m': 1}, failureIsError: false);
+      expect(adult.controller.peer!.token, isNot(b.discovery.token));
+    });
+
+    test('losing another lobby that shows the same seat does not lose the one being played with', () async {
+      final Family f = await Family.make();
+      final Device adult = makeDevice(role: 'dad', credentials: f.adultCredentials());
+      final Device child = makeDevice(role: 'ivy', credentials: f.childCredentials());
+      addTearDown(adult.controller.dispose);
+      addTearDown(child.controller.dispose);
+      await introduce(adult, child);
+      await until(() => child.controller.peer != null, what: 'peer');
+      child.discovery.lose(FakeDiscovery(1, 'someone-else'));
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(child.controller.peer, isNotNull);
+      child.discovery.lose(adult.discovery);
+      await until(() => child.controller.peer == null, what: 'really lost');
     });
 
     test('a grown-up with several paired children says hello with the right one', () async {

@@ -55,6 +55,7 @@ import 'package:flutter/foundation.dart';
 import 'device_keys.dart';
 import 'live_games.dart' show Side;
 import 'local_discovery.dart';
+import 'local_pin.dart' show constantTimeEquals;
 import 'local_session.dart';
 import 'play_admission.dart';
 import 'play_credentials.dart';
@@ -120,6 +121,12 @@ class LocalPairingController extends ChangeNotifier {
   PlaySession? _session;
   PlayServerGuard? _guard;
   bool _helloing = false;
+
+  /// The pinned key that answered our hello as [_peer].
+  Uint8List? _sessionKey;
+
+  /// The lobbies found nearby and not lost, by token, so another one can be tried when the first was the wrong device.
+  final Map<String, LocalPeer> _nearby = <String, LocalPeer>{};
 
   /// The grown-up's confirmation card is waiting for an answer (grown-up's device only).
   bool get awaitingGrownUp => _admission?.state == PlayState.awaitingConfirm;
@@ -259,6 +266,13 @@ class LocalPairingController extends ChangeNotifier {
   void _onAdmission() {
     final PlayAdmission? adm = _admission;
     if (_disposed || adm == null || _phase == PairingPhase.error) return;
+    if (_peer != null && _sessionKey != null && !_inSeat(_sessionKey!)) {
+      // Another paired device took our seat than the one we said hello to. Play with the one in the seat, or nobody.
+      _peer = null;
+      _session = null;
+      _phase = PairingPhase.searching;
+      unawaited(_tryNearby());
+    }
     if (_peer != null && adm.admitted && _phase != PairingPhase.found) {
       _phase = PairingPhase.found;
     } else if (_peer != null && adm.state == PlayState.none) {
@@ -269,18 +283,35 @@ class LocalPairingController extends ChangeNotifier {
     _notify();
   }
 
+  /// Whether [key] is the device in our own seat, or nobody is in it yet.
+  bool _inSeat(Uint8List key) {
+    final Uint8List? seated = _admission?.peerKey;
+    return seated == null || constantTimeEquals(seated, key);
+  }
+
+  Future<void> _tryNearby() async {
+    for (final LocalPeer p in _nearby.values.toList()) {
+      if (_disposed || _peer != null) return;
+      await _handlePeerFound(p);
+    }
+  }
+
   Future<void> _handlePeerFound(LocalPeer peer) async {
     _rememberSeat(peer);
     final PlayAdmission? adm = _admission;
     if (adm != null) {
       // Only a pinned, paired device may be played with. A lobby that does not answer our signed hello is a stranger.
       final key = _ownKey, pinned = _peerKeys, token = peer.token;
+      if (token != null && (_nearby.length < 16 || _nearby.containsKey(token))) _nearby[token] = peer;
       if (_peer != null || _helloing || key == null || pinned == null || pinned.isEmpty || token == null) return;
       _helloing = true;
       PlaySession? s;
+      Uint8List? answered;
       try {
         // A grown-up's device is paired with several children's devices; the lobby's signed answer says which.
         for (final Uint8List k in pinned) {
+          if (!_inSeat(k)) continue;
+          answered = k;
           s = await PlaySession.hello(own: key, peerKey: k, lobbyToken: token, post: LocalSessionClient(peer).postHello);
           if (s != null || _disposed) break;
         }
@@ -288,6 +319,11 @@ class LocalPairingController extends ChangeNotifier {
         _helloing = false;
       }
       if (s == null || _disposed || _peer != null) return;
+      if (!_inSeat(answered!)) {
+        unawaited(_tryNearby());
+        return;
+      }
+      _sessionKey = answered;
       _session = s;
       // Found for play only once the lobby on THIS device let that device in (a grown-up's device waits for its yes).
       _peer = peer;
@@ -307,8 +343,10 @@ class LocalPairingController extends ChangeNotifier {
     _notify();
   }
 
-  void _handlePeerLost(String name) {
-    if (_peer?.name != name) return;
+  /// [lost] is the lobby token (a test peer without one is known by its name).
+  void _handlePeerLost(String lost) {
+    _nearby.remove(lost);
+    if (_peer == null || (_peer!.token ?? _peer!.name) != lost) return;
     // MASTERFILE §5.23.2's own vocabulary for a call that drops applies
     // just as honestly here: state the fact, reassure, never blame either
     // device or its network.
