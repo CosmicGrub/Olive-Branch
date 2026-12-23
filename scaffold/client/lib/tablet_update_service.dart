@@ -144,6 +144,9 @@ class TabletUpdateService extends ChangeNotifier {
   /// Set when Android's confirmation was shown; cleared when the app comes forward again (see [appResumed]) or the
   /// process restarts. While set, a staged update that says "installing" is believed, not reconciled.
   DateTime? _handedOverAt;
+
+  /// Reconciles a hand-over the 2-second suppression window in [appResumed] dropped, instead of leaving it stuck.
+  Timer? _reconcileTimer;
   bool get busy => _fetchingOwn || _checking || _installing || (_receiver != null && _isLive(_receiver!.phase));
 
   static bool _isLive(ReceivePhase p) =>
@@ -465,6 +468,8 @@ class TabletUpdateService extends ChangeNotifier {
         out = InstallOutcome.failed;
       }
       if (out == InstallOutcome.handedToSystem) {
+        _reconcileTimer?.cancel();
+        _reconcileTimer = null;
         _handedOverAt = _now();
         await store.saveLastResult(null);
         _changed();
@@ -489,7 +494,23 @@ class TabletUpdateService extends ChangeNotifier {
   /// goes back to "ready" with a calm result, and the native side has already put the lock back.
   void appResumed() {
     final DateTime? at = _handedOverAt;
-    if (at == null || _now().difference(at) < const Duration(seconds: 2)) return;
+    if (at == null) return;
+    final Duration elapsed = _now().difference(at);
+    if (elapsed < const Duration(seconds: 2)) {
+      // Too soon to tell a genuine cancel from the installer dialog's own opening resume. Rather than dropping this
+      // event, check again once the suppression window itself has passed, so a real cancel inside it is still caught.
+      _reconcileTimer?.cancel();
+      _reconcileTimer = Timer(const Duration(seconds: 2) - elapsed, () {
+        _reconcileTimer = null;
+        if (_handedOverAt == at) {
+          _handedOverAt = null;
+          unawaited(refresh());
+        }
+      });
+      return;
+    }
+    _reconcileTimer?.cancel();
+    _reconcileTimer = null;
     _handedOverAt = null;
     unawaited(refresh());
   }
