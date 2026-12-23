@@ -63,6 +63,9 @@ void main() {
       final Uint8List frame = await s.sealTurn(utf8.encode('{"col":3}'));
       final List<Uint8List?> got = await Future.wait(<Future<Uint8List?>>[adm.openTurn(frame, '127.0.0.1'), adm.openTurn(frame, '127.0.0.1')]);
       expect(got.whereType<Uint8List>(), hasLength(1));
+      // Different frames that arrive together all get through, in order.
+      final List<Uint8List> two = <Uint8List>[await s.sealTurn(List<int>.filled(7000, 32)), await s.sealTurn(utf8.encode('{}'))];
+      expect((await Future.wait(two.map((Uint8List f) => adm.openTurn(f, '127.0.0.1')))).whereType<Uint8List>(), hasLength(2));
     });
 
     test('a goodbye the other device never heard is said again when it is heard of', () async {

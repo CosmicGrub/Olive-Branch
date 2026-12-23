@@ -254,7 +254,18 @@ class PlayAdmission extends ChangeNotifier {
 
   /// Opens one `POST /t` frame. Returns the decrypted payload bytes, or null for anything wrong: not admitted, another
   /// address, a bad or flipped frame, a counter that does not strictly rise (replay, reorder), a different session.
-  Future<Uint8List?> openTurn(List<int> frame, String? remote) async {
+  ///
+  /// One at a time, in the order they came: a second copy must see the first one's counter, and a frame must not be
+  /// overtaken by a later one that happened to open faster (it would then be refused as a reorder, and lost).
+  Future<Uint8List?> openTurn(List<int> frame, String? remote) {
+    final Future<Uint8List?> mine = _opening.then((_) => _openTurn(frame, remote));
+    _opening = mine;
+    return mine;
+  }
+
+  Future<void> _opening = Future<void>.value();
+
+  Future<Uint8List?> _openTurn(List<int> frame, String? remote) async {
     try {
       final Uint8List? key = _keyIn, sid = _sid;
       if (_state != PlayState.admitted || key == null || sid == null) return null;
@@ -263,8 +274,7 @@ class PlayAdmission extends ChangeNotifier {
       if (seq == null || seq <= _lastSeq) return null;
       final OpenedFrame? f = await openFrame(key, sid, frame);
       if (f == null) return null;
-      // Looked at again after the wait: a copy of this frame may have got through meanwhile, or the session changed.
-      if (!identical(key, _keyIn) || _state != PlayState.admitted || f.seq <= _lastSeq) return null;
+      if (!identical(key, _keyIn) || _state != PlayState.admitted) return null; // the session changed during the wait
       _lastSeq = f.seq;
       return f.payload;
     } catch (_) {
