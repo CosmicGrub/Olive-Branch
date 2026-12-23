@@ -173,8 +173,19 @@ class _PlayWindowScreenState extends State<PlayWindowScreen> with WidgetsBinding
   }
 
   Future<void> _allowMore() async {
-    final u = _use;
-    if (u == null || !canAllowMore(u.bonusMinutes)) return;
+    // Today's document, read now: this screen may have been open since yesterday, or since before she played.
+    DayUse u;
+    try {
+      u = await _usageRepo.load(localDayKey((widget.clock ?? DateTime.now)()));
+    } catch (_) {
+      if (mounted) setState(() => _dailyMsg = 'This device could not read today\'s time. Nothing changed.');
+      return;
+    }
+    if (!mounted) return;
+    if (!canAllowMore(u.bonusMinutes)) {
+      setState(() => _use = u);
+      return;
+    }
     final next = u.copyWith(bonusMinutes: nextBonusMinutes(u.bonusMinutes));
     setState(() { _use = next; _dailyMsg = null; });
     try {
