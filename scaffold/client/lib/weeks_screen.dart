@@ -19,7 +19,7 @@ import 'form_factors.dart' as ff;
 import 'grownup_labels.dart' show kNeutralHomeNames;
 
 class CustodyNight {
-  const CustodyNight({required this.dateIso, required this.withWhom, String? homeId}) : _homeId = homeId;
+  const CustodyNight({required this.dateIso, required this.withWhom, this._homeId});
   /// yyyy-MM-dd. Internal arithmetic input ONLY — see file header.
   final String dateIso;
   final String withWhom;
