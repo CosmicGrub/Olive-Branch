@@ -5187,8 +5187,12 @@ export async function pairedDeviceStanding(
 /**
  * How the caller relates to a device row, or null when they have no business with it (the caller then answers
  * 'not_found', the same as for an id that does not exist). The owner of a grown-up's device is its account; any
- * live, unrestricted grown-up of a family that shares a child with that account is a "family" grown-up; a child's
- * tablet belongs to every live grown-up of that child.
+ * live, unrestricted, non-observer-only grown-up of a family that shares a child with that account is a "family"
+ * grown-up; a child's tablet belongs to every live, unrestricted, non-observer-only grown-up of that child. The
+ * caller's own edge must clear `restricted` AND `observer_only` here the same as `can('settings', ...)` requires
+ * for a write everywhere else (authorize.ts's `WRITES`/`observer_readonly`) -- these routes pass `action: null` and
+ * so never reach that check themselves, which makes this the only gate standing between an observer-only "reluctant
+ * parent" edge and another family member's phone or a child's tablet.
  */
 async function lostRelation(q: Query, d: any, userId: string): Promise<{ owner: boolean } | null> {
   if (d.role === 'guardian') {
@@ -5196,14 +5200,15 @@ async function lostRelation(q: Query, d: any, userId: string): Promise<{ owner: 
     const rows = await q(
       `SELECT 1 FROM effective_guardianship a
          JOIN effective_guardianship b ON b.child_id = a.child_id
-        WHERE a.user_id = $1 AND a.role = 'guardian' AND a.restricted = false
+        WHERE a.user_id = $1 AND a.role = 'guardian' AND a.restricted = false AND a.observer_only = false
           AND b.user_id = $2 AND b.role = 'guardian' AND b.restricted = false
         LIMIT 1`, [userId, d.target_id]);
     return rows.length ? { owner: false } : null;
   }
   const rows = await q(
     `SELECT 1 FROM effective_guardianship a
-      WHERE a.user_id = $1 AND a.role = 'guardian' AND a.restricted = false AND a.child_id = $2 LIMIT 1`,
+      WHERE a.user_id = $1 AND a.role = 'guardian' AND a.restricted = false AND a.observer_only = false
+        AND a.child_id = $2 LIMIT 1`,
     [userId, d.target_id]);
   return rows.length ? { owner: false } : null;
 }
