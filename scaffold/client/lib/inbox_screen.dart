@@ -44,7 +44,7 @@ import 'form_factors.dart' as ff;
 import 'grownup_labels.dart' show GrownupLabelScope, GrownupLabels, asSubject, neutralGrownUp;
 import 'message_player.dart';
 import 'receipt_screen.dart';
-import 'send_back_outbox.dart' show SendBackQueue, SendBackTransport;
+import 'send_back_outbox.dart' show drainSendBacks;
 import 'server_transport_policy.dart' show OliveTransport;
 
 class InboxMessage {
@@ -191,12 +191,14 @@ class _InboxScreenState extends State<InboxScreen> with WidgetsBindingObserver {
         baseUrl: widget.baseUrl!, sessionToken: widget.sessionToken!, httpClient: widget.httpClient,
         body: (OliveApi api) async {
           await _queue.drain((String id) => api.markInboxOpened(widget.childId!, id));
-          // Recordings she sent back that are still waiting go the same way: each time this screen asks again.
-          await SendBackQueue.forChild(widget.childId!).drain(SendBackTransport(
-            upload: (List<int> bytes) => api.uploadMedia(widget.childId!, bytes),
-            send: (String key, int ms) async {
-              await api.sendMessage(widget.childId!, storageKey: key, durationMs: ms);
-            },
+          // Recordings she sent back that are still waiting go the same way: each time this screen asks again. Its
+          // own API lifetime (drainSendBacks is "best effort and silent" by design), fire-and-forget: a slow or
+          // stalled upload must never hold up fetchInbox below, or she could not read what has already arrived.
+          unawaited(drainSendBacks(
+            baseUrl: widget.baseUrl!,
+            childId: widget.childId!,
+            sessionToken: widget.sessionToken!,
+            httpClient: widget.httpClient,
           ));
           final List<InboxMessage> fetched = parseInbox(await api.fetchInbox(widget.childId!));
           // A receipt still waiting to go is already opened as far as she is concerned.
