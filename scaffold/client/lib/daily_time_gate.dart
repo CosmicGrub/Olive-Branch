@@ -137,10 +137,9 @@ class _DailyTimeGateState extends State<DailyTimeGate> with WidgetsBindingObserv
     } catch (_) {/* keep the last known total */}
   }
 
-  void _onTick() {
+  /// The day's count with the time since [_last] added to it.
+  DayUse _count(DayUse before) {
     final DateTime now = _now();
-    final DayUse? before = _use;
-    if (before == null) return;
     DayUse use = before;
     final String today = localDayKey(now);
     if (use.day != today) {
@@ -158,6 +157,20 @@ class _DailyTimeGateState extends State<DailyTimeGate> with WidgetsBindingObserv
       _unsavedSeconds += elapsed;
       _dirty = true;
     }
+    return use;
+  }
+
+  /// The part of a tick that has passed when she leaves: without it, visits shorter than one tick would never count.
+  void _countRest() {
+    final DayUse? before = _use;
+    if (before != null && _timer != null) _use = _count(before);
+  }
+
+  void _onTick() {
+    final DayUse? before = _use;
+    if (before == null) return;
+    final DailyTimeState was = dailyTimeState(_hours, before);
+    final DayUse use = _count(before);
     final DailyTimeState nowState = dailyTimeState(_hours, use);
     final bool changed = use != before;
     if (changed && mounted) setState(() => _use = use);
@@ -181,6 +194,7 @@ class _DailyTimeGateState extends State<DailyTimeGate> with WidgetsBindingObserv
   void didChangeAppLifecycleState(AppLifecycleState state) {
     final bool front = state == AppLifecycleState.resumed;
     if (front == _foreground) return;
+    if (!front) _countRest();
     _foreground = front;
     if (front) {
       _last = _now(); // time spent away never counts
@@ -192,6 +206,7 @@ class _DailyTimeGateState extends State<DailyTimeGate> with WidgetsBindingObserv
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _countRest();
     _timer?.cancel();
     _flush();
     super.dispose();

@@ -166,6 +166,29 @@ void main() {
       expect(find.byKey(const Key('dailyGrownUp')), findsNothing, reason: 'no way to prove it = no button, no fake');
     });
 
+    testWidgets('the part of a tick before she leaves counts, both on closing and on going to the background', (t) async {
+      for (int visit = 0; visit < 3; visit++) {
+        await t.pumpWidget(app());
+        await t.pump();
+        now = now.add(const Duration(seconds: 9)); // under one tick
+        await t.pumpWidget(const SizedBox());
+        await t.pump();
+      }
+      expect((await usage.load('2026-11-14')).seconds, 27);
+
+      await t.pumpWidget(app());
+      await t.pump();
+      now = now.add(const Duration(seconds: 7));
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await t.pump();
+      expect((await usage.load('2026-11-14')).seconds, 34);
+      now = now.add(const Duration(minutes: 20));
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await t.pumpWidget(const SizedBox());
+      await t.pump();
+      expect((await usage.load('2026-11-14')).seconds, 34);
+    });
+
     testWidgets('while the app is in the background nothing counts', (t) async {
       await t.pumpWidget(app());
       await t.pump();
