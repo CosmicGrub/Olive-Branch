@@ -254,6 +254,16 @@ void main() {
       expect(t.getSize(find.byType(IconButton)).height, greaterThanOrEqualTo(80));
     });
 
+    testWidgets('roomier reading and larger targets apply together, neither hiding the other', (WidgetTester t) async {
+      late ThemeData seen;
+      await t.pumpWidget(app(await loaded(const AccessSettings(largerTargets: true, roomierReading: true)), Builder(builder: (BuildContext c) {
+        seen = Theme.of(c);
+        return Center(child: FilledButton(onPressed: () {}, child: const Text('Go')));
+      })));
+      expect(t.getSize(find.byType(FilledButton)).height, greaterThanOrEqualTo(80));
+      expect(seen.textTheme.bodyMedium!.letterSpacing, roomierTextTheme(ThemeData().textTheme).bodyMedium!.letterSpacing);
+    });
+
     testWidgets('childTargetOf and guardianTargetOf follow the setting', (WidgetTester t) async {
       late double child, guardian;
       await t.pumpWidget(app(await loaded(const AccessSettings(largerTargets: true)), Builder(builder: (BuildContext c) {
