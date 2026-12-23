@@ -379,6 +379,14 @@ void main() {
       expect(r.more, isTrue);
     });
 
+    test('a summary of a stream with more than 16 writers is still read', () {
+      final SyncSummary s = SyncSummary(<String, Map<String, int>>{
+        hexOf(Uint8List(16)): <String, int>{for (int i = 1; i <= 20; i++) hexOf(Uint8List(32)..[0] = i): i},
+      });
+      expect(SyncSummary.fromValue(s.toValue())!.have.values.single.length, 20);
+      expect(SyncSummary.fromJson(s.toJson())!.have.values.single.length, 20);
+    });
+
     test('a summary can be written and read back, and rejects nonsense', () {
       final SyncSummary s = SyncSummary(<String, Map<String, int>>{
         hexOf(Uint8List(16)): <String, int>{hexOf(Uint8List(32)..[0] = 1): 3},

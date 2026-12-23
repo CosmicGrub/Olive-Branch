@@ -136,8 +136,8 @@ class _FamilySyncScreenState extends State<FamilySyncScreen> {
       });
 
   Future<void> _useHere(EmergencyVersion v) => _run(() async {
-        final EmergencyCardDoc d = await widget.cardService.read(widget.principal);
-        final EcResult r = await EmergencySync.useHere(widget.cardService, widget.principal, v, expectedVersion: d.version);
+        // The version on the screen, not a fresh one: a change they have not seen must not be written over.
+        final EcResult r = await EmergencySync.useHere(widget.cardService, widget.principal, v, expectedVersion: _doc!.version);
         return r.ok ? 'The shared card is now the card on this phone.' : syncRefusalText(r.reason);
       });
 
@@ -152,7 +152,7 @@ class _FamilySyncScreenState extends State<FamilySyncScreen> {
         if (out.count == 0 && out.text.isEmpty) return 'There is nothing new for the other phone.';
         await widget.clipboard.write(out.text);
         return out.more
-            ? 'Copied part of the updates. Paste it on the other phone, then copy again for the rest.'
+            ? 'Copied part of the updates. Paste it on the other phone, copy an update there and paste it here, then copy again for the rest.'
             : 'Copied. Paste it on the other phone.';
       });
 

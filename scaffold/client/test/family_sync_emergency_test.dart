@@ -5,6 +5,8 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:olive_client/emergency_card_local.dart';
 import 'package:olive_client/family_structure_logic.dart' show FamilyPrincipal;
+import 'package:olive_client/family_ledger.dart';
+import 'package:olive_client/family_ledger_state.dart';
 import 'package:olive_client/family_sync_bundle.dart';
 import 'package:olive_client/family_sync_emergency.dart';
 import 'package:olive_client/family_sync_engine.dart';
@@ -151,6 +153,40 @@ void main() {
       expect(v.forked, isFalse);
       expect(v.settled!.card!.doctor.name, 'Dr B');
       expect(v.settled!.byName, 'Mom', reason: 'the resolution is Mom\'s event; the history shows who chose');
+    });
+
+    test('choosing one settles more versions than one event can follow', () async {
+      // Three grown-ups with three more phones each: every phone wrote a card before hearing from any other.
+      rig = await SyncRig.make(third: true);
+      final Fam f = rig.fam;
+      final List<P> phones = <P>[];
+      int seed = 40;
+      for (final P owner in <P>[rig.mom, rig.dad, rig.sam]) {
+        for (int i = 0; i < 3; i++) {
+          final P phone = await P.make(seed++);
+          final LedgerEntry e = await f.add(owner, EntryType.deviceAdd, <String, Object?>{
+            'kind': 'guardian', 'gid': owner.gid, 'childId': null, 'name': 'Phone $i', 'dev': phone.recValue, 'legacy': false, 'orig': null,
+          });
+          await f.vote(phone, e, 'yes');
+          phones.add(phone);
+        }
+      }
+      f.clock += 5 * day;
+      final LedgerState state = await f.state();
+      m = rig.engine(rig.mom, clock: clock..ms = f.clock);
+      ms = EmergencySync(m, 'ivy');
+      for (int i = 0; i < phones.length; i++) {
+        final SyncAppend a = await EmergencySync(rig.engine(phones[i], clock: Clock(clock.ms + i * 1000)), 'ivy')
+            .share(card(doctor: 'Dr $i'), byName: 'Dad', state: state);
+        await m.ingest(<Uint8List>[a.event!.wire], state: state);
+      }
+      clock.ms += 60000;
+      expect((await ms.view()).ends.length, greaterThan(kSyncMaxPrev));
+      final EmergencyVersion pick = (await ms.view()).ends.first;
+      await ms.choose(pick, byName: 'Mom', state: state);
+      final EmergencyView v = await ms.view();
+      expect(v.forked, isFalse);
+      expect(v.settled!.card!.doctor.name, pick.card!.doctor.name);
     });
 
     test('choosing a version that is no longer an end (it moved on) is refused', () async {

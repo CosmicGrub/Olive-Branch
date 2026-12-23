@@ -93,6 +93,17 @@ void main() {
     }
   });
 
+  testWidgets('"use it here" never writes over a card that changed since the page was read', (WidgetTester t) async {
+    await boot();
+    await EmergencySync(m, 'ivy').share(card(), byName: 'Mom', state: rig.state);
+    await importBundle(d, (await exportBundle(m)).text, state: rig.state);
+    await dadCard.save(_dad, card(allergy: 'dust', doctor: 'Dr B'), expectedVersion: 0);
+    await show(t, e: d, p: _dad, s: dadCard, c: dadClip, name: 'Dad');
+    await dadCard.save(_dad, card(allergy: 'nuts', doctor: 'Dr B'), expectedVersion: 1);
+    await tap(t, const Key('sync-use-here'));
+    expect((await dadCard.read(_dad)).card!.allergies, <String>['nuts']);
+  });
+
   testWidgets('before anything is shared: says so, and cannot share a card that has not been written', (WidgetTester t) async {
     await boot();
     await show(t, e: m, p: _mom, s: momCard, c: momClip);

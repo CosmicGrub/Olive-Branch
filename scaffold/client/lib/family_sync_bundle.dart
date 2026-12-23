@@ -73,8 +73,9 @@ Future<SyncBundleOut> exportBundle(SyncEngine engine, {String? peerHex, bool for
   final String? who = peerHex ?? (peers.length == 1 ? peers.keys.first : null);
   final SyncSummary? peer = who == null ? null : peers[who];
   final ({List<Uint8List> wires, bool more}) pick = engine.eventsFor(peer, maxEvents: kBundleMaxEvents);
-  // Nothing new for them: still worth sending when they have never told us what they hold (so they learn what we do).
-  if (pick.wires.isEmpty && !force && peer != null) return const SyncBundleOut('', 0, false);
+  // Nothing new for them: still worth sending when they have never told us what they hold (so they learn what we do),
+  // or when they hold more than has reached us (what we have so far tells them where the next part starts).
+  if (pick.wires.isEmpty && !force && peer != null && !engine.lacksFrom(peer)) return const SyncBundleOut('', 0, false);
   final int epoch = engine.ring.gkEpochs.last;
   final Uint8List outer = cat(<List<int>>[lv(utf8.encode(kBundleLabel)), _u32(epoch)]);
   final List<Object?> have = engine.summary().toValue();

@@ -133,7 +133,14 @@ class EmergencySync {
     if (c == null) return const SyncAppend.no('unreadable');
     final EmergencyView v = await view();
     if (!v.ends.any((EmergencyVersion e) => e.event.idHex == chosen.event.idHex)) return const SyncAppend.no('moved');
-    return engine.append(kind: kEmergencyKind, streamId: await streamId(), payload: _payload(c, byName), state: state);
+    // One event can follow only so many others: with more ends than that, a second one follows the first and the rest.
+    SyncAppend r;
+    int left = v.ends.length;
+    do {
+      r = await engine.append(kind: kEmergencyKind, streamId: await streamId(), payload: _payload(c, byName), state: state);
+      left -= kSyncMaxPrev - 1;
+    } while (r.event != null && left > 1);
+    return r;
   }
 
   /// Puts a shared card on THIS phone, through the card service so every local rule still holds. [expectedVersion] is

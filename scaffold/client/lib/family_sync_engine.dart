@@ -69,7 +69,7 @@ class SyncSummary {
       if (s is! List || s.length != 2 || s[0] is! Uint8List || (s[0] as Uint8List).length != 16 || s[1] is! List) return null;
       final Map<String, int> authors = <String, int>{};
       final List<Object?> al = s[1] as List<Object?>;
-      if (al.length > 16) return null;
+      if (al.length > kSyncMaxEvents) return null; // every writer in a stream wrote at least one event
       for (final Object? a in al) {
         if (a is! List || a.length != 2 || a[0] is! Uint8List || (a[0] as Uint8List).length != 32 || a[1] is! int) return null;
         authors[hexOf(a[0] as Uint8List)] = a[1] as int;
@@ -87,7 +87,7 @@ class SyncSummary {
     if (j is! Map || j.length > kSyncMaxStreams) return null;
     final Map<String, Map<String, int>> out = <String, Map<String, int>>{};
     for (final MapEntry<dynamic, dynamic> s in j.entries) {
-      if (s.key is! String || s.value is! Map || (s.value as Map).length > 16) return null;
+      if (s.key is! String || s.value is! Map || (s.value as Map).length > kSyncMaxEvents) return null;
       final Map<String, int> a = <String, int>{};
       for (final MapEntry<dynamic, dynamic> e in (s.value as Map).entries) {
         if (e.key is! String || e.value is! int || (e.value as int) < 0) return null;
@@ -347,6 +347,13 @@ class SyncEngine {
   int get eventCount => _d.count;
   List<SyncEquivocation> get equivocations => List<SyncEquivocation>.unmodifiable(_d.equivocations);
   Map<String, SyncSummary> get peers => Map<String, SyncSummary>.unmodifiable(_d.peers);
+
+  /// True when [peer] holds events this phone does not have yet, so a long history is still on its way.
+  bool lacksFrom(SyncSummary peer) {
+    final SyncSummary mine = summary();
+    return peer.have.entries.any((MapEntry<String, Map<String, int>> s) =>
+        s.value.entries.any((MapEntry<String, int> a) => mine.prefix(s.key, a.key) < a.value));
+  }
 
   /// True when the phone that last shared (hex device key [peerHex]) reported holding [e] when it did.
   bool peerHad(String peerHex, SyncEvent e) {
