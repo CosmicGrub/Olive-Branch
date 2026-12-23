@@ -21,6 +21,7 @@
 // `escalationTtl` lapse on its own, are the only two ways out today.
 import 'package:flutter/material.dart';
 
+import 'access_screen.dart';
 import 'alerts_card.dart';
 import 'keypad_prefs.dart';
 
@@ -56,7 +57,7 @@ String escalationVerifiedWords(EscalationProof p, {String? until}) {
   return '${how.substring(0, how.length - 1)} — good until $until.';
 }
 
-class GuardianEscalationScreen extends StatelessWidget {
+class GuardianEscalationScreen extends StatefulWidget {
   const GuardianEscalationScreen({
     super.key,
     required this.escalatedUntil,
@@ -80,9 +81,27 @@ class GuardianEscalationScreen extends StatelessWidget {
   final String childName;
 
   @override
+  State<GuardianEscalationScreen> createState() => _GuardianEscalationScreenState();
+}
+
+class _GuardianEscalationScreenState extends State<GuardianEscalationScreen> {
+  /// Accessibility is drawn IN PLACE of this screen, never pushed over it: a pushed route would stay on top when the shell
+  /// locks again, and the child would be left holding a grown-up's screen.
+  bool _access = false;
+
+  @override
   Widget build(BuildContext context) {
+    if (_access) {
+      return PopScope(
+        canPop: false,
+        onPopInvokedWithResult: (bool didPop, Object? _) {
+          if (!didPop) setState(() => _access = false);
+        },
+        child: AccessScreen(childName: widget.childName, onBack: () => setState(() => _access = false)),
+      );
+    }
     final scheme = Theme.of(context).colorScheme;
-    final until = escalatedUntil;
+    final until = widget.escalatedUntil;
     return Scaffold(
       appBar: AppBar(title: const Text('Guardian mode')),
       body: SafeArea(child: SingleChildScrollView(child: Padding(
@@ -96,25 +115,35 @@ class GuardianEscalationScreen extends StatelessWidget {
               Icon(Icons.verified_user_outlined, color: scheme.primary),
               const SizedBox(width: 12),
               Expanded(child: Text(
-                escalationVerifiedWords(proof,
+                escalationVerifiedWords(widget.proof,
                     until: until == null ? null : TimeOfDay.fromDateTime(until).format(context)),
                 key: const Key('escalationVerifiedBanner'),
                 style: TextStyle(color: scheme.onPrimaryContainer))),
             ]),
           ),
           const SizedBox(height: 24),
-          Text('This device is still locked to the app for $childName. '
+          Text('This device is still locked to the app for ${widget.childName}. '
             "Exiting kiosk mode hands the whole device back — do that when "
             "you're done, not before.",
             style: Theme.of(context).textTheme.bodyMedium
               ?.copyWith(color: scheme.onSurfaceVariant)),
           // What the phone allows for rings and alerts (alerts_card.dart); draws nothing where there is no phone side.
           const AlertsCard(),
-          if (keypadPrefs != null) _ScrambleSwitch(prefs: keypadPrefs!),
+          if (widget.keypadPrefs != null) _ScrambleSwitch(prefs: widget.keypadPrefs!),
+          // These settings live on the device they are set on, so her own device needs a way in.
+          ListTile(
+            key: const Key('escalationAccess'),
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.accessibility_new_outlined),
+            title: const Text('Accessibility for her device'),
+            subtitle: const Text('Text size, read aloud, motion, spacing, bigger targets'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => setState(() => _access = true),
+          ),
           const SizedBox(height: 32),
           SizedBox(height: 52, child: FilledButton.icon(
             key: const Key('exitKioskButton'),
-            onPressed: onExitKiosk,
+            onPressed: widget.onExitKiosk,
             icon: const Icon(Icons.lock_open_outlined),
             label: const Text('Exit kiosk mode'))),
         ]),

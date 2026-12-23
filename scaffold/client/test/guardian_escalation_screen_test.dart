@@ -1,6 +1,7 @@
 // OLIVE BRANCH — guardian escalation screen tests. §5.20, §8.3.
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:olive_client/access_screen.dart';
 import 'package:olive_client/guardian_escalation_screen.dart';
 
 Widget wrap(Widget child) => MaterialApp(home: child);
@@ -30,6 +31,18 @@ void main() {
       await t.tap(find.byKey(const Key('exitKioskButton')));
       await t.pump();
       expect(calls, 1);
+    });
+
+    testWidgets('accessibility for this device opens in place and comes back, with nothing pushed over the lock', (t) async {
+      await t.pumpWidget(wrap(GuardianEscalationScreen(escalatedUntil: null, onExitKiosk: () {})));
+      await t.ensureVisible(find.byKey(const Key('escalationAccess')));
+      await t.tap(find.byKey(const Key('escalationAccess')));
+      await t.pumpAndSettle();
+      expect(find.byType(AccessScreen), findsOneWidget);
+      expect(Navigator.of(t.element(find.byType(AccessScreen))).canPop(), isFalse);
+      await t.tap(find.byKey(const Key('accessBack')));
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('exitKioskButton')), findsOneWidget);
     });
 
     testWidgets('handles a null expiry without crashing — the type only allows it '
