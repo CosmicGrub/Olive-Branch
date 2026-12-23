@@ -512,6 +512,26 @@ void main() {
     });
   });
 
+  test('finishing while the other device is away tells it when it comes back, after any move it had missed', () async {
+    final store = _RecordingStore();
+    final t = TwoDevices<Connect4PlayGame>(connect4Spec, storeForDealer: store);
+    addTearDown(t.dispose);
+    await t.start();
+    t.dealerGame.tapColumn(3);
+    await pumpEventQueue();
+    t.guestT.setLinked(false);
+    await pumpEventQueue();
+    t.guestGame.tapColumn(2);
+    await pumpEventQueue();
+    await t.guest.finishForNow();
+    expect(t.guest.endedForGood, isTrue);
+    expect(t.dealer.endedForGood, isFalse);
+    t.guestT.setLinked(true);
+    await pumpEventQueue();
+    expect(t.dealer.endedForGood, isTrue);
+    expect(await store.load('connect4'), isNull);
+  });
+
   group('rematch: either side asks, the other chooses', () {
     Future<TwoDevices<Connect4PlayGame>> finished() async {
       final t = TwoDevices<Connect4PlayGame>(connect4Spec);

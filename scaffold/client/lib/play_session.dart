@@ -138,7 +138,10 @@ class PlaySessionController extends ChangeNotifier implements PlayLink {
 
   // ------------------------------------------------------------- presence --
   void _onPresence(PeerPresence p) {
-    if (_endedForGood) return;
+    if (_endedForGood) {
+      if (p == PeerPresence.present) unawaited(_sendGoodbye());
+      return;
+    }
     if (p == PeerPresence.away) {
       _notice = PlayNoticeKind.away;
       _armQuiet();
@@ -437,8 +440,26 @@ class PlaySessionController extends ChangeNotifier implements PlayLink {
   /// The grown-up chose "Finish for now": tell the other device and clear the save.
   Future<void> finishForNow() async {
     if (_endedForGood) return;
-    await _sendEnv(session.stamp(PlayKind.bye, spec.id));
+    _goodbye = session.stamp(PlayKind.bye, spec.id);
     _endForGood();
+    await _sendGoodbye();
+  }
+
+  /// The goodbye the other device has not been handed yet: it may be away when this side finishes, and must not go on
+  /// with (or keep the save of) a game that is over. Sent when it comes back, while this screen is still open.
+  PlayEnvelope? _goodbye;
+  Future<void> _sendGoodbye() async {
+    final PlayEnvelope? bye = _goodbye;
+    if (bye == null || _disposed) return;
+    _goodbye = null;
+    // Messages still waiting go first: the goodbye is counted after them.
+    for (final PlayEnvelope e in session.pendingResend()) {
+      if (!await transport.send(e.toJson())) {
+        _goodbye = bye;
+        return;
+      }
+    }
+    if (!await transport.send(bye.toJson())) _goodbye = bye;
   }
 
   void _endForGood() {
