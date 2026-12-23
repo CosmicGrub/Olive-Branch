@@ -59,6 +59,7 @@ import 'keypad_prefs.dart';
 import 'access_shell.dart';
 import 'api_client.dart';
 import 'auth_session.dart';
+import 'child_call_desk.dart';
 import 'child_home_live.dart';
 import 'contact_labels.dart';
 import 'device_identity.dart';
@@ -752,7 +753,14 @@ class _OnboardingBootApp extends StatelessWidget {
 class OliveLive extends StatefulWidget {
   const OliveLive({super.key, this.initialTheme = defaultAppTheme,
     required this.childId, required this.session, this.verifyPin, this.phoneUnlock,
-    this.localHome = false, this.localName, this.localAge, this.keypadPrefs});
+    this.localHome = false, this.localName, this.localAge, this.keypadPrefs,
+    @visibleForTesting this.makeCallDesk = _callDesk});
+
+  static ChildCallDesk _callDesk(String childId, GlobalKey<NavigatorState> navigatorKey) =>
+      ChildCallDesk(baseUrl: _dartDefineBaseUrl, childId: childId, navigatorKey: navigatorKey);
+
+  /// Who listens for a call on her tablet: owned here, above the kiosk shell, so the PIN pad does not silence it.
+  final ChildCallDesk Function(String childId, GlobalKey<NavigatorState> navigatorKey) makeCallDesk;
 
   /// The grown-up's "Scramble the keypad" choice, kept on this tablet (keypad_prefs.dart). Null on a connected
   /// device that has nowhere to keep one: the plain keypad and no switch.
@@ -814,8 +822,31 @@ class _OliveLiveState extends State<OliveLive> {
   // whatever screen was already on top.
   static final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
 
+  ChildCallDesk? _callDesk; // null on a locally paired tablet: it has no session, so nobody can ring it
+
+  void _openDesk() {
+    _callDesk?.dispose();
+    _callDesk = widget.localHome ? null : widget.makeCallDesk(widget.childId, _navigatorKey);
+    _callDesk?.attach();
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _openDesk();
+  }
+
+  // runApp() again with this same widget keeps this State: another child, or a tablet that changed how it is paired,
+  // gets a desk of its own.
+  @override
+  void didUpdateWidget(OliveLive old) {
+    super.didUpdateWidget(old);
+    if (old.childId != widget.childId || old.localHome != widget.localHome) _openDesk();
+  }
+
   @override
   void dispose() {
+    _callDesk?.dispose();
     _themeController.dispose();
     super.dispose();
   }
@@ -865,6 +896,7 @@ class _OliveLiveState extends State<OliveLive> {
             baseUrl: _dartDefineBaseUrl,
             childId: widget.childId,
             navigatorKey: _navigatorKey,
+            callDesk: _callDesk,
             localOnly: widget.localHome,
             localName: widget.localName,
             localAge: widget.localAge,
