@@ -1060,9 +1060,10 @@ export function registerRoutes(api, pool, storage = defaultMediaStorage, opts = 
 
       const now = new Date();
       const edges = await edgesFor(pool, c.principal.userId);
+      // An observer-only guardian reads and never writes (§17.3).
       const isLiveGuardian = edges.some((e) =>
         e.childId === c.childId && e.role === 'guardian' && !e.restricted &&
-        !e.closedAt && (!e.expiresAt || new Date(e.expiresAt) > now));
+        !e.observerOnly && !e.closedAt && (!e.expiresAt || new Date(e.expiresAt) > now));
       if (!isLiveGuardian) return { status: 403, body: { error: 'not_a_guardian_of_child' } };
 
       const pin = c.body?.pin;
@@ -1296,9 +1297,10 @@ export function registerRoutes(api, pool, storage = defaultMediaStorage, opts = 
 
       const now = new Date();
       const edges = await edgesFor(pool, c.principal.userId);
+      // An observer-only guardian reads and never writes (§17.3).
       const isLiveGuardian = edges.some((e) =>
         e.childId === c.childId && e.role === 'guardian' && !e.restricted &&
-        !e.closedAt && (!e.expiresAt || new Date(e.expiresAt) > now));
+        !e.observerOnly && !e.closedAt && (!e.expiresAt || new Date(e.expiresAt) > now));
       if (!isLiveGuardian) return { status: 403, body: { error: 'not_a_guardian_of_child' } };
 
       const result = await revokePairedDevice(
