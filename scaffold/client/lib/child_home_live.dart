@@ -75,7 +75,6 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'activity_overrides.dart';
-import 'api_client.dart';
 import 'auth_session.dart';
 import 'calendar_day_logic.dart' show DayPartLite, clockSkewMinutes, hhmmAt;
 import 'call_screen.dart';
