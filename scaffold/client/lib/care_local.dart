@@ -209,7 +209,7 @@ class CareMedication {
 class MedState {
   const MedState({this.slot, this.given = false, this.due = false, this.next, this.last});
 
-  /// The scheduled slot this state is about (latest one at or before now).
+  /// The scheduled slot this state is about (the latest one whose time has come, or comes within [careEarlyGrace]).
   final DateTime? slot;
 
   /// Already given for this slot (scheduled) or still inside the gap (as needed).
@@ -242,7 +242,8 @@ MedState medState(CareMedication m, DateTime now) {
     return MedState(last: last, next: next, given: next != null && now.isBefore(next));
   }
   final List<DateTime> all = _slotsAround(m, now);
-  final List<DateTime> past = all.where((DateTime s) => !s.isAfter(now)).toList();
+  // A slot is the one in hand from [careEarlyGrace] before its time: a dose logged then is for IT, not for the slot before.
+  final List<DateTime> past = all.where((DateTime s) => !s.subtract(careEarlyGrace).isAfter(now)).toList();
   final DateTime? slot = past.isEmpty ? null : past.last;
   CareDose? dose;
   if (slot != null) {
@@ -255,7 +256,7 @@ MedState medState(CareMedication m, DateTime now) {
   }
   DateTime? next;
   for (final DateTime s in all) {
-    if (s.isAfter(now)) {
+    if (s.isAfter(now) && !(dose != null && s == slot)) {
       next = s;
       break;
     }
@@ -264,7 +265,7 @@ MedState medState(CareMedication m, DateTime now) {
     slot: slot,
     given: dose != null,
     last: dose,
-    due: slot != null && dose == null && now.difference(slot) < careDueWindow,
+    due: slot != null && dose == null && !slot.isAfter(now) && now.difference(slot) < careDueWindow,
     next: next,
   );
 }

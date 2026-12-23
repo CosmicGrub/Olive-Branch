@@ -23,6 +23,7 @@ import 'calendar_day_logic.dart' show formatTimeOfDay;
 import 'care_local.dart';
 import 'family_structure_logic.dart' show FamilyPrincipal, canEditStructure;
 import 'guardian_local_scope.dart' show GuardianLocalController, GuardianLocalScope;
+import 'local_family.dart' show homeZoneLabel, kHomeZoneDevice;
 import 'hub_widgets.dart';
 import 'screen_share_ui.dart' show ShareScreenAction, ShareRedact;
 
@@ -378,7 +379,14 @@ class _CareHubState extends State<CareHubScreen> with _CareLoad<CareHubScreen> {
                 icon: Icons.schedule_outlined,
                 title: 'Her time, your time',
                 subtitle: 'Overlap window',
-                onTap: () => _go(OverlapScreen(childName: widget.childName)),
+                onTap: () {
+                  final String zone = GuardianLocalScope.maybeOf(context)?.family?.homeZone ?? kHomeZoneDevice;
+                  _go(OverlapScreen(
+                    childName: widget.childName,
+                    sameZone: zone == kHomeZoneDevice,
+                    herZoneLabel: homeZoneLabel(zone),
+                  ));
+                },
               ),
             ],
           ),
@@ -939,13 +947,23 @@ class _LocalExpensesState extends State<LocalExpensesScreen> with _CareLoad<Loca
     super.dispose();
   }
 
+  /// True while a proposal is being written down: a second tap would record the same expense twice.
+  bool _proposing = false;
+
   Future<void> _propose() async {
-    final CareResult<String> r = await widget.service.proposeExpense(
-      widget.principal,
-      _title.text,
-      _amount.text,
-      byName: widget.byName,
-    );
+    if (_proposing) return;
+    setState(() => _proposing = true);
+    final CareResult<String> r;
+    try {
+      r = await widget.service.proposeExpense(
+        widget.principal,
+        _title.text,
+        _amount.text,
+        byName: widget.byName,
+      );
+    } finally {
+      if (mounted) setState(() => _proposing = false);
+    }
     if (!mounted) return;
     if (r.ok) {
       _title.clear();
@@ -1098,7 +1116,7 @@ class _LocalExpensesState extends State<LocalExpensesScreen> with _CareLoad<Loca
                           key: const Key('proposeExpense'),
                           icon: const Icon(Icons.add),
                           label: const Text('Propose it'),
-                          onPressed: _propose,
+                          onPressed: _proposing ? null : _propose,
                         ),
                       ),
                       const SizedBox(height: 4),

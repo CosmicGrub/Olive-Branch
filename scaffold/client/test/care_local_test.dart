@@ -46,6 +46,25 @@ void main() {
   });
 
   group('medicines', () {
+    test('today\'s dose can be logged half an hour early after yesterday\'s was given, and only once', () async {
+      final Clock c = Clock(DateTime(2026, 11, 13, 8, 5));
+      final CareService s = svc(c);
+      final String id = (await s.addMedication(mom, sched('Vitamin D', <String>['08:00']))).value!;
+      expect((await s.logDose(mom, id)).ok, isTrue);
+      c.t = DateTime(2026, 11, 14, 7, 29);
+      expect((await s.logDose(mom, id)).reason, 'already_given', reason: 'before the early window it is still yesterday\'s');
+      c.t = DateTime(2026, 11, 14, 7, 40);
+      final CareMedication m = (await s.read(mom)).meds.single;
+      expect(medState(m, c.t).due, isFalse, reason: 'allowed early is not overdue');
+      expect(medState(m, c.t).next, DateTime(2026, 11, 14, 8));
+      expect((await s.logDose(mom, id)).ok, isTrue);
+      final MedState st = medState((await s.read(mom)).meds.single, c.t);
+      expect(st.given, isTrue);
+      expect(st.next, DateTime(2026, 11, 15, 8));
+      c.t = DateTime(2026, 11, 14, 8, 10);
+      expect((await s.logDose(mom, id)).reason, 'already_given');
+    });
+
     test('add, edit and retire; the dose log survives; a retired medicine takes no dose', () async {
       final Clock c = Clock(DateTime(2026, 11, 13, 9, 5));
       final CareService s = svc(c);
