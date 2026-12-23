@@ -375,6 +375,32 @@ void main() {
       expect((await t.runAsync(sam.inbox))!, isEmpty);
       c.dispose();
     });
+
+    testWidgets('a picture left open goes when its time is up, and one already past it never shows', (t) async {
+      view(t);
+      int at = now;
+      final ScreenShareService sam = (await t.runAsync(() async => ScreenShareService(
+          box: MemoryShareBoxRepository(),
+          identity: () async => ShareIdentity(device: dad.key, agreement: dad.agree, state: state),
+          transport: const NoShareTransport(), guardianDevice: true, nowMs: () => at)))!;
+      final AppLockController c = await lock(t);
+      final ReceivedShare r = ReceivedShare(
+          idHex: 'aa', fromKeyHex: 'bb', fromName: 'Mom', createdAtMs: now, expiresAtMs: now + 60000,
+          note: 'look at Thursday', namesHidden: false, png: _png());
+      Widget viewer() => MaterialApp(
+          home: AppLockScope(controller: c, child: ScreenShareViewer(key: UniqueKey(), service: sam, share: r)));
+      await t.pumpWidget(viewer());
+      await settle(t);
+      expect(find.byKey(const Key('viewerImage')), findsOneWidget);
+      at = now + 60000;
+      await t.pump(const Duration(minutes: 1));
+      expect(find.byKey(const Key('viewerImage')), findsNothing);
+      expect(find.text('look at Thursday'), findsNothing);
+      expect(find.byKey(const Key('viewerGone')), findsOneWidget);
+      await t.pumpWidget(viewer());
+      expect(find.byKey(const Key('viewerGone')), findsOneWidget);
+      c.dispose();
+    });
   });
 }
 
