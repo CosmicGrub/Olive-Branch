@@ -42,8 +42,8 @@ if [ -f "$FCM_DEFINES" ]; then FCM_ARGS=(--dart-define-from-file="$FCM_DEFINES")
 GUARDIAN_ARGS=(--dart-define=OLIVE_GUARDIAN_ID="${OLIVE_GUARDIAN_ID:-aaaaaaaa-0000-4000-8000-000000000002}")
 FIRSTRUN_ARGS=()
 if [ "${OLIVE_DEV_FIRST_RUN_PREVIEW:-}" = 1 ]; then
-  GUARDIAN_ARGS=()
   FIRSTRUN_ARGS=(--dart-define=OLIVE_DEV_GUARDIAN_FIRST_RUN=true)
+  GUARDIAN_ARGS=()
   echo "first-run preview: the guardian build opens the first run over an in-memory store"
 fi
 
