@@ -346,6 +346,24 @@ void main() {
   });
 
   group('My people: tap a face for Call, Message and "Change what I call them"', () {
+    testWidgets('a supervised visit is not a call: no Call button for someone with only visits', (WidgetTester t) async {
+      await big(t);
+      final FamilyService s = svc();
+      Future<void> add(Map<String, Object?> op) => s.addChange(guardian, actorName: 'Dad', yearsOld: 7, op: op, timing: Timing.now.toJson());
+      await add(<String, Object?>{'op': 'put_home', 'home': home('h1', "Mom's house")});
+      await add(<String, Object?>{'op': 'put_person', 'person': person('p1', 'Mom', 'guardian', 'h1', <String>['supervised_visit', 'message'])});
+      final FamilyChildSnapshot f = await s.childSnapshot(childP, childId: 'c1', yearsOld: 7);
+      await t.pumpWidget(app(kidHome(f, nicks: MemoryNicknameRepository())));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('childHomeMyPeople')));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('person_p1')));
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('personSheet')), findsOneWidget);
+      expect(find.byKey(const Key('personCall')), findsNothing);
+      expect(find.byKey(const Key('personMessage')), findsOneWidget);
+    });
+
     testWidgets('names are her words: the age default (Mommy, Daddy) until she renames, and her word wins', (WidgetTester t) async {
       await big(t);
       final MemoryNicknameRepository nicks = MemoryNicknameRepository();

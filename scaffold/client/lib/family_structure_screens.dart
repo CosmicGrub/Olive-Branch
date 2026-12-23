@@ -1052,7 +1052,8 @@ class _MyPeopleState extends State<MyPeopleScreen> {
       GrownupContact(id: p.id, guardianLabel: p.name, kind: _kindOf(p.name)), age: widget.age, nicknames: _nicks);
 
   Future<void> _openSheet(ChildPerson p) async {
-    final bool canCall = widget.onCall != null && (p.buttons.contains('call') || p.buttons.contains('visit'));
+    // A supervised visit is not a call she can place: 'visit' gets no button until visits have a place of their own.
+    final bool canCall = widget.onCall != null && p.buttons.contains('call');
     final bool canMsg = widget.onMessage != null && p.buttons.contains('chat');
     final bool canRename = widget.nicknames != null;
     if (!canCall && !canMsg && !canRename) return;
