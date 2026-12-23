@@ -193,6 +193,16 @@ void main() {
     });
   });
 
+  group('a hang-up after the ring opened the app', () {
+    test('reaches the bridge, which drops the waiting ring or tells Dart', () {
+      expect(receiver.contains('IncomingCallBridge.onCallCancelled(ref)'), isTrue);
+      final b = bridge.substring(bridge.indexOf('fun onCallCancelled('), bridge.indexOf('fun onActivityStopped('));
+      expect(RegExp(r'if \(pendingRing\?\.get\(K_REF\) == id\) \{\s*pendingRing = null').hasMatch(b), isTrue, reason: 'only the matching ring is dropped');
+      expect(b.contains('showOverLockScreen(it, false)'), isTrue, reason: 'the lock screen is given back');
+      expect(b.contains('if (attached) channel?.invokeMethod(E_CANCEL'), isTrue);
+    });
+  });
+
   group('the receiver reads only what a content-free push carries', () {
     test('only `kind` and `ref`', () {
       expect(kotlinConst(notifications, 'EXTRA_KIND'), 'kind');

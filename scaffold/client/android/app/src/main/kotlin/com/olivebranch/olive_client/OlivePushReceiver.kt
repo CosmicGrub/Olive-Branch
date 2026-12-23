@@ -17,7 +17,8 @@ import android.content.Intent
 // WHAT IT READS: the push's `kind` and `ref`, nothing else. A push is content-free by construction
 // (packages/transport/src/push.ts), and this file would not know what to do with a name if one were there.
 //   call_incoming   -> post the knock notification (unless the app is open, when Dart knocks itself)
-//   call_cancelled  -> take the notification away (the caller hung up) and remember it, for a ring that arrives late; silent, no sound, nothing shown
+//   call_cancelled  -> take the notification away (the caller hung up) and remember it, for a ring that arrives late;
+//                      a ring that already opened the app is withdrawn from the bridge too; silent, no sound, nothing shown
 //   anything else   -> not this receiver's business: message_ready's banner is drawn by the system from the
 //                      push itself on the `reminders` channel, and the plugin handles the rest
 //
@@ -31,7 +32,10 @@ class OlivePushReceiver : BroadcastReceiver() {
         if (!OliveNotifications.isSessionId(ref)) return
         try {
             // Remembered first: the ring it answers may still be on its way.
-            if (kind == KIND_CALL_CANCELLED) OliveNotifications.rememberCancelled(context, ref!!, System.currentTimeMillis())
+            if (kind == KIND_CALL_CANCELLED) {
+                OliveNotifications.rememberCancelled(context, ref!!, System.currentTimeMillis())
+                IncomingCallBridge.onCallCancelled(ref)
+            }
             when (kind) {
                 KIND_CALL_INCOMING ->
                     if (!OliveNotifications.appInForeground(context)) OliveNotifications.postRing(context, ref!!)
