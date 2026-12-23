@@ -25,7 +25,7 @@ import 'access_settings.dart';
 import 'compass_logic.dart';
 import 'family_structure_logic.dart' show FamilyPrincipal, Home, Person, canEditStructure;
 import 'family_structure_store.dart' show localFamilyService;
-import 'growing_care_logic.dart' show careSuiteKeys, growingSuiteKeys;
+import 'growing_care_logic.dart' show CareRefused, careSuiteKeys, growingSuiteKeys;
 import 'growing_care_store.dart';
 import 'local_services.dart';
 import 'local_store.dart';
@@ -168,7 +168,7 @@ class CompassResult {
 }
 
 class CompassService {
-  CompassService({required this.childId, required this.repo, required this.access, this.ports = const <String, SuitePort>{}});
+  CompassService({required this.childId, required this.repo, required this.access, this.ports = const <String, SuitePort>{}, this.live});
 
   factory CompassService.memory({
     String childId = 'demo-child', AccessRepository? access, Map<String, SuitePort> ports = const <String, SuitePort>{},
@@ -180,12 +180,17 @@ class CompassService {
   factory CompassService.local(LocalServices services, {String? childId, Map<String, SuitePort> ports = const <String, SuitePort>{}}) =>
       CompassService(
           childId: childId ?? services.childId, repo: LocalStoreCompassRepository(services.area('compass', ownerId: childId)),
-          access: LocalStoreAccessRepository(services.area('access', ownerId: childId)), ports: ports);
+          access: LocalStoreAccessRepository(services.area('access', ownerId: childId)), ports: ports,
+          live: sharedAccessFor(services, childId));
 
   final String childId;
   final CompassRepository repo;
   final AccessRepository access;
   final Map<String, SuitePort> ports;
+
+  /// The running app's own copy of these settings. It is read again after a profile changes them, so the change is felt
+  /// at once and a later switch under Accessibility does not write the old values back. Null = nothing is running on them.
+  final AccessController? live;
 
   bool _ok(FamilyPrincipal? p) => canEditStructure(p);
 
@@ -195,6 +200,8 @@ class CompassService {
       return const CompassResult.ok();
     } on CompassRefused catch (e) {
       return CompassResult.no(e.reason);
+    } on CareRefused catch (e) {
+      return CompassResult.no(e.reason); // the Growing and Care switches say why in their own words
     } on LocalStoreFull {
       return const CompassResult.no('full');
     } on LocalStoreException {
@@ -254,7 +261,10 @@ class CompassService {
     if (def == null) return const CompassResult.no('unknown_profile');
     return _run(() async {
       final CompassDoc d = await repo.load();
-      if (on) await access.save(applyProfileTo(await access.load(), def));
+      if (on) {
+        await access.save(applyProfileTo(await access.load(), def));
+        await live?.load();
+      }
       final Set<String> next = <String>{...d.profiles};
       on ? next.add(id) : next.remove(id);
       await repo.save(d.copyWith(profiles: next));

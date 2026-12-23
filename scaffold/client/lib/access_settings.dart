@@ -268,6 +268,11 @@ class AccessController extends ChangeNotifier {
   }
 }
 
+/// [sharedAccess] when it is the controller for this device's own child, else null (another child's settings must not
+/// touch it).
+AccessController? sharedAccessFor(LocalServices services, String? childId) =>
+    identical(services, LocalServices.current) && (childId == null || childId == services.childId) ? sharedAccess : null;
+
 /// The one controller for the process, like sharedColourStore: the child's shell
 /// reads it, the guardian's screen writes it, and they agree by construction.
 final AccessController sharedAccess = AccessController();
