@@ -627,14 +627,15 @@ export function registerRoutes(api, pool, storage = defaultMediaStorage, opts = 
       }
       if (!c.principal.userId) return { status: 400, body: { error: 'no_user_identity' } };
 
-      // The first lock: does this caller actually hold a LIVE, unrestricted
-      // guardian edge to this exact child? edgesFor() returns every edge —
+      // The first lock: does this caller actually hold a LIVE, unrestricted,
+      // non-observer guardian edge to this exact child? (An observer may look,
+      // never write (§17.3), so she may not mint a guardian who can.) edgesFor() returns every edge —
       // closed, expired, restricted included, per its own doc comment — so
       // every one of those is checked explicitly, not assumed away.
       const now = new Date();
       const edges = await edgesFor(pool, c.principal.userId);
       const isLiveGuardian = edges.some((e) =>
-        e.childId === c.childId && e.role === 'guardian' && !e.restricted &&
+        e.childId === c.childId && e.role === 'guardian' && !e.restricted && !e.observerOnly &&
         !e.closedAt && (!e.expiresAt || new Date(e.expiresAt) > now));
       if (!isLiveGuardian) return { status: 403, body: { error: 'not_a_guardian_of_child' } };
 

@@ -5648,7 +5648,8 @@ export async function confirmGuardianInvite(
 
     const inviter = await q(
       `SELECT 1 FROM effective_guardianship
-        WHERE child_id = $1 AND user_id = $2 AND role = 'guardian' AND restricted = false`,
+        WHERE child_id = $1 AND user_id = $2 AND role = 'guardian' AND restricted = false
+          AND observer_only = false`,
       [row.child_id, inviterId]);
     if (!inviter.length) return { ok: false, reason: 'inviter_not_guardian' };
     const claimant = await q(

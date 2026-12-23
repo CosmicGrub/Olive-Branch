@@ -261,6 +261,14 @@ const email = (p) => `${p}.${RUN}${String.fromCharCode(64)}example.test`;
     `UPDATE guardianship SET role = 'sitter' WHERE child_id=$1 AND user_id=$2`, [o.childId, o.userId]));
   check('C inviter', 'inviter no longer a guardian (now a sitter) -> 403, nothing created', R403(demoted), true);
 
+  const observer = await confirmAfter((o) => admin.query(
+    `UPDATE guardianship SET observer_only = true WHERE child_id=$1 AND user_id=$2`, [o.childId, o.userId]));
+  check('C inviter', 'inviter now observer-only (§17.3) -> 403, nothing created', R403(observer), true);
+  const observerMints = await POST(`/v1/children/${observer.owner.childId}/guardianships`, observer.owner.token,
+    { role: 'guardian', label: 'me again', invitedEmail: email('alt'), pin: PIN });
+  check('C inviter', 'and an observer-only guardian cannot create an invite either',
+    `${observerMints.status}/${observerMints.body.error}`, '403/not_a_guardian_of_child');
+
   const gone = await confirmAfter((o) => admin.query(
     `DELETE FROM guardianship WHERE child_id=$1 AND user_id=$2`, [o.childId, o.userId]));
   check('C inviter', 'inviter edge gone entirely -> 403, nothing created', R403(gone), true);
