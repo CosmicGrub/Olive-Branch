@@ -85,14 +85,14 @@ class _PlayWindowGateState extends State<PlayWindowGate> with WidgetsBindingObse
   Widget build(BuildContext context) {
     final info = _info;
     final Widget body;
-    if (info == null || info.state == 'open') {
-      body = KeyedSubtree(key: const ValueKey('gateOpen'), child: widget.child);
-    } else if (info.state == 'resting') {
+    if (info != null && info.state == 'resting') {
       body = KeyedSubtree(key: const ValueKey('gateResting'), child: _Goodnight(line: goodnightCardLine(info)));
     } else {
-      body = KeyedSubtree(key: const ValueKey('gateWinding'), child: Stack(children: [
+      // One place in the tree for open and winding down, so the games list keeps its state when the line appears.
+      final winding = info != null && info.state != 'open';
+      body = KeyedSubtree(key: const ValueKey('gateGames'), child: Stack(fit: StackFit.passthrough, children: [
         widget.child,
-        Positioned(left: 12, right: 12, bottom: 12, child: SafeArea(child: Material(
+        if (winding) Positioned(left: 12, right: 12, bottom: 12, child: SafeArea(child: Material(
           key: const Key('windDownBanner'),
           elevation: 3, borderRadius: BorderRadius.circular(16),
           color: Theme.of(context).colorScheme.secondaryContainer,

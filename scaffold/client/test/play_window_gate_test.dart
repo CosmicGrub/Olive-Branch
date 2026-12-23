@@ -4,8 +4,30 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:olive_client/colour_day_logic.dart';
+import 'package:olive_client/daily_time_store.dart';
 import 'package:olive_client/her_colour_store.dart';
+import 'package:olive_client/home_plan_store.dart';
 import 'package:olive_client/play_window_gate.dart';
+import 'package:olive_client/play_window_screen.dart';
+import 'package:olive_client/ui/olive_ui.dart';
+
+class _Counts extends StatefulWidget {
+  const _Counts(this.onOpen);
+  final VoidCallback onOpen;
+  @override
+  State<_Counts> createState() => _CountsState();
+}
+
+class _CountsState extends State<_Counts> {
+  @override
+  void initState() {
+    super.initState();
+    widget.onOpen();
+  }
+
+  @override
+  Widget build(BuildContext context) => const Scaffold(body: Text('the games'));
+}
 
 void main() {
   const w = PlayWindow(opensMin: 930, restsMin: 1140, windDownMin: 30); // opens 3:30 PM, rests 7:00 PM
@@ -31,6 +53,28 @@ void main() {
     expect(find.text('the games'), findsOneWidget, reason: 'the games stay: it is one more, then goodnight');
     final line = playWindowLine('winding_down')!;
     expect(line, isNot(matches(bad)));
+  });
+
+  testWidgets('the games list keeps its place when the line appears: it is not opened a second time', (t) async {
+    now = DateTime(2026, 11, 9, 18, 50);
+    var opened = 0;
+    await t.pumpWidget(app(PlayWindowGate(store: store(), child: _Counts(() => opened++))));
+    await t.pumpAndSettle();
+    await minutes(t, 12);
+    expect(find.byKey(const Key('windDownBanner')), findsOneWidget);
+    expect(opened, 1);
+  });
+
+  testWidgets('the grown-up screen\'s "right now" follows the clock', (t) async {
+    now = DateTime(2026, 11, 9, 18, 50);
+    await t.binding.setSurfaceSize(const Size(500, 2600));
+    addTearDown(() => t.binding.setSurfaceSize(null));
+    await t.pumpWidget(app(PlayWindowScreen(childName: 'Ivy', store: store(), plan: MemoryHomePlanRepository(), usage: MemoryDayUseRepository())));
+    await t.pumpAndSettle();
+    final before = t.widget<OliveNotice>(find.byKey(const Key('windLive'))).title;
+    await minutes(t, 60);
+    expect(t.widget<OliveNotice>(find.byKey(const Key('windLive'))).title, isNot(before));
+    await t.pumpWidget(const SizedBox());
   });
 
   testWidgets('then the rest time puts the games to sleep, calm and with no number', (t) async {
