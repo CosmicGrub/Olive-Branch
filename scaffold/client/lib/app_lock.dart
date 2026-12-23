@@ -356,6 +356,16 @@ class _AppLockGuardState extends State<AppLockGuard> {
     unawaited(widget.controller.start());
   }
 
+  /// The app's root is replaced with a new controller after a reconnect or a sign-out, and this State is kept: the new
+  /// controller has to be started too, or it never locks.
+  @override
+  void didUpdateWidget(AppLockGuard old) {
+    super.didUpdateWidget(old);
+    if (identical(old.controller, widget.controller)) return;
+    old.controller.stop();
+    unawaited(widget.controller.start());
+  }
+
   @override
   void dispose() {
     widget.controller.stop();

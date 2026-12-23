@@ -334,4 +334,24 @@ void main() {
       c.dispose();
     });
   });
+
+  testWidgets('a root replaced with a new controller (sign-out, reconnect) starts the new one: it locks when she leaves', (tester) async {
+    final AppLockController first = await _controller(tester);
+    await tester.pumpWidget(_host(first));
+    await tester.pumpAndSettle();
+    await _type(tester, '4829');
+    expect(find.byKey(const Key('inside')), findsOneWidget);
+
+    final AppLockController second = await _controller(tester);
+    await tester.pumpWidget(_host(second));
+    await tester.pumpAndSettle();
+    expect(second.locked, isTrue, reason: 'started, like the first one was');
+    expect(find.byKey(const Key('appLockScreen')), findsOneWidget);
+    await _type(tester, '4829');
+    expect(second.locked, isFalse);
+
+    await tester.pumpWidget(const SizedBox());
+    first.dispose();
+    second.dispose();
+  });
 }
