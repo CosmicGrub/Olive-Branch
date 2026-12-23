@@ -96,6 +96,14 @@ void main() {
       expect((await svc.load(guardian)).answers.who, <String>{'twoHomes'});
     });
 
+    test('words are counted the way the text field counts them: an emoji is one, and none is cut in half', () {
+      final String owls = '\u{1F989}' * 280;
+      expect(cleanCompassWords(owls), owls);
+      expect(cleanCompassWords('$owls\u{1F989}'), owls);
+      final String family = '\u{1F469}\u200D\u{1F467}' * 281;
+      expect(cleanCompassWords(family), '\u{1F469}\u200D\u{1F467}' * 280);
+    });
+
     test('the largest legal document fits the catalogue ceiling by a wide margin', () {
       final int bytes = utf8.encode(jsonEncode(CompassDoc(answers: all(), profiles: <String>{profileAway, profileDeaf}).toJson())).length;
       expect(bytes, lessThan(localDataEntry('compass').maxBytes ~/ 8));
@@ -262,6 +270,21 @@ void main() {
       expect(rows.length, 5);
     });
 
+    test('no room for the Growing or Care switches is an answer, not an exception', () async {
+      final LocalNamespace tiny = LocalStore(backend: MemoryStoreBackend(), cipher: AesGcmStoreCipher(AesGcmStoreCipher.newKey()))
+          .open(const NamespaceSpec(name: 'child.ivy.growing', encrypted: true, maxBytes: 10));
+      final GrowingCareStores mem = GrowingCareStores.memory();
+      final GrowingCareStores full = GrowingCareStores(
+          capsules: mem.capsules, firsts: mem.firsts, marks: mem.marks,
+          switches: LocalItemRepository<SuiteSwitches>(tiny, switchKind), memories: mem.memories, sections: mem.sections,
+          contacts: mem.contacts, hospital: mem.hospital, preps: mem.preps, stories: mem.stories, grownUpMemories: mem.grownUpMemories);
+      final CompassService svc = CompassService.memory(childId: 'ivy', ports: suitePortsFor(
+          rhythmVoice: RhythmVoiceService.memory(childId: 'ivy'), village: freshVillage(), growingCare: full, principal: guardian));
+      final CompassResult r = await svc.setSuite(guardian, 'care', false);
+      expect(r.ok, isFalse);
+      expect(r.reason, 'full');
+    });
+
     test('a suite switch that cannot be saved is reported, not hidden', () async {
       final FamilyPrincipal wrong = ivy; // a port built for a child principal is refused by the suite itself
       final Map<String, SuitePort> ports = suitePortsFor(
@@ -342,6 +365,18 @@ void main() {
       expect((await svc.load(guardian)).answers, all());
       expect((await su.rhythm.loadVoice(guardian)).personalSymbols, <String>['sym-owl']);
       expect((await su.village.loadForGuardian(guardian)).stories, isEmpty);
+    });
+
+    test('a profile reaches the running app at once, not at the next start', () async {
+      LocalServices.resetForTest();
+      addTearDown(LocalServices.resetForTest);
+      await sharedAccess.load();
+      expect(sharedAccess.value.visualAlerts, isFalse);
+      final CompassService svc = CompassService.local(LocalServices.current);
+      await svc.setProfile(guardian, profileDeaf, true);
+      expect(sharedAccess.value.visualAlerts, isTrue);
+      await sharedAccess.update((AccessSettings s) => s.copyWith(reduceMotion: true));
+      expect((await svc.access.load()).visualAlerts, isTrue, reason: 'another switch does not put the old values back');
     });
 
     test('through the real store the visible-alerts flag reaches her readable settings', () async {

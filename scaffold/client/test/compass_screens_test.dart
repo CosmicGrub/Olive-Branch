@@ -2,6 +2,8 @@
 // suggestions, the suites shelf and the two profiles. Nothing is switched on
 // without a guardian's tap, "not sure" and "not now" remember nothing, the shelf
 // shows on/off and never use, and a child principal is refused at every screen.
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:olive_client/access_settings.dart';
@@ -155,6 +157,20 @@ void main() {
       expect(find.byKey(const Key('builderHint')), findsOneWidget);
       expect(find.textContaining('She sleeps in more than one home'), findsWidgets);
       expect(t.widget<FilterChip>(find.byKey(const Key('opt_twoHomes'))).selected, isFalse, reason: 'the guardian always chooses');
+    });
+
+    testWidgets('nothing can be saved until the kept answers are read, so neither step is wiped', (WidgetTester t) async {
+      await big(t);
+      final Completer<List<String>> slow = Completer<List<String>>();
+      final _Rig r = _Rig();
+      await t.pumpWidget(app(CompassQuestionScreen(
+          step: CompassStep.who, childName: 'Ivy', service: r.service(), principal: guardian, hints: () => slow.future)));
+      await t.pump();
+      expect(t.widget<FilledButton>(find.byKey(const Key('compassSave'))).onPressed, isNull);
+      expect(t.widget<TextButton>(find.byKey(const Key('compassNotSure'))).onPressed, isNull);
+      slow.complete(const <String>[]);
+      await t.pumpAndSettle();
+      expect(t.widget<FilledButton>(find.byKey(const Key('compassSave'))).onPressed, isNotNull);
     });
 
     testWidgets('a builder that cannot be read just shows no hint', (WidgetTester t) async {
