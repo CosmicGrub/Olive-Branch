@@ -601,7 +601,10 @@ const chain = await seedFamily();
   check('G v2 bundle', 'exchange running-late log is included', b?.exchangeRunningLate.map(a => a.eta_minutes).join(','), '15');
   check('G v2 bundle', 'doses are included with the medication named',
     JSON.stringify(b?.doses.map(d => [d.medication_name, d.slot, d.by_user_id])), JSON.stringify([['Methylphenidate', 'morning', MOM]]));
-  check('G v2 bundle', 'care notes are included', b?.careNotes.length, 1);
+  check('G v2 bundle', 'care notes are left out: a note is not evidence', JSON.stringify(b).includes('slept well') || 'careNotes' in b, false);
+  const olderBundle = { ...b, careNotes: [{ note: 'slept well' }] };
+  check('G v2 bundle', 'a bundle exported earlier, with care notes, still verifies',
+    verifyCertifiedBundle(olderBundle, bundleHashOf(olderBundle)).ok, true);
   check('G v2 bundle', 'the legacy top-level fields still equal the bundle (existing clients keep working)',
     JSON.stringify(r.chain) === JSON.stringify(b?.chain) && r.attestation === b?.attestation, true);
 

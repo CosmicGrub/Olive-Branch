@@ -27,12 +27,11 @@
 // next interval; it never takes the server down. A sweep that reports step errors (it keeps
 // going past a failed step on purpose) counts as a failure here too, so /readyz shows
 // `degraded` instead of a worker that looks fine while it delivers nothing.
-import { runDeliverSweep, withJobLock, deliverTickMsFromEnv } from '../tools/scheduler.mjs';
+import { runDeliverPass, runDeliverSweep, deliverTickMsFromEnv } from '../tools/scheduler.mjs';
 import { notifyDevices } from '../packages/transport/src/notify.mjs';
 import { deliveryBacklog } from '../packages/db/src/pool.mjs';
 import { errorLine } from './safe_log.mjs';
 
-export const DELIVERY_LOCK_NAME = 'deliver';
 // A burst of POSTs (a batch of 30 messages) should cost one extra tick, not 30.
 const KICK_DEBOUNCE_MS = 400;
 
@@ -76,7 +75,7 @@ export function createDeliveryTick({
     running = (async () => {
       state.ticks++;
       try {
-        const out = await withJobLock(pool, DELIVERY_LOCK_NAME, () => sweep(pool, { notify }));
+        const out = await runDeliverPass(pool, { notify }, sweep);
         if (!out.locked) return { locked: true };
         const r = out.result;
         if (r.errors?.length) {

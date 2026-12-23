@@ -325,6 +325,48 @@ let NANA;
   await call('POST', `/v1/guardian-invites/${si}/confirm`, A.tok, { pin: '4821' });
   const sEdge = await admin.query(`SELECT role FROM guardianship WHERE child_id = $1 AND user_id = $2`, [CHILD_A, sitterBoot.body.userId]);
   check('C invite', 'a sitter invite yields a SITTER edge, not a guardian one', sEdge.rows[0]?.role, 'sitter');
+  const sitterDays = async () => (await admin.query(
+    `SELECT round(extract(epoch FROM expires_at - now()) / 86400)::int AS d FROM guardianship WHERE child_id = $1 AND user_id = $2`,
+    [CHILD_A, sitterBoot.body.userId])).rows[0].d;
+  check('C sitter', 'a sitter\'s access ends by itself', await sitterDays(), 14);
+  check('C sitter', 'a guardian\'s does not', (await admin.query(
+    `SELECT expires_at FROM guardianship WHERE child_id = $1 AND user_id = $2`, [CHILD_A, NANA.userId])).rows[0].expires_at, null);
+  const reinvite = async () => {
+    const id = (await call('POST', `/v1/children/${CHILD_A}/guardianships`, A.tok, inviteBody(sitterEmail, { role: 'sitter', label: 'Sam' }))).body.invite.id;
+    await call('POST', `/v1/guardian-invites/${id}/accept`, null);
+    const claim = await call('POST', `/v1/guardian-invites/${id}/claim`, sitterBoot.body.token);
+    const confirm = await call('POST', `/v1/guardian-invites/${id}/confirm`, A.tok, { pin: '4821' });
+    return `${claim.status} ${confirm.status}`;
+  };
+  const setSitter = (what) => admin.query(`UPDATE guardianship SET ${what} WHERE child_id = $1 AND user_id = $2`, [CHILD_A, sitterBoot.body.userId]);
+  const sitterSees = async () => (await call('GET', '/v1/me/children', sitterBoot.body.token)).body.children.length;
+  check('C sitter', 'inviting someone who still has access changes nothing', await reinvite(), '409 409');
+  await setSitter(`expires_at = now() - interval '1 minute'`);
+  check('C sitter', 'after the end date the sitter sees no child', await sitterSees(), 0);
+  await setSitter('restricted = true');
+  check('C sitter', 'a protective order is not undone by a new invite', await reinvite(), '409 409');
+  await setSitter('restricted = false');
+  check('C sitter', 'a sitter whose time ran out can be invited back, again for 14 days', `${await reinvite()}|${await sitterDays()}|${await sitterSees()}`, '200 200|14|1');
+
+  // An observer-only guardian may look, never hand out access.
+  await admin.query(`UPDATE guardianship SET observer_only = true WHERE child_id = $1 AND user_id = $2`, [CHILD_A, A.userId]);
+  const obs = (await call('POST', `/v1/children/${CHILD_A}/guardianships`, A.tok, inviteBody(emailFor('obs'))));
+  check('C observer', 'an observer cannot invite', `${obs.status} ${obs.body?.error}`, '403 not_a_guardian_of_child');
+  check('C observer', 'an observer cannot mint a pairing code for the child\'s device',
+    (await call('POST', `/v1/children/${CHILD_A}/device-pairing-codes`, A.tok, { pin: '4821' })).status, 403);
+  check('C observer', 'an observer cannot revoke the child\'s device',
+    (await call('POST', `/v1/children/${CHILD_A}/paired-devices/${randomUUID()}/revoke`, A.tok)).status, 403);
+  await admin.query(`UPDATE guardianship SET observer_only = false WHERE child_id = $1 AND user_id = $2`, [CHILD_A, A.userId]);
+  const oi = (await call('POST', `/v1/children/${CHILD_A}/guardianships`, A.tok, inviteBody(emailFor('obs2')))).body.invite.id;
+  await call('POST', `/v1/guardian-invites/${oi}/accept`, null);
+  const oBoot = await call('POST', `/v1/guardian-invites/${oi}/bootstrap`, null, { displayName: 'Later' });
+  track(oBoot.body.userId);
+  await admin.query(`UPDATE guardianship SET observer_only = true WHERE child_id = $1 AND user_id = $2`, [CHILD_A, A.userId]);
+  const oc = await call('POST', `/v1/guardian-invites/${oi}/confirm`, A.tok, { pin: '4821' });
+  check('C observer', 'someone made an observer after inviting cannot confirm', `${oc.status} ${oc.body?.error}`, '403 inviter_not_guardian');
+  await admin.query(`UPDATE guardianship SET observer_only = false WHERE child_id = $1 AND user_id = $2`, [CHILD_A, A.userId]);
+  await call('POST', `/v1/guardian-invites/${oi}/decline`, A.tok);
+
   check('C invite', 'a sitter cannot invite (not a guardian of the child)',
     (await call('POST', `/v1/children/${CHILD_A}/guardianships`, sitterBoot.body.token, inviteBody(emailFor('z')))).status, 403);
   check('C invite', 'a sitter cannot list the inviter\'s invites', (await call('GET', `/v1/children/${CHILD_A}/guardian-invites`, sitterBoot.body.token)).status, 403);

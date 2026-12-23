@@ -163,6 +163,30 @@ check('E host', 'garbage -> default', hostIntervalFromEnv({ DELIVERY_TICK_MS: 'f
   check('E host', 'when another worker holds the lock this host skips without running the sweep', JSON.stringify(await t3.runOnce()), JSON.stringify({ locked: true }));
 }
 
+// ---- E2 · pushes go out after the lock is released, a few at a time ---
+{
+  const log = [];
+  const rows = Array.from({ length: 20 }, (_, i) => ({ id: `i${i}`, child_id: `c${i}` }));
+  const query = async (sql) => {
+    if (/pg_try_advisory_lock/.test(sql)) { log.push('lock'); return { rows: [{ locked: true }] }; }
+    if (/pg_advisory_unlock/.test(sql)) { log.push('unlock'); return { rows: [] }; }
+    if (/claim_due_intents/.test(sql)) return { rows };
+    return { rows: [] };
+  };
+  const pool = { query, connect: async () => ({ query, release() {}, on() {}, removeListener() {} }) };
+  let now = 0, peak = 0;
+  const { runDeliverPass } = await import('../../tools/scheduler.mjs');
+  const { result: r } = await runDeliverPass(pool, { env: {}, notify: async (_p, t) => {
+    log.push('push'); peak = Math.max(peak, ++now);
+    await new Promise((f) => setTimeout(f, 5)); now--;
+    if (t.childId === 'c3') throw new Error('boom');
+    return [{ ok: true }];
+  } });
+  check('E2 pushes', 'the lock is given back before the first push', log.indexOf('unlock') < log.indexOf('push') && log.indexOf('unlock') > 0, 'true');
+  check('E2 pushes', 'every child is pushed once and one failure is isolated', `${r.delivered}/${r.pushed}/${r.pushFailed}`, '20/19/1');
+  check('E2 pushes', 'children do not wait in line, and the fan-out is bounded', peak, 8);
+}
+
 // ---- F · shutdown waits for a stopper's promise (the in-flight delivery pass) ---
 {
   const order = [];
