@@ -5356,7 +5356,7 @@ export type RecoverError =
  * POST /v1/auth/recover's real work -- no session (the whole point is that the
  * person has none). ONE transaction decides everything:
  *
- *   1. The code is looked up by its SHA-256 and locked FOR UPDATE, so two
+ *   1. The account, then the code (by its SHA-256), are locked FOR UPDATE, so two
  *      racing redemptions cannot both pass. An unknown, expired, already
  *      redeemed, burned/revoked code and a code whose account is gone or
  *      deactivated are ONE outcome (invalid_recovery): a caller without a live
@@ -5401,9 +5401,6 @@ export async function recoverAccount(
         new Date(code.expires_at) <= input.now) {
       return { ok: false, reason: 'invalid_recovery' } as const;
     }
-    const user = await q(
-      `SELECT id FROM app_user WHERE id = $1 AND deactivated_at IS NULL FOR UPDATE`, [peek]);
-    if (!user.length) return { ok: false, reason: 'invalid_recovery' } as const;
 
     const attempt = await attemptPinInTx(q, peek, input.pin);
     if (!attempt.hasCredential) return { ok: false, reason: 'pin_not_set' } as const;
@@ -5470,6 +5467,11 @@ async function insertDefaultDayParts(q: Query, childId: string): Promise<void> {
        VALUES ($1, $2, $3::time, $4::time, '{0,1,2,3,4,5,6}', $5, daterange('2000-01-01', NULL))`,
       [childId, p.kind, p.startsLocal, p.endsLocal, p.reachable]);
   }
+    // app_user first, then the code: the order issueRecoveryCode() locks them in. The other
+    // way round, issuing a replacement during a redemption deadlocks.
+    const user = await q(
+      `SELECT id FROM app_user WHERE id = $1 AND deactivated_at IS NULL FOR UPDATE`, [peek]);
+    if (!user.length) return { ok: false, reason: 'invalid_recovery' } as const;
 }
 
 export interface OwnChild {

@@ -59,6 +59,22 @@ const hex = (n) => randomBytes(n).toString('hex');
   check('A miss budget', 'the window rolling over re-opens it', b.check().blocked, false);
   check('A miss budget', 'and clears the count (a full new budget)', (b.hit(), b.hit(), b.check().blocked), false);
 
+  // reserve-then-refund: the count moves BEFORE the lookup is awaited
+  t = 200_000;
+  const r1 = new MissBudget({ limit: 20, windowMs: 60_000, now: () => t });
+  let admitted = 0;
+  await Promise.all(Array.from({ length: 200 }, async () => {
+    if (r1.check().blocked) return;
+    r1.hit(); admitted++;
+    await new Promise((r) => setImmediate(r));
+  }));
+  check('A miss budget', '200 concurrent guesses against a budget of 20 admit 20', admitted, 20);
+  const r2 = new MissBudget({ limit: 1, windowMs: 60_000, now: () => t });
+  const undo = r2.hit(); undo(); undo();
+  check('A miss budget', 'a refunded success costs nothing, and refunds once', `${r2.check().blocked}/${r2.misses}`, 'false/0');
+  const late = r2.hit(); t += 60_001; r2.hit(); late();
+  check('A miss budget', 'a refund from the last window does not discount this one', r2.check().blocked, true);
+
   const dflt = createPairingMissBudget({ env: {} });
   check('A miss budget', 'default is 20 misses/min', dflt.limit, 20);
   check('A miss budget', 'env override applies', createPairingMissBudget({ env: { PAIRING_MISS_BUDGET_PER_MIN: '5' } }).limit, 5);

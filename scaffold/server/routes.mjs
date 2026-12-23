@@ -876,10 +876,13 @@ export function registerRoutes(api, pool, storage = defaultMediaStorage, opts = 
       if (budget.blocked) {
         return { status: 429, body: { error: 'recovery_rate_limited', retryAfterSec: budget.retryAfterSec } };
       }
-      const r = await recoverAccount(pool, { token, pin: b.pin, deviceLabel, now: new Date() });
+      const refund = recoveryMissBudget.hit();
+      let r;
+      try { r = await recoverAccount(pool, { token, pin: b.pin, deviceLabel, now: new Date() }); }
+      catch (e) { refund(); throw e; }
+      // Only a guess that matched no live code spends the global budget; a wrong PIN has its own counters.
+      if (r.ok || r.reason !== 'invalid_recovery') refund();
       if (!r.ok) {
-        // Only a guess that matched no live code spends the global budget; a wrong PIN has its own counters.
-        if (r.reason === 'invalid_recovery') recoveryMissBudget.hit();
         const status = r.reason === 'recovery_locked' ? 423 : 403;
         return { status, body: { error: r.reason } };
       }
@@ -1145,10 +1148,11 @@ export function registerRoutes(api, pool, storage = defaultMediaStorage, opts = 
       if (budget.blocked) {
         return { status: 429, body: { error: 'pairing_rate_limited', retryAfterSec: budget.retryAfterSec } };
       }
-      const result = await redeemDevicePairingCode(pool, code, role, new Date());
-      if (!result.ok && (result.reason === 'not_found' || result.reason === 'role_mismatch')) {
-        pairingMissBudget.hit();
-      }
+      const refund = pairingMissBudget.hit();
+      let result;
+      try { result = await redeemDevicePairingCode(pool, code, role, new Date()); }
+      catch (e) { refund(); throw e; }
+      if (result.ok || (result.reason !== 'not_found' && result.reason !== 'role_mismatch')) refund();
       if (!result.ok) {
         const status = result.reason === 'not_found' ? 404
           : result.reason === 'expired' ? 410
