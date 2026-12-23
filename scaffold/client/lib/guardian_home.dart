@@ -52,6 +52,7 @@ import 'expenses_screen.dart';
 import 'form_factors.dart' as ff;
 import 'guardian_local_scope.dart';
 import 'guardian_more.dart';
+import 'local_services.dart';
 import 'guardian_state_line.dart';
 import 'handover_notes.dart';
 import 'local_services.dart' show LocalServices;
@@ -504,10 +505,11 @@ List<_TileSpec> _kGuardianTiles({
         childAge: childAge ?? GuardianLocalScope.maybeOf(context)?.family?.age ?? 9,
         childAgeKnown: (childAge ?? GuardianLocalScope.maybeOf(context)?.family?.age) != null,
         baseUrl: baseUrl, guardianId: guardianId,
-        // GuardianMoreScreen.childId is non-nullable. With no live child it is
-        // the child this device keeps its notes for: the same one this
-        // screen's own tiles and the child's side of the preview use, so a
-        // medicine written here is there in More too.
+        // GuardianMoreScreen.childId is non-nullable (it also keys the
+        // family-agreement fetch, which needs SOME concrete child even
+        // pre-live-session). With no connected child it is the child this
+        // DEVICE is showing: the one the tiles on this screen already use,
+        // so what is written in More is the same as what is written here.
         childId: childId ?? LocalServices.current.childId,
         availabilityHttpClient: availabilityHttpClient)))),
 ];

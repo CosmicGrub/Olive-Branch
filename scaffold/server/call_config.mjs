@@ -38,8 +38,8 @@ export function resolveCallConfig(env = process.env) {
   let secret = null, appId = null, serverURL = null;
   if (env.JITSI_APP_SECRET) {
     try {
-      // Hex is a strength check only. Prosody reads JWT_APP_SECRET as a plain string and uses
-      // those bytes as the HMAC key, so the signing key is the text itself, never its decoding.
+      // Validation only. Prosody gets JWT_APP_SECRET as plain text and uses the characters themselves as
+      // the HMAC key, so signing with the decoded hex bytes makes the call server refuse every token.
       parseHexSecret(env.JITSI_APP_SECRET, 'JITSI_APP_SECRET');
       secret = env.JITSI_APP_SECRET;
       if (!relaxed && looksLikePlaceholder(env.JITSI_APP_SECRET)) {

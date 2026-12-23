@@ -33,18 +33,6 @@ void main() {
       expect(calls, 1);
     });
 
-    testWidgets('accessibility for this device opens in place and comes back, with nothing pushed over the lock', (t) async {
-      await t.pumpWidget(wrap(GuardianEscalationScreen(escalatedUntil: null, onExitKiosk: () {})));
-      await t.ensureVisible(find.byKey(const Key('escalationAccess')));
-      await t.tap(find.byKey(const Key('escalationAccess')));
-      await t.pumpAndSettle();
-      expect(find.byType(AccessScreen), findsOneWidget);
-      expect(Navigator.of(t.element(find.byType(AccessScreen))).canPop(), isFalse);
-      await t.tap(find.byKey(const Key('accessBack')));
-      await t.pumpAndSettle();
-      expect(find.byKey(const Key('exitKioskButton')), findsOneWidget);
-    });
-
     testWidgets('handles a null expiry without crashing — the type only allows it '
         'because it is threaded through, canRender already requires a live one', (t) async {
       await t.pumpWidget(wrap(GuardianEscalationScreen(
@@ -63,6 +51,22 @@ void main() {
       )));
       expect(t.takeException(), isNull);
       expect(find.byKey(const Key('exitKioskButton')), findsOneWidget);
+    });
+
+    testWidgets('accessibility for this device opens from here, and closes when guardian mode lapses', (t) async {
+      await t.pumpWidget(wrap(GuardianEscalationScreen(
+        escalatedUntil: DateTime.now().add(const Duration(minutes: 15)),
+        onExitKiosk: () {},
+        childName: 'Wren',
+      )));
+      await t.ensureVisible(find.byKey(const Key('escalationAccess')));
+      await t.tap(find.byKey(const Key('escalationAccess')));
+      await t.pumpAndSettle();
+      expect(find.byType(AccessScreen), findsOneWidget);
+      expect(t.widget<AccessScreen>(find.byType(AccessScreen)).childName, 'Wren');
+      await t.pump(const Duration(minutes: 16));
+      await t.pumpAndSettle();
+      expect(find.byType(AccessScreen), findsNothing);
     });
 
     group('responsive audit — Fold5, phone, and tablet/desktop widths', () {

@@ -1,11 +1,19 @@
-// UNVERIFIED on a real device and against Google: covered by flutter test only (MASTERFILE 7.20).
-// OLIVE BRANCH — push and calls for a CONNECTED child device, owned above her home. MASTERFILE §11, §5.20, §7.18.
+// OLIVE BRANCH — who listens for a call on her device. MASTERFILE §5.20, §5.25.2, §7.18, §11.
+// UNVERIFIED until CI runs it (client/test/).
 //
-// WHY THIS IS NOT INSIDE HER HOME. The kiosk shell REPLACES her home with the PIN gate or the locked-out screen
-// whenever the app is sent to the background, and that disposes it. A ring that opens the app then, or arrives while
-// one of those screens shows, still has to knock. So the app's root (main_live.dart) owns one [ChildCalls] for the
-// whole run and lends it to her home, which only tells it the names it learned and hands it a session for push.
-// Ringing never changes or unlocks the kiosk: the knock is an ordinary route on top (incoming_call.dart's rules).
+// The knock and the push that brings it used to belong to her home screen. The kiosk shell takes her home off the
+// screen whenever it shows something else (the PIN gate, the "take a little break" screen, Guardian mode), so a tablet
+// that opened on the PIN gate, or had been locked by wrong codes, had nobody listening and a grown-up's call was lost.
+// Now [ChildCallsHost] sits ABOVE the kiosk shell and listens for as long as the app is open. Whether a ring is SHOWN
+// is still incoming_call.dart's decision alone (Guardian mode is never covered; every other surface may be, because a
+// call never changes the lock).
+//
+// Her home still knows two things this does not, and hands them over as it learns them: the names to put on the knock,
+// and the signed-in session push registration needs.
+//
+// A connected device only: a locally paired tablet has no session and no push, and gets no host.
+library;
+
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -21,6 +29,7 @@ import 'incoming_call_channel.dart';
 import 'push_config.dart';
 import 'push_service.dart';
 
+/// The knock controller and the push listener for one child device, whoever owns them.
 class ChildCalls {
   ChildCalls({
     required this.baseUrl,
@@ -28,64 +37,58 @@ class ChildCalls {
     this.navigatorKey,
     this.httpClient,
     this.pushService,
-    this.channel,
+    this.incomingCallChannel,
   });
 
   final String baseUrl;
   final String childId;
-
-  /// Where a knock is shown. Null = this build has nowhere to knock: push still registers, rings are not shown.
   final GlobalKey<NavigatorState>? navigatorKey;
   final http.Client? httpClient;
 
-  /// Injectable for tests. Null = the real one, which does nothing unless the build has Firebase settings.
+  /// Injectable for tests. Null = the real one, and nothing at all in a build with no push settings.
   final PushService? pushService;
-  final IncomingCallChannel? channel;
+  final IncomingCallChannel? incomingCallChannel;
 
-  /// Who is free to call and what she is called, once her home has learned them; neutral words until then.
+  /// What the knock says until her home has loaded: neutral words, never a guess.
+  String childName = '';
   String? callerName;
-  String? childName;
 
-  IncomingCallController? _controller;
-  PushService? _running;
+  PushService? _push;
+  IncomingCallController? _calls;
   bool _disposed = false;
 
-  bool get _off => pushService == null && FcmConfig.fromEnvironment() == null; // push is off in this build
+  bool get _pushIsOff => pushService == null && FcmConfig.fromEnvironment() == null;
 
-  // The knock, wired as soon as the app opens and NOT behind any server load. A ring that opened the app from a
-  // closed state (the phone posted it natively) is waiting in IncomingCallBridge for exactly one "attach"; if that
-  // waited for a load to succeed, a slow or unreachable server would lose the ring (it ages past the knock's ninety
-  // seconds, or the load fails and attach never runs). Only the push-token registration needs a session.
+  /// Starts listening for the phone's own ring. Called at once, never behind a server load: a ring that opened the app
+  /// is waiting for exactly one attach, and a slow server would lose it.
   void attach() {
     final GlobalKey<NavigatorState>? navKey = navigatorKey;
-    if (_controller != null || navKey == null || _off) return;
+    if (_calls != null || navKey == null || _pushIsOff) return;
     Future<OliveApi> freshApi() => apiFor(baseUrl, childId: childId, client: httpClient);
     final IncomingCallController calls = IncomingCallController(
       navigatorKey: navKey,
-      channel: channel ?? IncomingCallChannel(),
+      channel: incomingCallChannel ?? IncomingCallChannel(),
       childId: childId,
       apiProvider: freshApi,
-      // The caller's name is not in the push (it is content-free); a neutral phrase until the home knows who is free.
-      buildKnock: (String ref, void Function(KnockEnd) ended, Future<void> Function() callEnded) =>
-          CallKnockScreen(
-            from: callerName ?? neutralGrownUp, who: 'ivy',
-            displayName: (childName ?? '').isEmpty ? 'there' : childName!,
-            sessionId: ref, childId: childId,
-            apiProvider: freshApi, onEnded: ended, onCallEnded: callEnded),
+      // The caller's name is not in the push (it is content-free); a neutral phrase until her home knows who is free.
+      buildKnock: (String ref, void Function(KnockEnd) ended, Future<void> Function() callEnded) => CallKnockScreen(
+          from: callerName ?? neutralGrownUp, who: 'ivy',
+          displayName: childName.isEmpty ? 'there' : childName,
+          sessionId: ref, childId: childId,
+          apiProvider: freshApi, onEnded: ended, onCallEnded: callEnded),
     );
-    _controller = calls;
+    _calls = calls;
     unawaited(calls.attach());
   }
 
-  /// Registers for push with a real session. Never throws and shows nothing.
+  /// Registers for push with her session. Called again on every reload: the earlier listener is put away first, and
+  /// the knock controller is NOT recreated, so a reload cannot knock twice.
   Future<void> startPush(String token) async {
-    if (_disposed || _off) return;
+    if (_disposed || _pushIsOff) return;
     final PushService service = pushService ?? PushService();
-    // A reload of her home starts push again: put the earlier listener away first. The knock controller is NOT
-    // recreated: it was attached when the app opened, so a reload cannot knock twice.
-    _running?.dispose();
-    _running = service;
-    final IncomingCallController? calls = _controller;
+    _push?.dispose();
+    _push = service;
+    final IncomingCallController? calls = _calls;
     final PushDispatcher dispatcher = PushDispatcher(
       onCallIncoming: calls == null ? null : (String ref) => calls.onRing(ref),
       onCallCancelled: calls == null ? null : (String ref) => calls.onCancel(ref),
@@ -99,7 +102,69 @@ class ChildCalls {
 
   void dispose() {
     _disposed = true;
-    _running?.dispose();
-    _controller?.dispose();
+    _push?.dispose();
+    _calls?.dispose();
   }
+}
+
+/// Keeps a [ChildCalls] alive above the kiosk shell. See the file header.
+class ChildCallsHost extends StatefulWidget {
+  const ChildCallsHost({
+    super.key,
+    required this.baseUrl,
+    required this.childId,
+    required this.navigatorKey,
+    required this.child,
+    this.httpClient,
+    this.pushService,
+    this.incomingCallChannel,
+  });
+
+  final String baseUrl;
+  final String childId;
+  final GlobalKey<NavigatorState> navigatorKey;
+  final http.Client? httpClient;
+  final PushService? pushService;
+  final IncomingCallChannel? incomingCallChannel;
+  final Widget child;
+
+  /// The calls kept above this screen, or null when nothing keeps them (her home then keeps its own).
+  static ChildCalls? maybeOf(BuildContext context) =>
+      context.getInheritedWidgetOfExactType<_ChildCallsScope>()?.calls;
+
+  @override
+  State<ChildCallsHost> createState() => _ChildCallsHostState();
+}
+
+class _ChildCallsHostState extends State<ChildCallsHost> {
+  late final ChildCalls _calls = ChildCalls(
+    baseUrl: widget.baseUrl,
+    childId: widget.childId,
+    navigatorKey: widget.navigatorKey,
+    httpClient: widget.httpClient,
+    pushService: widget.pushService,
+    incomingCallChannel: widget.incomingCallChannel,
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    _calls.attach();
+  }
+
+  @override
+  void dispose() {
+    _calls.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => _ChildCallsScope(calls: _calls, child: widget.child);
+}
+
+class _ChildCallsScope extends InheritedWidget {
+  const _ChildCallsScope({required this.calls, required super.child});
+  final ChildCalls calls;
+  @override
+  bool updateShouldNotify(_ChildCallsScope old) => !identical(old.calls, calls);
 }

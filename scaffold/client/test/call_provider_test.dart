@@ -104,7 +104,7 @@ void main() {
     });
 
     test('the jitsi JWT verifies (HS256) and says what the server decided', () async {
-      // The key is the secret's text as configured, not the bytes its hex spells: that is what Prosody verifies with.
+      // The call server's key is the secret's own characters, not the bytes the hex spells (server/call_config.mjs).
       final secret = utf8.encode(file['appSecretHex'] as String);
       for (final v in vectors.where((v) => (v['body'] as Map)['jwt'] != null)) {
         final body = v['body'] as Map<String, dynamic>;

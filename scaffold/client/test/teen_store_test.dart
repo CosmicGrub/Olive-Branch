@@ -171,6 +171,24 @@ void main() {
       expect(copy.containsKey('couldNotRead'), isFalse);
     });
 
+    test('a damaged area is named as missing and the copy is not complete, though the file itself is good', () async {
+      final MemoryStoreBackend backend = MemoryStoreBackend();
+      final LocalServices s = LocalServices.memory(childId: 'ivy', backend: backend);
+      await s.area('lists').put('wants', 'bike');
+      backend.plant('child.ivy.journal', utf8.encode('not a journal'));
+      final OwnCopyResult r = await saveOwnCopy(s, childName: 'Ivy', now: t0, documentsDirectory: () async => dir);
+      expect(r.verified, isTrue);
+      expect(r.unread, <String>['journal']);
+      expect(r.complete, isFalse);
+      expect((jsonDecode(File(r.path).readAsStringSync()) as Map<String, Object?>)['couldNotRead'], <String>['journal']);
+    });
+
+    test('every area of her copy has words of its own', () {
+      final Set<String> words = <String>{for (final String a in kOwnCopyAreas) ownCopyAreaWords(a)};
+      expect(words, hasLength(kOwnCopyAreas.length));
+      expect(words, isNot(contains('something of yours')));
+    });
+
     test('the words describing it have no number and say plainly what an offline copy cannot hold', () {
       final String all = <String>[for (final (String a, String b) in ownCopyIncludes) '$a $b', ownCopyExcludes, ownCopyNotHere, ownCopyForm].join(' ');
       expect(all, isNot(matches(RegExp(r'\d'))));

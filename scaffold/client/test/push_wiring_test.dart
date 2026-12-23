@@ -13,13 +13,10 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
-import 'package:olive_client/adult_gate.dart';
 import 'package:olive_client/call_presence.dart';
 import 'package:olive_client/child_calls.dart';
 import 'package:olive_client/child_home_live.dart';
 import 'package:olive_client/incoming_call_channel.dart';
-import 'package:olive_client/kiosk_channel.dart';
-import 'package:olive_client/kiosk_shell.dart';
 import 'package:olive_client/push_channel.dart';
 import 'package:olive_client/push_config.dart';
 import 'package:olive_client/push_service.dart';
@@ -114,13 +111,6 @@ class _World {
   }
 
   void push(Map<String, dynamic> data) => messages.add(RemoteMessage(data: data));
-}
-
-class _Silent extends MockStreamHandler {
-  @override
-  void onListen(Object? arguments, MockStreamHandlerEventSink events) {}
-  @override
-  void onCancel(Object? arguments) {}
 }
 
 void main() {
@@ -305,47 +295,6 @@ void main() {
     expect(find.byType(SnackBar), findsNothing);
   });
 
-  testWidgets('with the PIN gate or the locked-out screen in place of her home, a ring still knocks and nothing is unlocked', (t) async {
-    final w = _World(t);
-    t.binding.defaultBinaryMessenger.setMockStreamHandler(KioskChannel.eventChannel, _Silent());
-    addTearDown(() => t.binding.defaultBinaryMessenger.setMockStreamHandler(KioskChannel.eventChannel, null));
-    final calls = ChildCalls(baseUrl: 'http://api.test', childId: 'child-a', navigatorKey: w.nav,
-        httpClient: w.server, pushService: w.service(), channel: IncomingCallChannel(channel: w.phone))..attach();
-    addTearDown(calls.dispose);
-    await t.pumpWidget(MaterialApp(
-      navigatorKey: w.nav,
-      home: KioskShell(
-        verifyPin: (_) async => false,
-        verifyBiometric: () async => false,
-        child: LiveChildHomeScreen(
-            baseUrl: 'http://api.test', childId: 'child-a', httpClient: w.server, navigatorKey: w.nav, calls: calls),
-      ),
-    ));
-    await t.pumpAndSettle();
-    expect(find.text('Hi, Ivy'), findsOneWidget);
-    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
-    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-    await t.pumpAndSettle();
-    expect(find.byType(AdultGate), findsOneWidget);
-    expect(find.byType(LiveChildHomeScreen), findsNothing);
-
-    // From the open app's push ...
-    w.push(<String, dynamic>{'kind': 'call_incoming', 'ref': _session, 'callHandle': 'room-abc'});
-    await t.pumpAndSettle();
-    expect(find.text('Answer'), findsOneWidget);
-    w.push(<String, dynamic>{'kind': 'call_cancelled', 'ref': _session});
-    await t.pumpAndSettle();
-    expect(find.text('Answer'), findsNothing);
-    expect(find.byType(AdultGate), findsOneWidget, reason: 'the kiosk is exactly as it was');
-
-    // ... and from the phone's own ring.
-    const other = '3f2c1a9e-7d4b-4c1e-9a55-0b1c2d3e4f51';
-    await t.binding.defaultBinaryMessenger.handlePlatformMessage(w.phone.name,
-        w.phone.codec.encodeMethodCall(MethodCall('ring', ringThatOpenedTheApp(other))), (_) {});
-    await t.pumpAndSettle();
-    expect(find.text('Answer'), findsOneWidget);
-  });
-
   testWidgets('leaving the screen stops listening', (t) async {
     final w = _World(t);
     await w.pumpHome(pushService: w.service());
@@ -353,5 +302,42 @@ void main() {
     await t.pumpWidget(const MaterialApp(home: SizedBox()));
     await t.pumpAndSettle();
     expect(w.messages.hasListener, isFalse);
+  });
+
+  group('calls are listened for above the kiosk', () {
+    Widget shell(_World w, PushService push, {required bool home}) => MaterialApp(
+          navigatorKey: w.nav,
+          home: ChildCallsHost(
+            baseUrl: 'http://api.test', childId: 'child-a', navigatorKey: w.nav, httpClient: w.server,
+            pushService: push, incomingCallChannel: IncomingCallChannel(channel: w.phone),
+            child: home
+                ? LiveChildHomeScreen(baseUrl: 'http://api.test', childId: 'child-a', httpClient: w.server, navigatorKey: w.nav)
+                : const Scaffold(body: Text('the PIN gate')),
+          ),
+        );
+
+    testWidgets('a ring knocks while her home is not on the screen, before and after it was', (t) async {
+      final w = _World(t)..pendingRing = <String, Object?>{'ref': _session};
+      final PushService push = w.service();
+      await t.pumpWidget(shell(w, push, home: false));
+      await t.pumpAndSettle();
+      expect(find.text('your grown-up would like to talk.'), findsOneWidget, reason: 'the ring that opened a locked tablet');
+      await t.tap(find.text('Not now'));
+      await t.pump(const Duration(seconds: 3));
+      await t.pumpAndSettle();
+
+      await t.pumpWidget(shell(w, push, home: true));
+      await t.pumpAndSettle();
+      expect(find.text('Hi, Ivy'), findsOneWidget);
+      expect(w.requests.where((r) => r == 'POST /v1/me/device-tokens').length, 1, reason: 'push starts with her session');
+      expect(w.phoneCalls.where((c) => c == IncomingCallChannel.mAttach).length, 1, reason: 'one listener, not two');
+
+      // Five wrong codes: the kiosk takes her home away. A push still knocks.
+      await t.pumpWidget(shell(w, push, home: false));
+      await t.pumpAndSettle();
+      w.push(<String, dynamic>{'kind': 'call_incoming', 'ref': '4f2c1a9e-7d4b-4c1e-9a55-0b1c2d3e4f51', 'callHandle': 'r'});
+      await t.pumpAndSettle();
+      expect(find.text('your grown-up would like to talk.'), findsOneWidget);
+    });
   });
 }

@@ -322,43 +322,6 @@ export async function runRematerializeSweep(pool, opts = {}) {
 
 // --------------------------------------------------------------- deliver ----
 export const DEFAULT_DELIVER_BATCH = 200;
-/** The longest one sweep may spend on pushes: they run while the `deliver` lock is held, and must end inside the
- *  delivery container's 15 s stop grace (docker-compose.prod.yml). */
-export const DEFAULT_PUSH_BUDGET_MS = 10_000;
-const PUSH_CONCURRENCY = 8;
-/** Nothing went wrong: her quiet hours, no push-capable device, or a server with no provider set up. */
-const SILENT_PUSH_CODES = new Set(['gated_quiet_hours', 'no_push_capability', 'fcm_config_missing', 'apns_config_missing']);
-
-/** One push per [childId, intentId], best effort, bounded by `budgetMs` in total. */
-async function pushDelivered(pool, notify, entries, budgetMs) {
-  const out = { pushed: 0, pushFailed: 0, silent: 0, noDevice: 0 };
-  let next = 0, settled = 0, timeUp = false, timer;
-  const worker = async () => {
-    while (!timeUp && next < entries.length) {
-      const [childId, intentId] = entries[next++];
-      let kind;
-      try {
-        const results = await notify(pool, { childId }, {
-          kind: 'message_ready', ref: intentId, collapseKey: 'message_ready' });
-        if (results.some((x) => x.ok)) kind = 'pushed';
-        else if (results.length === 0) kind = 'noDevice';
-        // notifyDevices() returns provider errors as results, it does not throw them
-        else if (results.some((x) => !SILENT_PUSH_CODES.has(x.code))) kind = 'pushFailed';
-        else kind = 'silent'; // delivered, not woken
-      } catch { kind = 'pushFailed'; } // the message is already delivered; a push error is not a delivery error
-      if (!timeUp) { out[kind]++; settled++; }
-    }
-  };
-  await Promise.race([
-    Promise.all(Array.from({ length: PUSH_CONCURRENCY }, worker)),
-    new Promise((resolve) => { timer = setTimeout(resolve, budgetMs); }),
-  ]);
-  clearTimeout(timer);
-  timeUp = true;
-  out.pushFailed += entries.length - settled;
-  return out;
-}
-
 /**
  * A `ready` row whose instant passed more than the engine's grace ago (the worker was down)
  * goes back to `pending`, so the rematerialize step applies materialize()'s own lateness
@@ -400,7 +363,9 @@ async function requeueOverdueReady(pool, now) {
  *      time; child-safety P1-P11), and notify.mjs applies sendGuard() and the
  *      asleep/school gate on top, so a sleeping child's lock screen never
  *      lights. The app stays offline-first: it still learns of a message by
- *      polling its inbox, push only shortens the wait. No push provider is
+ *      polling its inbox, push only shortens the wait. With `opts.deferPush`
+ *      the pushes are returned as `out.sendPushes()` instead of sent, so
+ *      runDeliverPass() can send them outside the job lock. No push provider is
  *      configured by default (FCM needs the owner's Firebase project), in which
  *      case notify reports a per-device config result and nothing is sent.
  *
@@ -437,10 +402,61 @@ export async function runDeliverSweep(pool, opts = {}) {
     if (opts.notify && (opts.env ?? process.env).DELIVERY_PUSH !== 'off') {
       const newest = new Map();
       for (const r of claimed) newest.set(r.child_id, r.id);
-      Object.assign(out, await pushDelivered(pool, opts.notify, [...newest], opts.pushBudgetMs ?? DEFAULT_PUSH_BUDGET_MS));
+      const send = () => pushDelivered(pool, opts.notify, [...newest], out, opts.pushBudgetMs);
+      if (opts.deferPush) out.sendPushes = send; else await send();
     }
   } catch (e) { out.errors.push(`claim: ${String(e?.message ?? e).slice(0, 200)}`); }
 
+  return out;
+}
+
+/** The longest one pass may spend on pushes: it must end inside the delivery container's 15 s stop grace
+ *  (docker-compose.prod.yml). */
+export const DEFAULT_PUSH_BUDGET_MS = 10_000;
+// Google or Apple being slow for one child must not make every other child wait in line.
+const PUSH_CONCURRENCY = 8;
+/** Nothing went wrong: her quiet hours, no push-capable device, or a server with no provider set up. */
+const SILENT_PUSH_CODES = new Set(['gated_quiet_hours', 'no_push_capability', 'fcm_config_missing', 'apns_config_missing']);
+
+/** Sends one `message_ready` per [childId, intentId], `budgetMs` in total, and counts the outcomes into `out`. Never throws. */
+async function pushDelivered(pool, notify, targets, out, budgetMs = DEFAULT_PUSH_BUDGET_MS) {
+  let next = 0, settled = 0, timeUp = false, timer;
+  const worker = async () => {
+    while (!timeUp && next < targets.length) {
+      const [childId, intentId] = targets[next++];
+      let kind;
+      try {
+        const results = await notify(pool, { childId }, {
+          kind: 'message_ready', ref: intentId, collapseKey: 'message_ready' });
+        if (results.some((x) => x.ok)) kind = 'pushed';
+        else if (results.length === 0) kind = 'noDevice';
+        // notifyDevices() returns provider errors as results, it does not throw them
+        else if (results.some((x) => !SILENT_PUSH_CODES.has(x.code))) kind = 'pushFailed';
+        else kind = 'silent'; // delivered, not woken
+      } catch { kind = 'pushFailed'; } // the message is already delivered; a push error is not a delivery error
+      if (!timeUp) { out[kind]++; settled++; }
+    }
+  };
+  await Promise.race([
+    Promise.all(Array.from({ length: PUSH_CONCURRENCY }, worker)),
+    new Promise((resolve) => { timer = setTimeout(resolve, budgetMs); }),
+  ]);
+  clearTimeout(timer);
+  timeUp = true;
+  out.pushFailed += targets.length - settled;
+}
+
+/**
+ * The sweep as a host runs it: the database steps under the `deliver` lock, the pushes after the lock
+ * is given back. The network is not under our control, and while the lock is held no other worker can
+ * deliver anything to any child. Same return shape as withJobLock().
+ */
+export async function runDeliverPass(pool, opts = {}, sweep = runDeliverSweep) {
+  const out = await withJobLock(pool, 'deliver', () => sweep(pool, { ...opts, deferPush: true }));
+  if (out.locked && out.result.sendPushes) {
+    await out.result.sendPushes();
+    delete out.result.sendPushes;
+  }
   return out;
 }
 
@@ -838,9 +854,10 @@ export async function runNamedJob(pool, databaseUrl, jobName, storage = defaultM
 
   let lockResult;
   try {
-    lockResult = await withJobLock(pool, jobName, async () => {
+    // deliver takes its own lock: its pushes are sent after the lock is released.
+    if (jobName === 'deliver') lockResult = await runDeliverPass(pool, { notify: opts.notify ?? notifyDevices });
+    else lockResult = await withJobLock(pool, jobName, async () => {
       if (jobName === 'rematerialize') return runRematerializeSweep(pool, {});
-      if (jobName === 'deliver') return runDeliverSweep(pool, { notify: opts.notify ?? notifyDevices });
       if (jobName === 'end-stale-calls') return runEndStaleCallsJob(pool, {});
       if (jobName === 'reap-media') return runMediaReapSweep(pool, storage, {});
       if (jobName === 'sweep-orphan-media') return runOrphanMediaSweep(pool, storage, {});

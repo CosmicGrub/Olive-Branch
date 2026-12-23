@@ -106,7 +106,6 @@ class LiveChildHomeScreen extends StatefulWidget {
     this.pushChannel,
     this.pushService,
     this.incomingCallChannel,
-    this.calls,
     this.navigatorKey,
     this.familyService,
     this.clock,
@@ -138,10 +137,6 @@ class LiveChildHomeScreen extends StatefulWidget {
 
   /// Injectable for tests: the phone's own ring surface (incoming_call_channel.dart). Null = the real bridge.
   final IncomingCallChannel? incomingCallChannel;
-
-  /// Push and incoming calls, owned by the app's root so that they go on while the kiosk shows its PIN gate in place
-  /// of this screen (child_calls.dart). Null = this screen owns its own for as long as it is up.
-  final ChildCalls? calls;
   /// The real, previously-missing wire call_knock_screen.dart's own header
   /// named directly: "a `call_incoming` push carries only kind/ref/
   /// callHandle — buildCallIncomingHandler is real, tested wiring ready to
@@ -224,8 +219,8 @@ class _LiveChildHomeScreenState extends State<LiveChildHomeScreen> {
   String? _sessionToken;
   late final WearSyncChannel _wearSync = widget.wearSync ?? WearSyncChannel();
   PushChannel? _pushChannel;
-  // The app's own (it outlives this screen), else one this screen makes and puts away itself.
   ChildCalls? _calls;
+  bool _ownsCalls = false;
   // Her derived home (age band, My people, birthday line) from the local family structure.
   // Null (never loaded, or the local read failed) renders the home exactly as before.
   FamilyChildSnapshot? _family;
@@ -283,21 +278,14 @@ class _LiveChildHomeScreenState extends State<LiveChildHomeScreen> {
     super.initState();
     // Registered before `_load()` resolves on purpose -- see file header.
     _wearSync.listenForCallDad(_handleWatchCallDad);
-    // Same gates as ever: a connected device (not a locally paired tablet) and no injected test channel.
-    if (!widget.localOnly && widget.pushChannel == null) {
-      _calls = widget.calls ??
-          ChildCalls(
-            baseUrl: widget.baseUrl, childId: widget.childId, navigatorKey: widget.navigatorKey,
-            httpClient: widget.httpClient, pushService: widget.pushService, channel: widget.incomingCallChannel);
-      _calls!.attach();
-    }
+    _attachCalls();
     _load();
   }
 
   @override
   void dispose() {
     _pushChannel?.dispose();
-    if (widget.calls == null) _calls?.dispose();
+    if (_ownsCalls) _calls?.dispose();
     super.dispose();
   }
 
@@ -423,11 +411,12 @@ class _LiveChildHomeScreenState extends State<LiveChildHomeScreen> {
         );
         _overrides = overridesJson == null ? null : decodeActivityOverrides(overridesJson);
         _sessionToken = api.sessionToken;
-        _calls?.childName = _childName;
-        _calls?.callerName = _presence?.name;
         _family = family;
         _state = _LoadState.ready;
       });
+      // What a knock says from now on (it outlives this screen).
+      _calls?.childName = _childName;
+      _calls?.callerName = _presence?.name;
       unawaited(_growth.observe(displayedAge(_childAge, _family?.view.band)));
       // Offline-first: remember what a no-signal start-up needs (her name, her
       // age, the grown-up's hide/pace choices) so the next one is never blank.
@@ -528,6 +517,24 @@ class _LiveChildHomeScreenState extends State<LiveChildHomeScreen> {
     if (navigator == null) return;
     navigator.push(MaterialPageRoute<void>(
       builder: (_) => CallScreen(who: 'ivy', displayName: _childName)));
+  }
+
+  // The knock and the push behind it belong to ChildCallsHost, above the kiosk shell (child_calls.dart), so a call still
+  // reaches her while this screen is not on the glass. Without a host (a test, an entry with no kiosk) this screen keeps
+  // them itself, from the moment it opens and NOT behind the server load. Never on a locally paired tablet, and not
+  // with an injected test channel.
+  void _attachCalls() {
+    if (widget.localOnly || widget.pushChannel != null) return;
+    final ChildCalls? above = ChildCallsHost.maybeOf(context);
+    if (above != null) {
+      _calls = above;
+      return;
+    }
+    _ownsCalls = true;
+    _calls = ChildCalls(
+      baseUrl: widget.baseUrl, childId: widget.childId, navigatorKey: widget.navigatorKey,
+      httpClient: widget.httpClient, pushService: widget.pushService, incomingCallChannel: widget.incomingCallChannel,
+    )..attach();
   }
 
   // Push and calls for a CONNECTED child device (§11, §7.18). Runs after this screen has a real session, and is

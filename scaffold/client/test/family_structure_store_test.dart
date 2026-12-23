@@ -120,6 +120,52 @@ void main() {
       expect((await r.svc.overview(guardian, yearsOld: 7, order: order)).rhythmLocked, isTrue);
       expect((await r.svc.overview(guardian, yearsOld: 7)).rhythmLocked, isFalse);
     });
+
+    test('a change she can see never carries one she has not been told', () async {
+      final Rig r = await Rig.make();
+      await r.add(putHome(home('h1', "Mom's house")));
+      await r.add(putHome(home('h2', "Dad's house")));
+      await r.add(putPerson(person('p1', 'Dana', 'step_parent', 'h1', <String>['message'])));
+      final FamilyWrite moved = await r.add(putPerson(person('p1', 'Dana', 'step_parent', 'h2', <String>['message'])), hold);
+      final String before = (await r.kid()).view.toJson().toString();
+      // Only the name changes, but the whole person travels with it, new home and all.
+      expect((await r.add(putPerson(person('p1', 'Dani', 'step_parent', 'h2', <String>['message'])))).reason, 'tell_first');
+      expect((await r.add(putPerson(person('p1', 'Dani', 'step_parent', 'h2', <String>['message'])), <String, Object?>{'kind': 'date', 'on': '2026-11-21'})).reason, 'tell_first');
+      expect((await r.kid()).view.toJson().toString(), before);
+      // Someone else is not affected; nor is a second held change, which waits its turn.
+      expect((await r.add(putPerson(person('p9', 'Gran', 'relative', 'h1', <String>['message'])))).ok, isTrue);
+      final FamilyWrite renamed = await r.add(putPerson(person('p1', 'Dani', 'step_parent', 'h2', <String>['message'])), hold);
+      expect((await r.svc.release(guardian, actorName: 'Dad', yearsOld: 7, changeId: renamed.id!)).reason, 'tell_first');
+      expect((await r.svc.release(guardian, actorName: 'Dad', yearsOld: 7, changeId: moved.id!)).ok, isTrue);
+      expect((await r.svc.release(guardian, actorName: 'Dad', yearsOld: 7, changeId: renamed.id!)).ok, isTrue);
+      expect(names(await r.kid()), containsAll(<String>['Dani', 'Gran']));
+      expect((await r.add(putPerson(person('p1', 'Dan', 'step_parent', 'h2', <String>['message'])))).ok, isTrue);
+    });
+    test('a person cannot be put, now, into a home she has not been told about', () async {
+      final Rig r = await Rig.make();
+      await r.add(putHome(home('h3', 'The new flat')), hold);
+      expect((await r.add(putPerson(person('p1', 'Mom', 'guardian', 'h3', <String>['message'])))).reason, 'tell_first');
+      expect((await r.add(putPerson(person('p1', 'Mom', 'guardian', 'h3', <String>['message'])), hold)).ok, isTrue);
+    });
+    test('a date after an earlier dated change has arrived carries nothing early', () async {
+      final Rig r = await Rig.make();
+      await r.add(putHome(home('h1', 'H')), <String, Object?>{'kind': 'date', 'on': '2026-11-10'});
+      expect((await r.add(putHome(home('h1', 'Home')))).reason, 'tell_first');
+      expect((await r.add(putHome(home('h1', 'Home')), <String, Object?>{'kind': 'date', 'on': '2026-11-12'})).ok, isTrue);
+    });
+    test('undoing the held change clears the way, and undoing one of two held changes tells her nothing', () async {
+      final Rig r = await Rig.make();
+      await r.add(putPerson(person('p1', 'Dana', 'step_parent', null, <String>['message'])));
+      final String before = (await r.kid()).view.toJson().toString();
+      final FamilyWrite a = await r.add(putPerson(person('p1', 'Aunt Dana', 'step_parent', null, <String>['message'])), hold);
+      final FamilyWrite b = await r.add(putPerson(person('p1', 'Auntie', 'step_parent', null, <String>['message'])), hold);
+      final FamilyWrite u = await r.svc.undo(guardian, actorName: 'Dad', yearsOld: 7, changeId: b.id!);
+      expect(u.state, 'held', reason: 'putting it back would show her the first held name');
+      expect((await r.kid()).view.toJson().toString(), before);
+      expect((await r.svc.undo(guardian, actorName: 'Dad', yearsOld: 7, changeId: a.id!)).state, 'applied');
+      expect((await r.kid()).view.toJson().toString(), before);
+      expect((await r.add(putPerson(person('p1', 'Dee', 'step_parent', null, <String>['message'])))).ok, isTrue);
+    });
   });
 
   group('undo and the append-only history', () {
@@ -303,23 +349,20 @@ void main() {
   });
 
   group('a later edit never releases a held change', () {
-    test('a held person stays unseen when their label is edited, and arrives with the edit', () async {
-      final Rig r = await Rig.make();
-      await r.add(putHome(home('h1', 'A')));
-      final FamilyWrite held = await r.add(putPerson(person('p1', 'Pat', 'relative', 'h1', <String>['message'])), hold);
-      final FamilyWrite edit = await r.add(putPerson(person('p1', 'Patricia', 'relative', 'h1', <String>['message'])));
-      expect(edit.ok, isTrue);
-      expect(names(await r.kid()), isEmpty);
-      await r.svc.release(guardian, actorName: 'Dad', yearsOld: 7, changeId: held.id!);
-      expect(names(await r.kid()), <String>['Patricia']);
-    });
-    test('a new label reaches her while the held home move does not', () async {
+    // Records written before "tell her first" was asked for: the store refuses these now, so they go straight in.
+    test('what an older version recorded: her home move stays hidden when a new label was added after it', () async {
       final Rig r = await Rig.make();
       await r.add(putHome(home('h1', 'A')));
       await r.add(putHome(home('h2', 'B')));
       await r.add(putPerson(person('p1', 'Pat', 'relative', 'h1', <String>['message'])));
       await r.add(putPerson(person('p1', 'Pat', 'relative', 'h2', <String>['message'])), hold);
-      await r.add(putPerson(person('p1', 'Patricia', 'relative', 'h2', <String>['message'])));
+      final FamilySnapshot s = await r.svc.store.load();
+      final FamilyStructure intended = (await r.ov()).intended;
+      final Map<String, Object?> op = withBefore(intended, putPerson(person('p1', 'Patricia', 'relative', 'h2', <String>['message'])));
+      await r.svc.store.save(s.copyWith(records: <FamilyRecord>[
+        ...s.records,
+        FamilyRecord(entry: HistoryEntry.change(id: 'c${s.nextSeq}', seq: s.nextSeq, op: op, timing: Timing.now), actorName: 'Dad', createdOn: '2026-11-01'),
+      ], nextSeq: s.nextSeq + 1));
       final FamilyStructure seen = (await r.ov()).released;
       expect(seen.people.single.label, 'Patricia');
       expect(seen.people.single.homeId, 'h1');

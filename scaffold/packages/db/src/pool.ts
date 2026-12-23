@@ -4396,8 +4396,7 @@ export async function certifiedExportBundleFor(
       `SELECT to_jsonb(d) || jsonb_build_object('medication_name', m.name, 'medication_dose', m.dose) AS j
          FROM medication_dose d JOIN medication m ON m.id = d.medication_id
         WHERE d.child_id = $1 ORDER BY d.administered_at, d.id`);
-    // Care notes are deliberately NOT read here: §12.5 promises whoever writes one that it never enters the
-    // court log (guardian.ts files them inCourtLog: false).
+    // Care notes stay out on purpose: packages/guardian promises parents a note is not evidence.
 
     const attestation = certify(chain, childId, now.toISOString());
 
@@ -5761,8 +5760,10 @@ export async function claimGuardianInvite(
     if (row.claimant_user_id && row.claimant_user_id !== userId) {
       return { ok: false, reason: 'already_claimed' };
     }
+    // A sitter whose time ran out may be invited back; every other past edge stays final.
     const member = await q(
-      `SELECT 1 FROM guardianship WHERE child_id = $1 AND user_id = $2`, [row.child_id, userId]);
+      `SELECT 1 FROM guardianship WHERE child_id = $1 AND user_id = $2 AND NOT (${LAPSED_SITTER_EDGE})`,
+      [row.child_id, userId]);
     if (member.length) return { ok: false, reason: 'already_a_member' };
     const updated = await q(
       `UPDATE guardian_invite
@@ -5789,6 +5790,15 @@ export type ConfirmInviteError =
 export const MAX_PARENT_EDGES_PER_CHILD = 4;
 export const MAX_CARER_EDGES_PER_CHILD = 8;
 const PARENT_ROLES: readonly string[] = ['guardian', 'step_parent', 'foster_parent'];
+/**
+ * A sitter's access always ends (MASTERFILE §15). Two weeks is the longest visit
+ * docs/planning/QR-VETTING-BRAINSTORM.md allows; after that
+ * the inviter can invite the sitter again.
+ */
+export const SITTER_ACCESS_DAYS = 14;
+/** SQL condition: a sitter edge that simply ran out, not one that was closed or restricted. */
+const LAPSED_SITTER_EDGE = `guardianship.role = 'sitter' AND guardianship.closed_at IS NULL
+  AND NOT guardianship.restricted AND guardianship.expires_at <= now()`;
 export const isParentRole = (role: string): boolean => PARENT_ROLES.includes(role);
 
 /**
@@ -5811,12 +5821,12 @@ async function liveEdgeCounts(q: Query, childId: string): Promise<{ parents: num
 
 /**
  * A sitter's access always ends by itself (MASTERFILE 8.2 and 22.2: time-boxed). The parent chooses how
- * long when they say yes; without a choice it is a day. The clock starts at the yes, not when the invite
- * was sent. The end is `guardianship.expires_at`, which every authorization check and row policy already
+ * long when they say yes; without a choice it is the longest there is, [SITTER_ACCESS_DAYS]. The clock starts at the
+ * yes, not when the invite was sent. The end is `guardianship.expires_at`, which every authorization check and row policy already
  * honours, so nothing has to run for it to take effect.
  */
-export const SITTER_HOURS_DEFAULT = 24;
-export const SITTER_HOURS_MAX = 14 * 24;
+export const SITTER_HOURS_MAX = SITTER_ACCESS_DAYS * 24;
+export const SITTER_HOURS_DEFAULT = SITTER_HOURS_MAX;
 export const validSitterHours = (v: unknown): v is number =>
   typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= SITTER_HOURS_MAX;
 const sitterEnd = (now: Date, hours: number): string => new Date(now.getTime() + hours * 3600_000).toISOString();
@@ -5876,10 +5886,10 @@ export async function confirmGuardianInvite(
     const inserted = await q(
       `INSERT INTO guardianship (child_id, user_id, role, scope, valid, expires_at)
        VALUES ($1, $2, $3, $4::jsonb, tstzrange(now() - interval '1 minute', NULL), $5::timestamptz)
-       ON CONFLICT (child_id, user_id) DO UPDATE SET expires_at = EXCLUDED.expires_at
-         WHERE guardianship.role = 'sitter' AND EXCLUDED.role = 'sitter'
-           AND guardianship.closed_at IS NULL AND guardianship.restricted = false
-           AND guardianship.expires_at <= now()
+       ON CONFLICT (child_id, user_id) DO UPDATE
+         SET role = EXCLUDED.role, scope = EXCLUDED.scope, valid = EXCLUDED.valid,
+             expires_at = EXCLUDED.expires_at
+         WHERE ${LAPSED_SITTER_EDGE}
        RETURNING id`,
       [row.child_id, row.claimant_user_id, row.role, JSON.stringify(row.scope ?? {}), accessEndsAt]);
     if (!inserted.length) return { ok: false, reason: 'edge_exists' };

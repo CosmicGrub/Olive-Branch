@@ -132,10 +132,6 @@ class CareProfileService {
   /// Whether the locked parts are open right now.
   bool get isUnlocked => _openUntil != null && _clock().isBefore(_openUntil!);
 
-  /// How long the locked parts stay open if nothing more happens; null when they are closed. A screen that shows one
-  /// uses this to clear itself in time: filtering a read cannot close what is already on screen.
-  Duration? get unlockLeft => isUnlocked ? _openUntil!.difference(_clock()) : null;
-
   /// Verifies [pin] with [verify] (the guardian PIN check) and, only if it is right, opens the locked parts for
   /// [cpUnlockWindow]. A null [verify] (no PIN on this device) keeps them locked.
   Future<bool> unlock(FamilyPrincipal? p, Future<bool> Function(String pin)? verify, String pin) async {
@@ -145,12 +141,18 @@ class CareProfileService {
     return ok;
   }
 
+  /// How long the locked parts stay open if nobody does anything more. Null when they are closed. A screen that is
+  /// showing one uses this to know when to take it off the glass: the window closing is not an event on its own.
+  Duration? get openFor => isUnlocked ? _openUntil!.difference(_clock()) : null;
+
+  /// A grown-up is using an open part right now (typing in it), so the window slides. Never opens a closed one.
+  void keepOpen() => _touch();
+
   /// Closes the locked parts now (a screen calls this when it goes away).
   void lock() => _openUntil = null;
 
-  /// Reading, writing or typing in a locked part slides the window, so a grown-up who is writing is not cut off
-  /// mid-way. It never opens a window that has ended.
-  void keepOpen() {
+  /// Reading or writing a locked part slides the window, so a grown-up who is writing is not cut off mid-way.
+  void _touch() {
     if (isUnlocked) _openUntil = _clock().add(cpUnlockWindow);
   }
 
@@ -172,7 +174,7 @@ class CareProfileService {
       return cur;
     });
     if (isUnlocked) {
-      keepOpen();
+      _touch();
       return d;
     }
     return d.withoutLocked();
@@ -217,7 +219,7 @@ class CareProfileService {
   void _needOpen(CareProfilePart part) {
     if (part.locked) {
       if (!isUnlocked) throw const _Refuse('locked');
-      keepOpen();
+      _touch();
     }
   }
 

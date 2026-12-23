@@ -270,6 +270,37 @@ const MSG_PAYLOAD = {
   check('D failures', 'an endpoint that never answers is abandoned at the deadline', hungErr?.code, 'fcm_timeout');
 }
 
+// ===========================================================================
+// F · DEADLINE — an endpoint that never answers must not hold the caller
+// ===========================================================================
+{
+  const send = async (fetchImpl) => {
+    try { await sendFcm(MSG_PAYLOAD, { fetchImpl, now: 1, timeoutMs: 40 }); return null; } catch (e) { return e; }
+  };
+  const never = () => new Promise(() => {});
+  const token = { ok: true, status: 200, json: async () => ({ access_token: 't', expires_in: 3600 }), text: async () => '' };
+
+  _resetFcmTokenCacheForTests();
+  let signal = null;
+  const e1 = await send((_url, init) => { signal = init.signal; return never(); });
+  check('F deadline', 'a silent OAuth endpoint fails with fcm_timeout', e1?.code, 'fcm_timeout');
+  check('F deadline', 'and the request is aborted, not left open', signal?.aborted, 'true');
+
+  _resetFcmTokenCacheForTests();
+  const e2 = await send(async (url) => (url.includes('oauth2') ? token : never()));
+  check('F deadline', 'a silent send endpoint fails with fcm_timeout', e2?.code, 'fcm_timeout');
+  check('F deadline', 'a timeout says nothing about the device token', Boolean(e2?.deviceGone), 'false');
+
+  _resetFcmTokenCacheForTests();
+  const e3 = await send(async (url) => (url.includes('oauth2') ? token : { ok: true, status: 200, json: never, text: never }));
+  check('F deadline', 'headers followed by a stalled body also fail with fcm_timeout', e3?.code, 'fcm_timeout');
+
+  _resetFcmTokenCacheForTests();
+  await send(never);
+  const e4 = await send(async (url) => (url.includes('oauth2') ? token : { ok: true, status: 200, json: async () => ({ name: 'm' }) }));
+  check('F deadline', 'the next send after a timed-out token request works', e4, 'null');
+}
+
 delete process.env.FCM_SERVICE_ACCOUNT_JSON;
 _resetFcmTokenCacheForTests();
 

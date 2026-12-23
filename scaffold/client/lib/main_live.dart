@@ -59,7 +59,7 @@ import 'keypad_prefs.dart';
 import 'access_shell.dart';
 import 'api_client.dart';
 import 'auth_session.dart';
-import 'child_calls.dart';
+import 'child_calls.dart' show ChildCallsHost;
 import 'child_home_live.dart';
 import 'contact_labels.dart';
 import 'device_identity.dart';
@@ -78,6 +78,7 @@ import 'adult_gate.dart' show PhoneUnlock;
 import 'pairing_picture.dart' show LocalStorePairingPictureRepository, PairingPictureRepository;
 import 'pairing_protocol.dart' show ChildPairing;
 import 'unlock_challenge.dart' show ChildUnlockHost;
+import 'paired_tablet_gate.dart';
 import 'pairing_records.dart';
 import 'local_repositories.dart';
 import 'local_services.dart';
@@ -215,7 +216,8 @@ Future<void> _bootLiveApp({required String childId, required AuthSession session
   AuthSession.use(session);
   // Resolved BEFORE runApp() -- see _fetchInitialTheme()'s own doc comment.
   final initialTheme = await _fetchInitialTheme(childId);
-  // Asking may be what found out that this device was cut off. The pairing screen is already up; leave it there.
+  // The session ended while that was being asked (revoked, signed out): its own handler has already put the code
+  // screen up, and her home must not be drawn over it.
   if (session.hasEnded) return;
   runApp(OliveLive(initialTheme: initialTheme, childId: childId, session: session));
 }
@@ -346,9 +348,7 @@ Future<void> _bootWithOnboardingGate({
     attempt: () => _attemptDraftSync(childId, session, draftRepo),
     onDelivered: profile.markOnboarded,
   );
-  // "Cut off" is not "no signal": a session that ended has already put the pairing screen up, so nothing below may
-  // replace it (not her home on a remembered answer, and not the welcome tour).
-  if (session.hasEnded) return;
+  if (session.hasEnded) return; // the code screen is already up (see _bootLiveApp)
   if (delivery.first != DraftSyncOutcome.nothingPending) {
     await _bootLiveApp(childId: childId, session: session);
     return;
@@ -502,24 +502,14 @@ Future<void> _bootLocalPaired(ChildPairing p) async {
   // A pairing past its signed end date is "lapsed": no typed code, no play admission (play_credentials.dart), but the
   // grown-up's phone still unlocks it and a meeting with the phone renews it. The child sees nothing different.
   // Read at use time, not boot: a meeting with the phone renews the certificate and the keypad choice comes back at once.
-  ChildPairing live = p;
-  bool lapsed() => live.isLapsed(DateTime.now().millisecondsSinceEpoch);
-  // The same for "phone only": once the phone says so the keypad goes and no code is checked again, in this run too
-  // ([unlock] keeps the verifier it has read, and would write it back after a wrong try).
-  bool phoneOnly = p.phoneOnly;
-  bool noCode() => phoneOnly || lapsed();
+  // PairedTabletGate holds those rules, so a change made while the gate is on the screen counts at once.
+  final PairedTabletGate gate = PairedTabletGate(pairing: p, pin: unlock, records: repo);
   final ChildUnlockHost host = ChildUnlockHost(
     childKey: childKey,
     adultKey: p.adultKey,
     cert: p.cert,
-    onPhoneOnly: () async {
-      phoneOnly = true;
-      await repo.makePhoneOnly();
-    },
-    onRenewed: (PairingCert renewed) async {
-      await repo.replaceCert(renewed);
-      live = live.withCert(renewed);
-    },
+    onPhoneOnly: gate.makePhoneOnly,
+    onRenewed: gate.renew,
     // The phone proved (with a signature) that it stopped or forgot this tablet: drop the pairing, honour nothing.
     onRevoked: () async {
       await repo.clear();
@@ -536,8 +526,8 @@ Future<void> _bootLocalPaired(ChildPairing p) async {
     childId: p.cert.childId,
     session: null,
     keypadPrefs: keypadPrefs,
-    verifyPin: (String pin) async => noCode() ? false : unlock.verifyBool(pin),
-    phoneUnlock: PhoneUnlock(host: host, phoneOnlyWhen: noCode),
+    verifyPin: gate.verifyPin,
+    phoneUnlock: PhoneUnlock(host: host, phoneOnly: p.phoneOnly, phoneOnlyWhen: () => gate.phoneOnly),
     // No server account, no session: her home is drawn from what the pairing delivered, never from a server.
     localHome: true,
     localName: p.childName,
@@ -817,24 +807,18 @@ class _OliveLiveState extends State<OliveLive> {
   // whatever screen was already on top.
   static final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
 
-  // Above the kiosk shell on purpose: the PIN gate replaces her home, and a ring must still knock then.
-  // A locally paired tablet has no session and no push.
-  late final ChildCalls? _calls = widget.localHome
-      ? null
-      : ChildCalls(baseUrl: _dartDefineBaseUrl, childId: widget.childId, navigatorKey: _navigatorKey);
-
-  @override
-  void initState() {
-    super.initState();
-    _calls?.attach();
-  }
-
   @override
   void dispose() {
-    _calls?.dispose();
     _themeController.dispose();
     super.dispose();
   }
+
+  /// A connected device listens for calls ABOVE the kiosk, so one reaches her whatever the kiosk is showing. A locally
+  /// paired tablet has no session and no push: nothing to listen with.
+  Widget _withCalls(Widget shell) => widget.localHome
+      ? shell
+      : ChildCallsHost(
+          baseUrl: _dartDefineBaseUrl, childId: widget.childId, navigatorKey: _navigatorKey, child: shell);
 
   @override
   Widget build(BuildContext context) => AnimatedBuilder(
@@ -870,7 +854,7 @@ class _OliveLiveState extends State<OliveLive> {
           // The label scope: every child-facing screen says what SHE calls her grown-ups.
           child: ChildScreenShield(child: KidLabelsHost(childId: widget.childId, child: withAccess(child!))),
         ),
-        home: KioskShell(
+        home: _withCalls(KioskShell(
           phoneUnlock: widget.phoneUnlock,
           verifyPin: widget.verifyPin ?? (pin) => _verifyGuardianPin(pin, childId: widget.childId),
           verifyBiometric: _liveVerifyBiometricStub,
@@ -881,12 +865,11 @@ class _OliveLiveState extends State<OliveLive> {
             baseUrl: _dartDefineBaseUrl,
             childId: widget.childId,
             navigatorKey: _navigatorKey,
-            calls: _calls,
             localOnly: widget.localHome,
             localName: widget.localName,
             localAge: widget.localAge,
           ),
-        ),
+        )),
       );
     },
   );

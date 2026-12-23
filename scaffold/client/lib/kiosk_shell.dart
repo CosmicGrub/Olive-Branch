@@ -43,7 +43,6 @@ import 'call_presence.dart' show KioskSurfaceSignal;
 import 'kiosk_lock_colors.dart';
 import 'kiosk_channel.dart';
 import 'lock_controller.dart' as lock;
-import 'access_settings.dart' show AccessController;
 import 'adult_gate.dart';
 import 'daily_time_gate.dart' show GrownUpProofScope;
 import 'local_pin.dart' show kLocalPinMaxDigits;
@@ -59,7 +58,6 @@ class KioskShell extends StatefulWidget {
     this.phoneUnlock,
     this.childName = 'your child',
     this.onLockedOutCall,
-    this.access,
     this.biometricIsReal = true,
     this.keypadPrefs,
   });
@@ -97,8 +95,6 @@ class KioskShell extends StatefulWidget {
   /// reaches a grown-up.
   final VoidCallback? onLockedOutCall;
 
-  /// This device's accessibility settings, for Guardian mode. Null = the app's shared ones.
-  final AccessController? access;
 
   @override
   State<KioskShell> createState() => _KioskShellState();
@@ -279,7 +275,6 @@ class _KioskShellState extends State<KioskShell> with WidgetsBindingObserver {
         childName: widget.childName,
         proof: _proof,
         keypadPrefs: widget.keypadPrefs,
-        access: widget.access,
       );
     }
     // child_session is unreached from this shell (see class doc) —

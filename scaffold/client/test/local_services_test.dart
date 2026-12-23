@@ -55,35 +55,6 @@ void main() {
       expect(s.namespaceName(localDataEntry('learn'), ownerId: 'dad'), 'guardian.dad.learn');
     });
 
-    test('withChild points the same storage at another child', () async {
-      final LocalServices s = LocalServices.memory(childId: 'guardian-device', guardianId: 'mom');
-      await s.area('growing').put('k', 'kept');
-      final LocalServices ivy = s.withChild('ivy');
-      expect(ivy.childId, 'ivy');
-      expect(ivy.guardianId, 'mom');
-      expect(await ivy.area('growing').get('k'), isNull, reason: 'one child never opens on another one\'s notes');
-      expect(await ivy.withChild('guardian-device').area('growing').get('k'), 'kept');
-    });
-
-    test('notes written before a child had an id come to her once, and never to a second child', () async {
-      final LocalServices s = LocalServices.memory(childId: 'guardian-device');
-      Future<void> adopt(String to) =>
-          s.adoptChildData(from: 'guardian-device', to: to, placeholders: const <String>{'old-more'});
-      await s.area('growing').put('capsule', 'hello');
-      await s.area('lists', ownerId: 'old-more').put('x', 1);
-      await s.area('lists').put('wants', <Object?>['kite']);
-      await adopt('ivy');
-      expect(await s.area('growing', ownerId: 'ivy').get('capsule'), 'hello');
-      expect(await s.area('lists', ownerId: 'ivy').get('wants'), <Object?>['kite'], reason: 'a placeholder is not a child');
-      expect(await s.area('growing').get('capsule'), 'hello', reason: 'nothing is removed');
-      await s.area('growing', ownerId: 'ivy').put('capsule', 'changed');
-      await adopt('ivy');
-      expect(await s.area('growing', ownerId: 'ivy').get('capsule'), 'changed', reason: 'never overwritten');
-      await adopt('wren');
-      expect(await s.area('growing', ownerId: 'wren').get('capsule'), isNull);
-      expect(await s.area('lists', ownerId: 'wren').get('wants'), isNull);
-    });
-
     test('forgetting one child profile leaves the other', () async {
       final LocalServices s = LocalServices.memory(childId: 'ivy');
       await s.area('lists', ownerId: 'ivy').put('wants', <Object?>['a']);
@@ -219,6 +190,24 @@ void main() {
       expect(await third.area('journal').get('e2'), 'written after the wipe');
     });
 
+    test('what is written after a wipe is still there after the next restart, under a key that was kept', () async {
+      final Directory dir = await Directory.systemTemp.createTemp('olive_services_test_');
+      addTearDown(() => dir.delete(recursive: true));
+      final _MemorySecure secure = _MemorySecure();
+      Future<LocalServices> boot() =>
+          LocalServices.boot(childId: 'ivy', guardianId: 'mom', isLive: true, secure: secure, rootOverride: dir);
+      final LocalServices first = await boot();
+      await first.area('journal').put('e1', 'before');
+      final String oldKey = secure.data[StoreCipherKeyring.keyName]!;
+      await first.wipeAll();
+      await first.area('journal').put('e2', 'after');
+      expect(secure.data[StoreCipherKeyring.keyName], isNotNull, reason: 'the new key is kept');
+      expect(secure.data[StoreCipherKeyring.keyName], isNot(oldKey));
+      final LocalServices second = await boot();
+      expect(await second.area('journal').get('e2'), 'after');
+      expect(second.area('journal').recovery, RecoveryKind.none);
+    });
+
     test('boot refuses a live demo-child scope before touching the disk', () async {
       final Directory dir = await Directory.systemTemp.createTemp('olive_services_test_');
       addTearDown(() => dir.delete(recursive: true));
@@ -234,5 +223,44 @@ void main() {
     expect(await LocalServices.current.area('lists').get('k'), isNull);
     expect(LocalServices.current.childId, 'demo-child');
     expect(LocalServices.current.isLive, isFalse);
+  });
+
+  group('adoptChildData: a placeholder shared by every account is emptied into its child', () {
+    LocalServices make() => LocalServices.memory(childId: 'guardian-device', isLive: true, demoSeeds: false);
+
+    test('it moves, the placeholder is left empty, and the next account finds nothing', () async {
+      final LocalServices s = make();
+      await s.area('lists').put('wants', <Object?>['bike']);
+      await s.area('journal').put('e1', 'private words');
+      await s.adoptChildData(to: 'child-a', from: const <String>['guardian-device']);
+      final LocalServices a = s.showing('child-a');
+      expect(await a.area('lists').get('wants'), <Object?>['bike']);
+      expect(await a.area('journal').get('e1'), 'private words');
+      expect((await s.store.namespaces()).where((String n) => n.startsWith('child.guardian-device.')), isEmpty);
+      await s.adoptChildData(to: 'child-b', from: const <String>['guardian-device']);
+      expect((await s.store.namespaces()).where((String n) => n.startsWith('child.child-b.')), isEmpty);
+    });
+
+    test("what is already the child's own wins; the other is set aside for her, never lost, and goes when she is forgotten", () async {
+      final LocalServices s = make();
+      await s.area('lists').put('wants', 'old');
+      await s.area('lists', ownerId: 'child-a').put('wants', 'hers');
+      await s.adoptChildData(to: 'child-a', from: const <String>['guardian-device']);
+      expect(await s.area('lists', ownerId: 'child-a').get('wants'), 'hers');
+      final List<String> kept = (await s.store.namespaces()).where((String n) => n.startsWith('child.kept-')).toList();
+      expect(kept, hasLength(1));
+      expect(await s.store.open(NamespaceSpec(name: kept.single)).get('wants'), 'old');
+      await s.forgetChild('child-a');
+      expect(await s.store.namespaces(), isEmpty);
+    });
+
+    test('the welcome answers waiting for a tablet, and what belongs to the grown-up, are left alone', () async {
+      final LocalServices s = make();
+      await s.area('onboarding').put('d', 'hers');
+      await s.area('learn').put('settings', 'the grown-up');
+      await s.adoptChildData(to: 'child-a', from: const <String>['guardian-device']);
+      expect(await s.area('onboarding').get('d'), 'hers');
+      expect(await s.area('learn').get('settings'), 'the grown-up');
+    });
   });
 }

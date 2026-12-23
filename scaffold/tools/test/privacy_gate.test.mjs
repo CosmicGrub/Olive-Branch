@@ -235,6 +235,13 @@ const URLCRED = j('postgres://', 'admin', ':', 'Zq8vK2mP9xLw', '@', 'db.internal
   check(g, 'an added line that looks like a diff header is content, and what follows it is still scanned',
     named('diff --git a/a.txt b/a.txt', '--- a/a.txt', '+++ b/a.txt', '@@ -1 +1,2 @@', '--- old text', '+++ /dev/null', `+${MAIL}`,
       'diff --git a/b.txt b/b.txt', '--- /dev/null', '+++ b/b.txt', '@@ -0,0 +1 @@', `+${MAIL}`), 'a.txt:email,b.txt:email');
+  const names = (...lines) => [...new Set(parseAddedLines(lines.join('\n')).paths)].join('|');
+  check(g, 'an empty new file is named', names('diff --git a/a b/.env b/a b/.env', 'new file mode 100644', 'index 0000000..e69de29'), 'a b/.env');
+  check(g, 'a quoted header is named', names('diff --git "a/q\\"x.jks" "b/q\\"x.jks"', 'new file mode 100644'), 'q"x.jks');
+  check(g, 'a rename is named by where it went', names('diff --git a/x.bin b/k.jks', 'similarity index 100%', 'rename from x.bin', 'rename to k.jks'), 'k.jks');
+  check(g, 'a deleted binary is not a finding', names('diff --git a/k.jks b/k.jks', 'deleted file mode 100644', 'Binary files a/k.jks and /dev/null differ'), '');
+  check(g, 'an added line that looks like a file header is still scanned',
+    parseAddedLines(['diff --git a/x b/x', '--- a/x', '+++ b/x', '@@ -0,0 +1,2 @@', `+++ ${MAIL}`, '+two'].join('\n')).added.map((a) => a.text).join('|'), `++ ${MAIL}|two`);
   check(g, 'scanText treats every line as added and numbers them',
     scanText(`ok\n${MAIL}\n`, 'msg', { identities: [] }).findings.map((f) => `${f.file}:${f.line}`).join(), 'msg:2');
   check(g, 'empty diff is clean, not an error', scanDiff('', { identities: [] }).findings.length, 0);
@@ -338,6 +345,18 @@ const URLCRED = j('postgres://', 'admin', ':', 'Zq8vK2mP9xLw', '@', 'db.internal
     check(g, 'the output REDACTS the value (not echoed in full)', r.stderr.includes(MAIL), false);
 
     git('reset', '-q', 'leak.md'); rmSync(join(repo, 'leak.md'));
+    // Real git output for files without text lines: the whole point of the sensitive-file rule.
+    for (const [name, bytes] of [['release.jks', Buffer.from([0xfe, 0xed, 0, 0xff, 1, 2, 3])], ['.env', Buffer.alloc(0)]]) {
+      writeFileSync(join(repo, name), bytes);
+      git('add', '-f', name);
+      const hit = run([]);
+      check(g, `PLANTED ${name} (${bytes.length ? 'binary' : 'empty'}) staged -> exit 1`, hit.status, 1);
+      check(g, `the ${name} hit names the file`, hit.stderr.includes(`${name}  [sensitive-file]`), true);
+      git('commit', '-q', '-m', 'planted');
+      check(g, `a branch that adds ${name} -> exit 1`, run(['--range', `${baseSha}...HEAD`]).status, 1);
+      git('reset', '-q', '--hard', baseSha);
+    }
+
     writeFileSync(join(repo, 'p.txt'), `path ${WINPATH}\n`);
     git('add', 'p.txt');
     check(g, 'PLANTED local path staged -> exit 1', run([]).status, 1);

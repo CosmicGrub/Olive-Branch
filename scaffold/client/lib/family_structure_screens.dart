@@ -246,8 +246,9 @@ class _FamilyStructureState extends State<FamilyStructureScreen> {
                   Align(alignment: Alignment.centerRight, child: TextButton(
                     key: Key('release_${r.entry.id}'),
                     onPressed: () async {
-                      await widget.ctx.service.release(widget.ctx.principal,
+                      final FamilyWrite w = await widget.ctx.service.release(widget.ctx.principal,
                           actorName: widget.ctx.actorName, yearsOld: widget.ctx.yearsOld, changeId: r.entry.id);
+                      if (mounted) _sayWhyNot(context, w);
                       await _load();
                     },
                     child: const Text('I have told her'))),
@@ -565,6 +566,24 @@ class _RhythmEditorState extends State<RhythmEditorScreen> {
       );
 }
 
+/// Why a change was not saved, in plain words.
+String _reasonWords(String r) => switch (r) {
+      'date_not_future' => 'Pick a day after today. For today, choose Now.',
+      'bad_date' => 'Pick a date for this change.',
+      'date_too_far' => 'That date is too far away. Pick one within two years.',
+      'locked_by_order' => 'This is set by a court order and cannot be changed here.',
+      'bad_story' => 'The story needs 1 to $maxStoryPages pages, each under $maxStoryPageChars characters.',
+      'bad_label' => 'The name is too long or has odd characters.',
+      'too_many_homes' => 'Up to $maxHomes homes.',
+      'too_many_people' => 'That is as many people as fit.',
+      'tell_first' => 'There is an earlier change to this that has not reached her yet. Tell her about that one first, or undo it in the change history.',
+      _ => 'That change could not be saved ($r).',
+    };
+
+void _sayWhyNot(BuildContext context, FamilyWrite w) {
+  if (!w.ok) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(_reasonWords(w.reason!))));
+}
+
 // ======================================================= preview and timing ===
 class ChangePreviewScreen extends StatefulWidget {
   const ChangePreviewScreen({super.key, required this.ctx, required this.intended, required this.op});
@@ -624,18 +643,6 @@ class _ChangePreviewState extends State<ChangePreviewScreen> {
     }
     Navigator.of(context).pop();
   }
-
-  String _reasonWords(String r) => switch (r) {
-        'date_not_future' => 'Pick a day after today. For today, choose Now.',
-        'bad_date' => 'Pick a date for this change.',
-        'date_too_far' => 'That date is too far away. Pick one within two years.',
-        'locked_by_order' => 'This is set by a court order and cannot be changed here.',
-        'bad_story' => 'The story needs 1 to $maxStoryPages pages, each under $maxStoryPageChars characters.',
-        'bad_label' => 'The name is too long or has odd characters.',
-        'too_many_homes' => 'Up to $maxHomes homes.',
-        'too_many_people' => 'That is as many people as fit.',
-        _ => 'That change could not be saved ($r).',
-      };
 
   Widget _miniHome(BuildContext context, String title, ChildView v, {Key? key}) => Expanded(
         child: Column(key: key, crossAxisAlignment: CrossAxisAlignment.start, children: <Widget>[
@@ -816,8 +823,9 @@ class _FamilyHistoryState extends State<FamilyHistoryScreen> {
           Align(alignment: Alignment.centerRight, child: TextButton(
             key: Key('histRelease_${r.entry.id}'),
             onPressed: () async {
-              await widget.ctx.service.release(widget.ctx.principal,
+              final FamilyWrite w = await widget.ctx.service.release(widget.ctx.principal,
                   actorName: widget.ctx.actorName, yearsOld: widget.ctx.yearsOld, changeId: r.entry.id);
+              if (context.mounted) _sayWhyNot(context, w);
               await _load();
             },
             child: const Text('I have told her'))),
@@ -864,8 +872,9 @@ class _AgeBandsState extends State<AgeBandsScreen> {
   }
 
   Future<void> _apply(Map<String, Object?> op) async {
-    await widget.ctx.service.addChange(widget.ctx.principal,
+    final FamilyWrite w = await widget.ctx.service.addChange(widget.ctx.principal,
         actorName: widget.ctx.actorName, yearsOld: widget.ctx.yearsOld, op: op, timing: Timing.now.toJson(), order: widget.ctx.order);
+    if (mounted) _sayWhyNot(context, w);
     await _load();
   }
 

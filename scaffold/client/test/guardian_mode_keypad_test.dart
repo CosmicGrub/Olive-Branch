@@ -212,13 +212,12 @@ void main() {
     });
 
     testWidgets('accessibility: only behind the PIN on her tablet, changes this device, and goes when Guardian mode goes', (t) async {
-      final AccessController access = AccessController(repository: MemoryAccessRepository());
+      final AccessController access = sharedAccess; // her tablet's own settings
       final bool before = access.value.largerTargets;
       await t.pumpWidget(MaterialApp(
           home: KioskShell(
         verifyPin: (_) async => true,
         verifyBiometric: () async => true,
-        access: access,
         child: const Text('child home'),
       )));
       await t.pumpAndSettle();
@@ -240,7 +239,7 @@ void main() {
       await t.tap(find.byKey(const Key('accessLarger')));
       await t.pumpAndSettle();
       expect(access.value.largerTargets, !before);
-      await t.tap(find.byKey(const Key('accessBack')));
+      await t.pageBack();
       await t.pumpAndSettle();
       expect(find.text('Guardian mode'), findsOneWidget);
       await open();

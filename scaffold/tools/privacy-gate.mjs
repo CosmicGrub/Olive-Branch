@@ -369,33 +369,41 @@ const unquote = (p) => {
   if (s.startsWith('"') && s.endsWith('"')) s = s.slice(1, -1).replace(/\\"/g, '"').replace(/\\\\/g, '\\');
   return s;
 };
-/** Destination path in "a/x b/x" (the text after "diff --git "): the only place an empty or binary file is named. */
-function headerPath(head) {
-  if (head.endsWith('"')) return unquote(/"((?:[^"\\]|\\.)*)"$/.exec(head)?.[0] ?? head);
-  const mid = (head.length - 1) / 2;
-  if (head[mid] === ' ' && head.slice(0, mid).replace(/^a\//, '') === head.slice(mid + 1).replace(/^b\//, '')) return head.slice(mid + 1);
-  const at = head.lastIndexOf(' b/'); // the two sides differ (a rename in a piped diff)
-  return at >= 0 ? head.slice(at + 1) : head;
+/**
+ * The path in a `diff --git` header, for files that have no `+++` line. Null when the two
+ * sides differ (a rename), which the `rename to` line names instead.
+ */
+function headerPath(rest) {
+  const quoted = /^("a\/(?:[^"\\]|\\.)*") ("b\/(?:[^"\\]|\\.)*")$/.exec(rest);
+  if (quoted) return unquote(quoted[2]).replace(/^b\//, '');
+  const half = (rest.length - 1) / 2;
+  const from = rest.slice(0, half), to = rest.slice(half + 1);
+  return from.startsWith('a/') && to.startsWith('b/') && from.slice(2) === to.slice(2) ? to.slice(2) : null;
 }
 /** Parse a unified diff into [{file, line, text}] added lines + [{file}] touched paths. */
 export function parseAddedLines(diff) {
   const added = [], paths = [];
-  let file = null, ln = 0;
-  let oldLeft = 0, newLeft = 0; // lines the current hunk still owes: inside it, a line that looks like a header is content
-  let header = null; // the current "diff --git" path, until another line names or deletes the file
-  const flush = () => { if (header !== null) paths.push(header.replace(/^b\//, '')); header = null; };
+  let file = null, ln = 0, oldLeft = 0, newLeft = 0, header = null;
   for (const raw of String(diff).split('\n')) {
-    if ((oldLeft > 0 || newLeft > 0) && /^[ +-]/.test(raw)) {
-      if (raw[0] !== '-') {
-        if (raw[0] === '+' && file !== null) added.push({ file, line: ln, text: raw.slice(1) });
-        ln++; newLeft--;
-      }
-      if (raw[0] !== '+') oldLeft--;
+    if (raw.startsWith('diff --git ')) {
+      // Binary, empty and mode-only files have no '+++' line, so this header is the only place they are named.
+      file = null; oldLeft = newLeft = 0; header = headerPath(raw.slice('diff --git '.length));
+      if (header !== null) paths.push(header);
       continue;
     }
-    if (raw.startsWith('diff --git ')) { flush(); oldLeft = newLeft = 0; file = null; header = headerPath(raw.slice(11)); continue; }
+    // Inside a hunk every line is content, even one that looks like a header ("++ x" added is "+++ x").
+    if (file !== null && (oldLeft > 0 || newLeft > 0)) {
+      if (raw.startsWith('+')) { added.push({ file, line: ln, text: raw.slice(1) }); ln++; newLeft--; }
+      else if (raw.startsWith('-')) oldLeft--;
+      else if (!raw.startsWith('\\')) { ln++; oldLeft--; newLeft--; }
+      continue;
+    }
+    if (raw.startsWith('deleted file')) {
+      if (header !== null) { paths.pop(); header = null; }
+      continue;
+    }
+    if (raw.startsWith('rename to ')) { paths.push(unquote(raw.slice('rename to '.length))); continue; }
     if (raw.startsWith('+++ ')) {
-      header = null;
       const p = unquote(raw.slice(4));
       if (p === '/dev/null') { file = null; continue; }
       file = p.replace(/^b\//, '');
@@ -403,12 +411,9 @@ export function parseAddedLines(diff) {
       continue;
     }
     if (raw.startsWith('--- ') || raw.startsWith('index ') || raw.startsWith('new file') ||
-        raw.startsWith('deleted file') || raw.startsWith('similarity') || raw.startsWith('rename ') ||
+        raw.startsWith('similarity') || raw.startsWith('rename ') ||
         raw.startsWith('old mode') || raw.startsWith('new mode') || raw.startsWith('Binary files')) {
-      if (raw.startsWith('deleted file')) header = null;
-      if (raw.startsWith('rename to ')) header = unquote(raw.slice(10));
       if (raw.startsWith('Binary files') && file === null) {
-        header = null;
         const m = /^Binary files .* and (.+) differ$/.exec(raw);
         if (m && m[1] !== '/dev/null') paths.push(unquote(m[1]).replace(/^b\//, ''));
       }
@@ -421,7 +426,6 @@ export function parseAddedLines(diff) {
     else if (raw.startsWith(' ')) ln++;
     // '-' lines and '\ No newline' do not advance the new-file line counter
   }
-  flush();
   return { added, paths };
 }
 
@@ -458,8 +462,7 @@ function git(args) {
 }
 const DIFF_OPTS = ['--no-color', '--no-ext-diff', '-U0', '--diff-filter=ACMR', '--no-renames', '--binary'];
 function stripBinaryBlobs(diff) {
-  // --binary emits base85 "literal" blocks; we only want the headers for those
-  // (parseAddedLines takes the path of a file with no "+++" line from its header).
+  // --binary emits base85 "literal" blocks; we only want the headers for those.
   const out = []; let skip = false;
   for (const l of diff.split('\n')) {
     if (l.startsWith('GIT binary patch')) { skip = true; continue; }

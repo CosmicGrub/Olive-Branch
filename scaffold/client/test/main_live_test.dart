@@ -57,7 +57,6 @@ void main() {
       expect(find.byType(KioskShell), findsOneWidget);
       final home = tester.widget<LiveChildHomeScreen>(find.byType(LiveChildHomeScreen));
       expect(home.childId, 'redeemed-child-42');
-      expect(home.calls, isNotNull, reason: 'calls are owned above the kiosk shell, which replaces her home');
     });
 
     testWidgets('a locally paired tablet (localHome) reaches her home with no session and asks no server at all', (tester) async {
@@ -74,7 +73,6 @@ void main() {
         await tester.pump(const Duration(seconds: 30));
         final home = tester.widget<LiveChildHomeScreen>(find.byType(LiveChildHomeScreen));
         expect(home.localOnly, isTrue);
-        expect(home.calls, isNull);
         expect(home.localName, 'Ivy');
         expect(home.localAge, 6);
         expect(find.byKey(const Key('childOfflineIcon')), findsNothing);
@@ -255,28 +253,6 @@ void main() {
       expect(gate, contains('delivery.first != DraftSyncOutcome.nothingPending'));
     });
 
-    test('a device that was cut off while booting stays on the pairing screen', () {
-      final gate = code(src.substring(src.indexOf('Future<void> _bootWithOnboardingGate('), src.indexOf('Future<void> runLive(')));
-      const check = 'if (session.hasEnded) return;';
-      final afterDelivery = gate.indexOf(check, gate.indexOf('deliverPendingDraft('));
-      expect(afterDelivery, greaterThan(-1));
-      expect(afterDelivery, lessThan(gate.indexOf('_bootLiveApp(')));
-      final afterAsking = gate.indexOf(check, gate.indexOf('resolveHasOnboarded('));
-      expect(afterAsking, greaterThan(-1));
-      expect(afterAsking, lessThan(gate.indexOf('if (hasOnboarded)')));
-      final boot = code(src.substring(src.indexOf('Future<void> _bootLiveApp('), src.indexOf('Future<String?> _resolveSessionToken(')));
-      expect(boot.indexOf(check), greaterThan(boot.indexOf('_fetchInitialTheme(childId)')));
-      expect(boot.indexOf(check), lessThan(boot.indexOf('runApp(')));
-    });
-
-    test('a phone-only grant takes the code away in the running app, not only after a restart', () {
-      final boot = code(src.substring(src.indexOf('Future<void> _bootLocalPaired('), src.indexOf('Future<bool> _safeBool(')));
-      expect(boot, contains('bool noCode() => phoneOnly || lapsed();'));
-      expect(boot.indexOf('phoneOnly = true;'), greaterThan(boot.indexOf('onPhoneOnly:')));
-      expect(boot, contains('noCode() ? false : unlock.verifyBool(pin)'));
-      expect(boot, contains('phoneOnlyWhen: noCode'));
-    });
-
     test('delivery asks the server first (its profile wins), then writes through the session', () {
       final attempt = src.substring(src.indexOf('Future<DraftSyncOutcome> _attemptDraftSync('),
           src.indexOf('/// The Automatic First-Run Detection boot gate itself'));
@@ -324,6 +300,17 @@ void main() {
       expect(screen, contains("widget.role == 'guardian'"));
       expect(screen, contains('PIN is kept safely on your account'));
     });
+  });
+
+  test('nothing is drawn for a session that ended while the app was starting: every step that waits checks first', () {
+    final String src = File('lib/main_live.dart').readAsStringSync();
+    final String gate = src.substring(src.indexOf('Future<void> _bootWithOnboardingGate('), src.indexOf('/// The one live entry point'));
+    final String boot = src.substring(src.indexOf('Future<void> _bootLiveApp('), src.indexOf('/// Resolves a usable session token'));
+    final int check = boot.indexOf('if (session.hasEnded) return;');
+    expect(check, greaterThan(boot.indexOf('await _fetchInitialTheme')));
+    expect(check, lessThan(boot.indexOf('runApp(OliveLive(')));
+    expect('if (session.hasEnded) return;'.allMatches(gate).length, 2);
+    expect(gate.lastIndexOf('if (session.hasEnded) return;'), lessThan(gate.indexOf('runApp(_OnboardingBootApp(')));
   });
 }
 

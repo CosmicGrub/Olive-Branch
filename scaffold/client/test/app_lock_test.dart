@@ -348,4 +348,15 @@ void main() {
       c.dispose();
     });
   });
+
+  testWidgets('a guard given another controller starts it (and it locks), and stops the old one', (tester) async {
+    final AppLockController a = await _controller(tester), b = await _controller(tester);
+    await tester.pumpWidget(_host(a));
+    await tester.pumpAndSettle();
+    expect(find.byType(AppLockScreen), findsOneWidget);
+    await tester.pumpWidget(_host(b));
+    await tester.pumpAndSettle();
+    expect(b.locked, isTrue, reason: 'the second controller was started');
+    expect(find.byType(AppLockScreen), findsOneWidget);
+  });
 }

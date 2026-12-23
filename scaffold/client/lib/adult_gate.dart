@@ -315,7 +315,8 @@ class _PhonePaneState extends State<_PhonePane> {
   @override
   void initState() {
     super.initState();
-    // Issued before _prove(): with nothing outstanding there is nothing to sign, and the first picture would stay unsigned.
+    // Issued here, before the proof is asked for: a lazy one would only be issued by the first build, after
+    // [_prove] had already found nothing outstanding to sign.
     _challenge = widget.unlock.host.issue(widget.purpose);
     unawaited(_prove());
   }

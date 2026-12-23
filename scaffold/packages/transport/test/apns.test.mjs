@@ -297,6 +297,26 @@ function fakeHttp2Erroring(mode) {
     streamErr.isClosed(), 'true');
 }
 
+// ===========================================================================
+// F · DEADLINE — a connection that never answers emits no error at all
+// ===========================================================================
+{
+  _resetApnsTokenCacheForTests();
+  let destroyed = false, cancelled = false, closed = false;
+  const stream = { setEncoding() {}, on() {}, end() {}, close() { cancelled = true; } };
+  const session = { request: () => stream, on() {}, close() { closed = true; }, destroy() { destroyed = true; } };
+  const send = async (extra) => {
+    try { await sendApns(MSG_PAYLOAD, { now: 1, timeoutMs: 40, ...extra }); return null; } catch (e) { return e; }
+  };
+  const own = await send({ http2Impl: { connect: () => session } });
+  check('F deadline', 'a silent APNs connection fails with apns_timeout', own?.code, 'apns_timeout');
+  check('F deadline', 'the request is cancelled and the owned session dropped', `${cancelled}/${destroyed}`, 'true/true');
+  destroyed = false;
+  const shared = await send({ session });
+  check('F deadline', 'on a shared session it times out too', shared?.code, 'apns_timeout');
+  check('F deadline', 'but the session stays open for the rest of the batch', `${destroyed}/${closed}`, 'false/false');
+}
+
 for (const k of ['APNS_KEY_P8', 'APNS_KEY_ID', 'APNS_TEAM_ID', 'APNS_TOPIC']) delete process.env[k];
 _resetApnsTokenCacheForTests();
 

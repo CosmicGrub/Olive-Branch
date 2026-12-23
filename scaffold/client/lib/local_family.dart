@@ -238,7 +238,20 @@ class LocalStoreLocalFamilyRepository implements LocalFamilyRepository {
   @override
   Future<void> save(LocalFamily family) => _ns.put(_key, family.toJson());
   @override
-  Future<void> clear() => _ns.delete(_key);
+  Future<void> clear() async {
+    await _ns.delete(_key);
+    await _ns.delete(_childKey);
+  }
+
+  /// Which child's data on this phone is this family's: the child it last showed while connected, so the home without a
+  /// connection opens on the same records. Null = the phone's own ([kLocalChildScope]). Goes with the family.
+  static const String _childKey = 'child';
+  Future<String?> loadChildScope() async {
+    final Object? v = await _ns.get(_childKey);
+    return v is String && v.isNotEmpty ? v : null;
+  }
+
+  Future<void> saveChildScope(String id) => _ns.put(_childKey, id);
 }
 
 /// The guardian label to offer for a role: "Mom", "Dad", or empty for someone else.

@@ -2447,8 +2447,8 @@ append-only.
 **Certified export (S-D13).** The bundle is v2 and self-describing: a roster of
 id, name and role; the message chain with its attestation; a `faultReport`; the
 call log; the custody order history; expenses and their event history; exchange
-arrival and running-late logs; doses. Care notes are never in it (§12.5).
-`bundleHash` is SHA-256 of
+arrival and running-late logs; doses. Care notes are not in it (12.5: a care
+note is not evidence). `bundleHash` is SHA-256 of
 `canonicalJson(bundle)` (sorted keys, ECMAScript number form, `-0` as `0`,
 non-finite a hard error), which a third party reproduces from the file;
 `verifyCertifiedBundle()` checks the hash, that the fault report matches a
@@ -2621,7 +2621,7 @@ POST   /v1/guardian-invites/:inviteId/claim     guardian session. An EXISTING ac
 POST   /v1/guardian-invites/:inviteId/confirm   inviter + own PIN. The ONLY step that creates the invited adult's
                                        guardianship edge, with the invite's role and scope, in the same transaction that
                                        consumes the invite and records a content-free `guardian_added` security event.
-                                       For a sitter, optional `accessHours` (whole hours, 1 to 336; 24 when absent) sets
+                                       For a sitter, optional `accessHours` (whole hours, 1 to 336; 336 when absent) sets
                                        when the access ends; the answer carries `accessEndsAt`.
 POST   /v1/guardian-invites/:inviteId/renew     inviter + own PIN + `accessHours`. A new end for a confirmed sitter,
                                        counted from now: longer, shorter, or again after it ran out. Never reopens
@@ -2802,6 +2802,16 @@ The direct (sideload) build of the app can update itself from the repository's G
 **Who sees it.** Grown-ups only. The child's shell and the kiosk never import the updater (`test/update_source_test.dart`), so the child sees no update screen, count, prompt or error.
 
 **What it does not promise.** An update from GitHub is as trustworthy as the GitHub account that publishes it: whoever can publish a release there can publish one the app will offer, which is why the signed-manifest path is kept. The preview builds are debug-signed with Flutter's public debug key, so they only update a copy signed the same way. The tablet is updated by installing on it directly, or (signed path only) from the grown-up phone over the family link. Not run on a device. Tests: `test/update_github_test.dart`, `tools/test/version_sync.test.mjs`.
+
+### 7.25 Whose data, whose device: rules the review findings settled
+
+- **One child, one place** (`local_services.dart`, `guardian_boot.dart`). `LocalServices.current.childId` is the child being shown; a screen that names no child and one that names her read and write the same namespace. A phone with no connected child uses the one scope `local-child`. `adoptChildData` empties the old shared placeholders (`pending-device`, `guardian-device`, the development child) into the child being shown, once; where both hold something `child_data_merge.dart` joins them (medicines and expenses, separate items; of two emergency cards the later is the card and the other is the newest entry in its history) and what cannot be joined without guessing is kept whole, sealed, under `child.kept-*`, which `forgetChild` also removes. A family on the phone remembers which child it last showed while connected, so its records are there before connecting, while connected and after a connection ends; another account that connects next sees none of them. There is no screen that shows a set-aside copy.
+- **No made-up child** (`findLiveChild`). Known, not added yet, or unknown today are three different answers. Not added opens the family account where it stopped; unknown says the server is needed once. A local family on the phone opens its own home in both cases.
+- **The key after a wipe** (`StoreCipherKeyring.live`). The open store asks the keyring for its key each time, so after an erase the next write makes a key that is kept.
+- **Her copy** (`own_copy.dart`). `complete` means the file checked AND every area was readable; only a complete copy is recorded as made. Closing the grown-ups' access does not wait for that.
+- **A paired tablet's gate** (`paired_tablet_gate.dart`) and **her calls above the lock** (`child_calls.dart`) are the single places for those two decisions.
+- **Sitters.** A sitter's edge ends when the inviter chose, 14 days at most, and is renewed by the inviter or by a new invite. View-only guardians hold no power over invites or devices.
+- **Play** (`play_session.dart`). A guest's hello to a new dealer session names no session, so the dealer counts from the number in it. A kept message that is not acknowledged is resent after 2, 4, 8, 16 and 32 seconds, then waits for the devices to meet again.
 
 ## §8 UI architecture
 
@@ -4503,8 +4513,8 @@ Getting named on a court's approved-tools list is worth more than any ad spend.
 - Moderation on any free-text between a child and a non-guardian adult.
 - Block paths, safety contact, escalation route.
 - **Sitter and step-parent tokens are time-boxed and revocable.** A sitter's access
-  ends by itself: the parent picks how long when they say yes (1 hour to 14 days, 24
-  hours when nothing is picked) and can set a new end later with their PIN. It is
+  ends by itself: the parent picks how long when they say yes (1 hour to 14 days; the app
+  suggests 24 hours, and a client that sends nothing gets 14 days) and can set a new end later with their PIN. It is
   `guardianship.expires_at`, checked on every request, so nothing has to run for it to
   end. A sitter let in before this existed has no end until a parent sets one. A
   step-parent's access is not timed yet. No link-style token
@@ -5528,11 +5538,6 @@ in the preview build. A one-line band says it is on this device only and, when t
 opens the same code screen; a successful redeem stores the identity first and boots the connected guardian shell exactly as before.
 Signing out of a connected device with a local family returns to the offline home instead of a bare code screen.
 
-**One place for her data while she has no id.** The offline home, everything under More and the phone's own storage all use the owner
-`guardian-device` (`kOfflineChildScope`). Earlier builds also kept the same child's notes under `pending-device` and under the seeded
-default child id; each boot brings what is still there into the scope being shown (`LocalServices.gatherChildData`), once: the newest copy
-of each item wins, a copy that loses is set aside in quarantine (§8.16.1), and the old scope is emptied. `onboarding` and `outbox` stay put.
-
 ### 8.5.10 Her locked age, and "My people"
 
 **The age lock, wired.** On the Kid's first run the age picker offers **5 to 15** and says "A grown-up can change this later."; what she
@@ -5879,7 +5884,7 @@ pairing behaves.** Every client file keeps the UNVERIFIED header; nothing here h
 
 **Hostile and awkward cases, each asserted.** A typo, a name with a control character, an over-long name, a future or 18-year-old birth date, an easy PIN, a role or email that cannot be right: none is sent. An invite code is a UUID and nothing else (it goes into a URL path), so `../../me`, a query string or a pasted quote never reaches the network; pasted quotes and line breaks are cleaned. A phone already signed in cannot make or join a second account (it would overwrite the first account's key). An invite someone else already opened is not taken over (a second phone gets "an account was already made from this invite", signs in as no one and holds nothing); if this phone's own note of having opened an invite was lost, joining carries on instead of getting stuck. Two taps are one request. A stale session is renewed once with the phone's own key; a phone removed from the account is told to sign in again and its key is cleared. A proxy's HTML error page, a truncated reply or a list with odd entries is a calm "the server had a problem" or is ignored, not a crash (`api_client.dart` now reads bodies through `_bodyMap` and `_mapList`). A 200 that is not the server's own `{ok: true}` (a Wi-Fi login page, a proxy) is not success for confirm, turn away, cancel or claim: it says Olive cannot be sure it went through, and nobody is added. Signing out from the hub, or a different grown-up connecting a code on the same phone, forgets the account note (its child and any half-finished join), so the next grown-up never opens on the previous account's child; "Clear data on this device" also forgets an invite being joined, and still leaves the pairing key alone. Five wrong PINs lock the account's PIN for 15 minutes, as the server says.
 
-**The connected shell opens on the right child.** A phone signed in by pairing code used to open on the build's seeded child. `guardian_boot.dart` now resolves the child (`resolveLiveChildId`): a build that names one keeps it; otherwise the child recorded when this phone's account added her; otherwise the old default. Only the first child is used; a picker for several is not built.
+**The connected shell opens on the right child.** A phone signed in by pairing code used to open on the build's seeded child. `guardian_boot.dart` now resolves the child (`findLiveChild`): a build that names one keeps it; otherwise the child recorded when this phone's account added her; otherwise the first the server lists for the account, which is then remembered. There is no default child (7.25). Only the first child is used; a picker for several is not built.
 
 **NOT BUILT (kept honest).** (1) **Not run on a device.** It was proved headless against an in-memory server that checks every request against the real route table, a contract test that parses the server source, and once over real HTTP against a throwaway local server (`family_account_live_server_test.dart`, skipped in CI unless a server is named). (2) **Recovery needs the operator.** A grown-up who loses every signed-in phone gets back in with a recovery code from whoever runs the server plus the account PIN (§7.21, `RecoverAccountScreen` under Sign in); with no PIN, or having forgotten it, there is no way back. No passkey sign-in (the WebAuthn login route needs the account id and is not wired). (3) **No verified email.** An account made by sign-up has no email. It may now claim an invite on the invite id alone, and the inviter sees its name and says yes with their PIN (§7.21); an account that does have an email must match the invited one. (4) **No mailer and no deep link**: the invite code is handed over by the sender (copy, then paste); there is no QR for it. (5) **No route to remove a co-guardian**, so none is offered. (6) The invitee cannot see a decline directly; they learn it when they check ("They decided not to add you this time"). (7) The account is not tied to the family ledger or family sync. (8) Time zones are the phone's short list; the phone has no zone database to turn "same as this phone" into a region name.
 
@@ -7105,9 +7110,6 @@ versioned.
   missing migration step) is copied to `quarantine/` — kept, never deleted, so
   it can be recovered by hand — and the namespace starts empty. The app keeps
   running; nothing here throws on a damaged file.
-- **Two copies of one thing.** When documents kept for one child under several
-  ids are brought together, a copy that is not the one shown goes to
-  `quarantine/` too (reason `conflict`) before it is replaced.
 - **Bounded.** Each namespace has a byte ceiling; a write past it is refused
   (`LocalStoreFull`) and the stored data is untouched. Nothing is ever silently
   evicted to make room, and a single stored picture is capped separately so one
@@ -7173,7 +7175,7 @@ drift. Nothing is written that is not in it.
 | `guardian.local-guardian.screenshares` | On a grown-up's device only: the pictures of a screen another grown-up sent here (at most three, until each expires or is put away), what this phone sent and is still waiting to hand over or take back, a mark for each one put away or taken back so a late copy is dropped, and one quiet family-history line per share (who shared a screen with whom, never the picture). Never on a child's device, never in her app (section 8.5.9). | **Yes** |
 | `guardian.local-guardian.familysync` | On a grown-up's device: the updates the grown-ups' phones have shared with each other (so far the emergency card, §8.24.9), each one sealed and signed by the phone that wrote it, a note of what the other phone last said it holds, and a short note of any refused duplicate-counter update (§8.24.9). A child's device holds none and cannot open one. Nothing is uploaded; an update leaves the phone only when a grown-up copies it. | **Yes** |
 | `child.pending-device.onboarding` | The welcome answers she gave before the device was connected (§8.5.6): name, age, whether the age was locked (§8.5.10), a boy-or-girl tap, colour, birthday month and day, each optional, and that the questions are finished. Deleted once the server has them or already had its own. No score or count. | No |
-| `device.account` | On a grown-up's phone, only if they used the optional family account (§8.5.13): how far setup got (made an account, added a child) and the id of the child added to the account. An id, never her name. Also the id of the first account that connected on this phone, so another account signing in here later does not open its records; never a PIN, an invite code or a sign-in key (the sign-in key and an invite opened here and not finished live only in the phone's secure storage, which a device wipe does not touch). Nothing else needs it; a device wipe removes it. | **Yes** |
+| `device.account` | On a grown-up's phone, only if they used the optional family account (§8.5.13): how far setup got (made an account, added a child) and the id of the child added to the account. An id, never her name; never a PIN, an invite code or a sign-in key (the sign-in key and an invite opened here and not finished live only in the phone's secure storage, which a device wipe does not touch). Nothing else needs it; a device wipe removes it. | **Yes** |
 | `device.role` | Who is using this device (§8.5.8): one word, kid, mom, dad or other. Not a name, not personal data; the only area not owned by a child or a grown-up. A wipe removes it and the device asks again. | No |
 | `guardian.local-guardian.localfamily` | The family a grown-up set up on the device with no server (§8.5.9): their name and label, her first name, age (locked) and home time zone. Never uploaded. | **Yes** |
 | `guardian.local-guardian.localpin` | The grown-up's PIN for this device only (§8.5.9): PBKDF2-HMAC-SHA256 hash, salt, round count and the count toward a 15 minute lock, plus the app-lock choices (lock on leaving, delay, hide in recent apps). Never the PIN itself; not the account PIN; never sent. | **Yes** |

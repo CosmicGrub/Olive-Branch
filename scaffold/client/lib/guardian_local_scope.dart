@@ -21,6 +21,10 @@ import 'family_state.dart';
 import 'local_services.dart';
 import 'screen_share.dart';
 
+/// The child of a grown-up's phone that is not connected to a server: one family, one child, one place for everything
+/// written about her here.
+const String kLocalChildScope = 'local-child';
+
 class GuardianLocalServices {
   GuardianLocalServices({required this.roles, required this.families, required this.pin, this.recovery,
       AppLockPrefsRepository? lockPrefs, this.shares})

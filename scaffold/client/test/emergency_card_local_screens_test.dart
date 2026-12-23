@@ -216,6 +216,23 @@ void main() {
       expect(find.text("Couldn't reach the server"), findsOneWidget);
       expect(find.textContaining('Penicillin'), findsNothing);
     });
+
+    testWidgets('changing the card while it stands in for an unreachable server shows the change at once', (t) async {
+      final EmergencyCardService s = await written();
+      await pump(t, EmergencyCardScreen(
+          childName: 'Ivy', baseUrl: 'http://api.test', guardianId: 'ga', childId: 'child-a',
+          httpClient: server(fail: true), localService: s, principal: gA));
+      await t.ensureVisible(find.byKey(const Key('editLocalCard')));
+      await t.tap(find.byKey(const Key('editLocalCard')));
+      await t.pumpAndSettle();
+      await t.enterText(find.byKey(const Key('cardAllergies')), 'Bee stings');
+      await t.ensureVisible(find.byKey(const Key('saveCard')));
+      await t.tap(find.byKey(const Key('saveCard')));
+      await t.pumpAndSettle();
+      expect(find.textContaining('Bee stings'), findsOneWidget);
+      expect(find.textContaining('Penicillin (rash)'), findsNothing);
+      expect(find.text("Couldn't reach the server, so this is the card saved on this device."), findsOneWidget);
+    });
   });
 
   group('the editor', () {

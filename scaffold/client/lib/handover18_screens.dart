@@ -245,9 +245,9 @@ class _WhatYouGetState extends State<WhatYouGetScreen> {
         widget.services ?? LocalServices.current, childName: widget.childName, now: _now(),
         childId: widget.childId, documentsDirectory: widget.documentsDirectory);
       if (!mounted) return;
-      // Recorded only when the file was read back and matches, and nothing was left out of it: this record is what lets
-      // the tablet's own copy be removed after 30 days. A copy that did not check is not a saved copy.
-      if (res.verified && res.complete && _rec.chosen && _rec.choice!.makesCopy) {
+      // Recorded only when the file was read back and matches, and nothing of hers was left out of it: recording it starts
+      // the 30 days after which our copy goes, and a part that could not be read exists nowhere else.
+      if (res.complete && _rec.chosen && _rec.choice!.makesCopy) {
         final HandoverRecord r = _rec.copyMade(_now(), res.path);
         await _repo.saveHandover(r);
         if (!mounted) return;
@@ -269,8 +269,8 @@ class _WhatYouGetState extends State<WhatYouGetScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final bool saved = _result != null && _result!.verified && _result!.complete;
-    final bool partial = _result != null && _result!.verified && !_result!.complete;
+    final bool saved = _result != null && _result!.complete;
+    final bool partly = _result != null && _result!.verified && !_result!.complete;
     return TeenPage(title: 'What you get', bodyKey: const Key('whatYouGet'), children: <Widget>[
       OliveCard(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: <Widget>[
         _head(context, 'What is in it'),
@@ -298,25 +298,28 @@ class _WhatYouGetState extends State<WhatYouGetScreen> {
       Text('Nobody is told.', key: const Key('copyNobodyTold'), style: OliveText.cap(context)),
       if (saved)
         OliveBanner('Saved to this tablet: ${_result!.path}', tone: OliveTone.ok, icon: 'check', key: const Key('copySaved')),
-      if (partial)
-        OliveBanner('Saved to this tablet: ${_result!.path}. Some of your things could not be read, so this copy is not whole. '
-            'You can make it again.', tone: OliveTone.warn, icon: 'warn', key: const Key('copyPartial')),
+      if (partly)
+        OliveBanner('Saved, but not all of it. This tablet could not read '
+            '${_result!.unread.map(ownCopyAreaWords).join(', ')}. The rest is here: ${_result!.path}. '
+            'Nothing here will be removed. You can make it again, or ask someone you trust to help.',
+            tone: OliveTone.warn, icon: 'warn', key: const Key('copyPartly')),
       if (_failed)
         const OliveBanner('That could not be saved just now. Nothing was changed.', tone: OliveTone.warn, icon: 'warn', key: Key('copyFailed')),
-      if (saved && _rec.chosen && _rec.choice == HandoverChoice.take) ...<Widget>[
+      // Closing the access is her choice and does not wait for a perfect copy; only our removing anything does.
+      if ((saved || partly) && _rec.chosen && _rec.choice == HandoverChoice.take) ...<Widget>[
         OliveCard(key: const Key('copyServerSteps'), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: <Widget>[
           _head(context, 'Closing your grown-ups’ access'),
           const SizedBox(height: 6),
           Text('That part is done online, and this tablet cannot do it with no connection. '
               'The button below tries it for real and tells you plainly if it cannot. '
-              'On this tablet, our copy is kept for 30 days and then removed.',
+              '${saved ? 'On this tablet, our copy is kept for 30 days and then removed.' : 'On this tablet, everything of yours stays.'}',
               style: OliveText.body(context)),
           const SizedBox(height: 10),
           OliveButton('Close it now', key: const Key('copyCloseAccess'), kind: OliveButtonKind.tonal, full: true,
               onPressed: () => _go(context, TakeAndGoScreen(childName: widget.childName, childId: widget.childId ?? LocalServices.current.childId))),
         ])),
       ],
-      if (saved && widget.afterCopyToGoodbye)
+      if ((saved || partly) && widget.afterCopyToGoodbye)
         OliveButton('Your last page here', key: const Key('copyToGoodbye'), kind: OliveButtonKind.ghost, full: true,
             onPressed: () => _go(context, HandoverGoodbyeScreen(childName: widget.childName, repository: _repo))),
     ]);

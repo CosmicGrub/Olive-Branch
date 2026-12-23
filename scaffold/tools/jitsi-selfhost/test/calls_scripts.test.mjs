@@ -65,6 +65,7 @@ ok(/^JWT_ACCEPTED_AUDIENCES=jitsi$/m.test(envAfter) && /^JWT_ACCEPTED_ISSUERS=ol
 const last = (txt, k) => (txt.match(new RegExp(`^${k}=.*$`, 'gm')) || ['=']).pop().split('=')[1];
 const roles = (txt) => ['XMPP_MUC_MODULES', 'JICOFO_ENABLE_AUTH', 'ENABLE_AUTO_OWNER'].map((k) => last(txt, k)).join(' ');
 ok(roles(envAfter) === 'token_affiliation 0 0', `the token decides who moderates, Jicofo promotes nobody (got "${roles(envAfter)}")`);
+ok(/^XMPP_MUC_MODULES=token_affiliation$/m.test(envAfter) && /^ENABLE_AUTO_OWNER=0$/m.test(envAfter), 'moderator rights follow the token: affiliation module on, first-joiner owner off');
 ok(!r.stdout.includes(sec) && !r.stderr.includes(sec), 'the secret is never printed');
 ok(/https:\/\/192\.168\.1\.50:8443/.test(r.stdout), 'prints the LAN URL');
 ok(/10000/.test(r.stdout) && /3478/.test(r.stdout), 'names the UDP media and TURN ports');
@@ -88,6 +89,22 @@ r = run('calls-on.sh', ['--timeout', '3', '--recreate'], { FAKE_RUNNING: '1', FA
 const upgraded = readFileSync(join(stackDir, '.env'), 'utf8');
 ok(r.status === 0 && roles(upgraded) === 'my_module,token_affiliation 0 0', `--recreate adds the rule and keeps the owner's own modules (got "${roles(upgraded)}")`);
 ok(upgraded.match(/^JWT_APP_SECRET=/gm).length === 1 && upgraded.includes(`JWT_APP_SECRET=${sec}`), '... without touching the secret');
+
+ok(readFileSync(join(stackDir, '.env'), 'utf8').match(/^XMPP_MUC_MODULES=/gm).length === 1, 'the moderator block is added exactly once');
+
+// ---- a stack set up before the moderator block existed: JWT on, first joiner still owns the room
+const oldStack = `${baseEnv}JWT_APP_SECRET=${sec}\nXMPP_MUC_MODULES=muc_census\nENABLE_AUTO_OWNER=1\n`;
+writeFileSync(join(stackDir, '.env'), oldStack);
+clearLog();
+r = run('calls-on.sh', ['--timeout', '3'], { FAKE_RUNNING_ANY: '1', FAKE_RUNNING: '1' });
+ok(r.status === 2 && /--recreate/.test(r.stderr), 'an older running stack is not declared ON while anyone can own the room');
+ok(!/ up -d/.test(logText()) && readFileSync(join(stackDir, '.env'), 'utf8') === oldStack, '... and nothing is changed without --recreate');
+r = run('calls-on.sh', ['--timeout', '3', '--recreate'], { FAKE_RUNNING_ANY: '1', FAKE_RUNNING: '1' });
+const upgraded = readFileSync(join(stackDir, '.env'), 'utf8');
+const last = (k) => (upgraded.match(new RegExp(`^${k}=.*$`, 'gm')) || []).pop();
+ok(r.status === 0 && last('XMPP_MUC_MODULES') === 'XMPP_MUC_MODULES=muc_census,token_affiliation', '--recreate adds the module and keeps the ones already listed');
+ok(last('ENABLE_AUTO_OWNER') === 'ENABLE_AUTO_OWNER=0', '--recreate turns the first-joiner owner off');
+ok(last('JWT_APP_SECRET') === `JWT_APP_SECRET=${sec}`, '... without rotating the secret');
 
 // ---- refusals ---------------------------------------------------------------------------------
 writeFileSync(join(stackDir, '.env'), baseEnv);

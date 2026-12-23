@@ -42,6 +42,7 @@ class PlaySessionController extends ChangeNotifier implements PlayLink {
     this.store,
     List<int> Function()? sidBytes,
     this.quietEndAfter = const Duration(minutes: 30),
+    this.resendAfter = const Duration(seconds: 2),
     this.onLegacy,
     Timer Function(Duration, void Function())? timerFactory,
   })  : _makeTimer = timerFactory ?? Timer.new,
@@ -71,6 +72,15 @@ class PlaySessionController extends ChangeNotifier implements PlayLink {
   final Duration? quietEndAfter;
   final Timer Function(Duration, void Function()) _makeTimer;
 
+  /// How long a message that did not get through waits before it is sent again. Doubles each time, [_maxResends] at most.
+  final Duration resendAfter;
+  static const int _maxResends = 5;
+  Timer? _resendTimer;
+  int _resends = 0;
+
+  /// The dealer's newest state did not leave this device. States are not kept like moves, so this is what brings it again.
+  bool _stateUnsent = false;
+
   /// The one-release shim for the old, un-enveloped dialects: called with the raw message when it has no `v`.
   final void Function(Map<String, dynamic> raw)? onLegacy;
 
@@ -78,14 +88,6 @@ class PlaySessionController extends ChangeNotifier implements PlayLink {
   StreamSubscription<PlayInbound>? _inSub;
   StreamSubscription<PeerPresence>? _presSub;
   Timer? _quietTimer;
-
-  /// Waits between tries when the other device is still there but a send did not get through. Bounded: after the last
-  /// one the message is still kept, and the next message or the next away-and-back sends it.
-  static const List<Duration> resendAfter = <Duration>[
-    Duration(seconds: 1), Duration(seconds: 3), Duration(seconds: 8), Duration(seconds: 20),
-  ];
-  Timer? _resendTimer;
-  int _resendTry = 0;
   bool _disposed = false;
 
   PlayNoticeKind _notice = PlayNoticeKind.none;
@@ -144,11 +146,11 @@ class PlaySessionController extends ChangeNotifier implements PlayLink {
     }
     if (p == PeerPresence.away) {
       _notice = PlayNoticeKind.away;
+      _resendTimer?.cancel(); // finding each other again resends what was kept
       _armQuiet();
       _changed();
     } else {
       _everPresent = true;
-      _resendTry = 0;
       _quietTimer?.cancel();
       _notice = PlayNoticeKind.none;
       _changed();
@@ -173,26 +175,11 @@ class PlaySessionController extends ChangeNotifier implements PlayLink {
       await _resendRetained(); // anything kept goes first, so a newer state never overtakes an older ordered message
       await _sendState();
     }
+    if (session.unacked.isNotEmpty) _armResend(fresh: true);
   }
 
   // ------------------------------------------------------------- sending --
-  Future<bool> _sendEnv(PlayEnvelope e) async {
-    final bool ok = await transport.send(e.toJson());
-    if (!ok) _armResend();
-    return ok;
-  }
-
-  /// A send failed while the other device still counts as here, so no away-and-back will ever bring it again.
-  void _armResend() {
-    if (_disposed || _endedForGood || _resendTimer != null || _resendTry >= resendAfter.length) return;
-    if (transport.currentPresence != PeerPresence.present) return; // coming back resends
-    _resendTimer = _makeTimer(resendAfter[_resendTry++], () async {
-      _resendTimer = null;
-      if (_disposed || _endedForGood || transport.currentPresence != PeerPresence.present) return;
-      await _announce(); // a guest's hello is answered, and the answer makes it resend what it kept
-      if (_resendTimer == null) _resendTry = 0; // everything got through
-    });
-  }
+  Future<bool> _sendEnv(PlayEnvelope e) => transport.send(e.toJson());
 
   /// Everything that may never leave this device in a state or a move: the game's own hidden keys, and a seed in any game.
   late final List<String> _neverCross = <String>[...neverSentKeys, ...spec.allHiddenKeys];
@@ -204,6 +191,35 @@ class PlaySessionController extends ChangeNotifier implements PlayLink {
     }
   }
 
+  /// Sends a message that is kept until it is acknowledged, and tries again a few times if it did not get through while
+  /// the other device is still there (nothing else would: a hello only happens when it goes away and comes back). The
+  /// guest of a dealt game always waits for an answer, so for it silence counts as not getting through.
+  Future<void> _sendKept(PlayEnvelope e) async {
+    final bool sent = await _sendEnv(e);
+    if (!sent || (spec.authorityModel && !ctx.isAuthority)) _armResend(fresh: true);
+  }
+
+  bool get _somethingWaits => session.unacked.isNotEmpty || _stateUnsent;
+
+  void _armResend({required bool fresh}) {
+    if (fresh) _resends = 0;
+    _resendTimer?.cancel();
+    if (_disposed || _endedForGood || !_somethingWaits || _resends >= _maxResends) return;
+    _resendTimer = _makeTimer(resendAfter * (1 << _resends), () async {
+      if (_disposed || _endedForGood || !_somethingWaits) return;
+      if (transport.currentPresence != PeerPresence.present) return;
+      _resends++;
+      await _resendRetained();
+      // It may have arrived and only the answer was lost: the dealer drops the second copy, so ask where things stand.
+      if (!ctx.isAuthority) {
+        await _requestState();
+      } else if (_stateUnsent) {
+        await _sendState(retry: true);
+      }
+      _armResend(fresh: false);
+    });
+  }
+
   @override
   Future<void> sendMove(Map<String, dynamic> payload) async {
     if (_endedForGood) return;
@@ -212,19 +228,17 @@ class PlaySessionController extends ChangeNotifier implements PlayLink {
       blockedSends++;
       return;
     }
-    _resendTry = 0;
-    await _sendEnv(session.stamp(PlayKind.move, spec.id, p: payload));
+    await _sendKept(session.stamp(PlayKind.move, spec.id, p: payload));
   }
 
   @override
   Future<void> broadcastState() async {
     if (!ctx.isAuthority || _endedForGood) return;
-    _resendTry = 0;
     await _sendState();
     await _persist();
   }
 
-  Future<void> _sendState() async {
+  Future<void> _sendState({bool retry = false}) async {
     final Map<String, dynamic>? payload = game.stateFor(transport.peerSeat);
     if (payload == null) return;
     // The hidden-information rule (E6): a state sent to the other device never carries what this one must keep.
@@ -233,7 +247,9 @@ class PlaySessionController extends ChangeNotifier implements PlayLink {
       debugPrint('play_session: refusing to send a state that carries hidden or forbidden keys');
       return;
     }
-    await _sendEnv(session.stamp(PlayKind.state, spec.id, p: payload, d: stateDigest(game.publicDigestInput())));
+    final bool waited = _stateUnsent;
+    _stateUnsent = !await _sendEnv(session.stamp(PlayKind.state, spec.id, p: payload, d: stateDigest(game.publicDigestInput())));
+    if (_stateUnsent && !retry) _armResend(fresh: !waited); // still the same trouble: do not start counting again
   }
 
   Future<void> _requestState() async {
@@ -321,7 +337,7 @@ class PlaySessionController extends ChangeNotifier implements PlayLink {
     _lastHelloSid = session.sid;
     if (newSession) {
       // A new dealer session: say hello back so it counts us from here, and ask where the game stands.
-      await _sendEnv(session.stamp(PlayKind.hello, spec.id, p: <String, dynamic>{'resume': game.started}));
+      await _helloFromHere(resume: game.started);
     }
     if (newSession || !game.started) await _requestState();
     await _resendRetained();
@@ -330,12 +346,19 @@ class PlaySessionController extends ChangeNotifier implements PlayLink {
   /// The dealer is missing a message of ours that we no longer have (more than [maxUnacked] piled up while it was
   /// away). Start counting afresh from here; the dealer answers with where the game stands, which is the truth.
   Future<void> _rebaseIfLost(int peerHasSeen) async {
-    if (!session.overflowed) return;
+    if (peerHasSeen >= session.sendN) return; // nothing is missing
     if (session.unacked.isNotEmpty && session.unacked.first.n == peerHasSeen + 1) return;
     session.overflowed = false;
     session.unacked = <PlayEnvelope>[];
+    await _helloFromHere(resume: false);
+  }
+
+  /// A guest's hello that names no session: the dealer then counts this device from the number in it. A hello that named
+  /// the session would be a resume, which changes no counter, and a dealer that restarted would be waiting for a first
+  /// message this device sent long ago.
+  Future<void> _helloFromHere({required bool resume}) async {
     await _sendEnv(PlayEnvelope(sid: '', n: session.sendN, ack: session.lastPeerN, t: PlayKind.hello, g: spec.id,
-        p: <String, dynamic>{'resume': false}));
+        p: <String, dynamic>{'resume': resume}));
   }
 
   Future<void> _onState(PlayEnvelope env) async {
@@ -374,7 +397,7 @@ class PlaySessionController extends ChangeNotifier implements PlayLink {
     if (!game.finished || _rematch != PlayRematch.none || _endedForGood) return;
     _rematch = PlayRematch.asked;
     _changed();
-    await _sendEnv(session.stamp(PlayKind.rematch, spec.id));
+    await _sendKept(session.stamp(PlayKind.rematch, spec.id));
   }
 
   /// "Never mind": quietly forget the ask on this side. The other side is not told anything.
@@ -388,7 +411,7 @@ class PlaySessionController extends ChangeNotifier implements PlayLink {
   /// The other side asked and this side says yes.
   Future<void> acceptRematch() async {
     if (_rematch != PlayRematch.offered || !game.finished) return;
-    await _sendEnv(session.stamp(PlayKind.rematchOk, spec.id));
+    await _sendKept(session.stamp(PlayKind.rematchOk, spec.id));
     if (ctx.isAuthority) {
       await _doRematch();
     } else {
@@ -413,7 +436,7 @@ class PlaySessionController extends ChangeNotifier implements PlayLink {
     }
     if (_rematch == PlayRematch.asked) {
       // Both asked: that is a yes.
-      await _sendEnv(session.stamp(PlayKind.rematchOk, spec.id));
+      await _sendKept(session.stamp(PlayKind.rematchOk, spec.id));
       if (ctx.isAuthority) await _doRematch();
       return;
     }

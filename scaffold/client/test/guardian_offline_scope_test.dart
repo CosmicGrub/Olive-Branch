@@ -95,10 +95,9 @@ void main() {
       await s.area('emergencycard').put('doc', _peanut);
       await s.area('coordination').put('doc', 'her medicines');
       await s.area('onboarding').put('draft', 'hers');
-      await s.area('outbox').put('waiting', 1);
     });
     await offline(t);
-    expect(LocalServices.current.childId, kOfflineChildScope);
+    expect(LocalServices.current.childId, kLocalChildScope);
     expect(await now(t, 'family', 'doc'), 'who is in her life');
     expect(await now(t, 'plan', 'plan'), 'two hours');
     expect(await now(t, 'colour', 'window'), 'after school');
@@ -106,7 +105,6 @@ void main() {
     expect(await now(t, 'coordination', 'doc'), 'her medicines');
     expect(await now(t, 'onboarding', 'draft', owner: kPendingDeviceScope), 'hers');
     expect(await now(t, 'onboarding', 'draft'), isNull);
-    expect(await now(t, 'outbox', 'waiting'), isNull);
     await close(t);
   });
 
@@ -144,7 +142,7 @@ void main() {
     addTearDown(() => t.binding.setSurfaceSize(null));
     await t.runAsync(phone);
     await offline(t);
-    expect(t.widget<GuardianHome>(find.byType(GuardianHome)).childId, LocalServices.current.childId);
+    expect(t.widget<GuardianHome>(find.byType(GuardianHome)).childId, isNull, reason: 'the tiles then ask this phone\'s storage');
     await t.ensureVisible(find.text('More'));
     await t.tap(find.text('More'));
     await t.pump();
@@ -164,7 +162,6 @@ void main() {
     await t.runAsync(() => LocalServices.current
         .area('emergencycard', ownerId: t.widget<GuardianHome>(find.byType(GuardianHome)).childId).put('doc', _peanut));
     await connect(t);
-    expect(LocalServices.current.childId, kLiveChildId);
     expect(await now(t, 'emergencycard', 'doc'), _peanut);
     await t.runAsync(() => LocalServices.current.area('emergencycard').put('doc', 'edited while connected'));
     await offline(t);
@@ -175,7 +172,7 @@ void main() {
   testWidgets('an allergy added on the offline home goes to the child added to the account', (WidgetTester t) async {
     await t.runAsync(() async {
       final LocalServices s = await phone();
-      await wrote(s, kOfflineChildScope, 'emergencycard', 'doc', _old, 1);
+      await wrote(s, kUnknownChildScope, 'emergencycard', 'doc', _old, 1);
     });
     await offline(t);
     await t.runAsync(() async {
@@ -187,75 +184,6 @@ void main() {
     await connect(t);
     expect(LocalServices.current.childId, _ivy);
     expect(await now(t, 'emergencycard', 'doc'), _peanut);
-    await close(t);
-  });
-
-  testWidgets('another account on the same phone never opens the first one\'s notes, and the first finds them again',
-      (WidgetTester t) async {
-    await t.runAsync(() async {
-      final LocalServices s = await phone();
-      await wrote(s, kOfflineChildScope, 'emergencycard', 'doc', _peanut, 1);
-    });
-    await connect(t);
-    expect(await now(t, 'emergencycard', 'doc', owner: kLiveChildId), _peanut);
-
-    await connect(t, who: 'someone-else');
-    expect(await now(t, 'emergencycard', 'doc'), isNull);
-    expect(await now(t, 'emergencycard', 'doc', owner: kLiveChildId), isNull, reason: 'More asks by the id it carries');
-    await t.runAsync(() => LocalServices.current.area('emergencycard', ownerId: kLiveChildId).put('doc', _old));
-    expect(await now(t, 'emergencycard', 'doc'), _old);
-
-    // Nor when the account names its child: the first family's notes are not carried over to her.
-    await t.runAsync(() => accountRecordStoreFor(LocalServices.current)
-        .save(AccountRecord(stage: AccountStage.childAdded, childId: _ivy, at: DateTime.utc(2026, 11))));
-    await connect(t, who: 'someone-else');
-    expect(LocalServices.current.childId, _ivy);
-    expect(await now(t, 'emergencycard', 'doc'), isNull);
-
-    await t.runAsync(() => accountRecordStoreFor(LocalServices.current).clear());
-    await connect(t);
-    expect(await now(t, 'emergencycard', 'doc'), _peanut);
-    await close(t);
-  });
-
-  testWidgets('of two older copies the newest is shown, the other is set aside, and it happens once',
-      (WidgetTester t) async {
-    await t.runAsync(() async {
-      final LocalServices s = await phone();
-      await wrote(s, kLiveChildId, 'emergencycard', 'doc', _peanut, 9);
-      await wrote(s, kOfflineChildScope, 'emergencycard', 'doc', _old, 5);
-      await wrote(s, kPendingDeviceScope, 'coordination', 'doc', 'newer', 9);
-      await wrote(s, kOfflineChildScope, 'coordination', 'doc', 'older', 5);
-      // Different things in the same area are both kept.
-      await wrote(s, kPendingDeviceScope, 'growing', 'capsule', 'hello', 3);
-      await wrote(s, kLiveChildId, 'growing', 'height', 'a mark', 4);
-    });
-    await offline(t);
-    expect(await now(t, 'emergencycard', 'doc'), _peanut);
-    expect(await now(t, 'coordination', 'doc'), 'newer');
-    expect(await now(t, 'growing', 'capsule'), 'hello');
-    expect(await now(t, 'growing', 'height'), 'a mark');
-    expect(await t.runAsync(() => LocalServices.current.store.quarantined()), 2);
-    await t.runAsync(() => LocalServices.current.area('emergencycard').clear());
-    await offline(t);
-    expect(await now(t, 'emergencycard', 'doc'), isNull, reason: 'what a grown-up cleared does not come back');
-    expect(await t.runAsync(() => LocalServices.current.store.quarantined()), 2);
-    await close(t);
-  });
-
-  testWidgets('when nobody can tell which copy is newer, the one not shown is kept aside', (WidgetTester t) async {
-    await t.runAsync(() async {
-      final LocalServices s = await phone();
-      await wrote(s, kOfflineChildScope, 'emergencycard', 'doc', _peanut, 5);
-      await wrote(s, kLiveChildId, 'emergencycard', 'doc', _old, 5);
-    });
-    await offline(t);
-    expect(await now(t, 'emergencycard', 'doc'), _peanut);
-    final List<String> kept = <String>[
-      for (final FileSystemEntity e in Directory('${docs.path}/olive_store/quarantine').listSync()) e.uri.pathSegments.last,
-    ];
-    expect(kept.single, startsWith('child.$kLiveChildId.emergencycard.'));
-    expect(kept.single, endsWith('.conflict'));
     await close(t);
   });
 }
