@@ -20,6 +20,7 @@ import { inprocClient } from '../lib/client.mjs';
 import { buildFamilies } from '../lib/families.mjs';
 import { seedFamily, cleanup, idSet, dayPlan } from '../lib/seed.mjs';
 import { newCtx, onboard, sendMessage } from '../lib/actors.mjs';
+import { victimStats } from '../lib/scenarios.mjs';
 import { routeCatalog, sweepPair, tokenProbes } from '../lib/probes.mjs';
 
 const DATABASE_URL = process.env.DATABASE_URL;
@@ -75,8 +76,18 @@ try {
     const out = await tokenProbes(ctx, A, B, { secret: 'x'.repeat(48), media: false });
     for (const p of out.filter((x) => !x.info)) check('C tokens', `family ${A.n} -> ${B.n}: ${p.name}`, p.pass, true);
   }
+  // D: the comparison that decides whether a noisy family starved the others counts only the others
+  rec.openWindow('w');
+  rec.sample('GET /x', 1, 200, 1); rec.sample('GET /x', 900, 500, 0); rec.sample('GET /x', 900, 500, 3);
+  rec.closeWindow();
+  const v = victimStats(rec.windows.get('w'), 3);
+  check('D harness', "the victims' numbers leave out the hammer (family 0) and the noisy family", `${v.requests}/${v.errors}/${v.p95}`, '1/0/1');
 } finally {
-  await cleanup(admin, idSet(fams));
+  const { userIds, childIds } = idSet(fams);
+  const devices = async () => Number((await admin.query('SELECT count(*) AS n FROM paired_device WHERE target_id = ANY($1::uuid[])', [[...childIds, ...userIds]])).rows[0].n);
+  const before = await devices();
+  await cleanup(admin, { userIds, childIds });
+  check('D harness', 'cleanup leaves no paired device behind (some existed)', `${before > 0}/${await devices()}`, 'true/0');
   await admin.end(); await pool.end?.();
   await fs.rm(storageRoot, { recursive: true, force: true });
 }

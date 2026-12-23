@@ -41,12 +41,14 @@ Flags: `--families N`, `--profile quick|full`, `--soak-secs S`, `--vhour-secs S`
    boundaries are placed where the *real* clock will be (`lib/seed.mjs` `dayPlan`): one virtual hour is
    `--vhour-secs` real seconds. Each family signs in, sets a PIN, pairs each child device (real pairing and redeem
    routes), banks messages, changes play settings, starts a call (token mint, no media), logs expenses, doses,
-   care notes, handover notes, bag items, letters, then exports and revokes a device. One family invites a sitter,
+   care notes, handover notes, bag items, letters, then exports. One family invites a sitter,
    two families have a custody schedule, one is single-guardian, one deletes a co-guardian's account.
 3. **Isolation probes**: every family attacks each of the other nine (see below).
 4. **Burst**: all families act at once, five rounds. **Noisy neighbour**: family 3 hammers while the rest carry on,
    compared against their own baseline. **Soak**: random activity (85% reads) for `--soak-secs` (default 600).
-5. Results: `summary.json`, `latency.json` (p50/p95/p99 per route), `probes.json`, `gaps.json`, `metrics.json`
+5. **Retire**: each family revokes a child device. This is last because a revoked
+   device's token is refused before authorisation, which would make the probes above prove nothing.
+6. Results: `summary.json`, `latency.json` (p50/p95/p99 per route), `probes.json`, `gaps.json`, `metrics.json`
    (server RSS/CPU from `docker stats`, DB connections from `pg_stat_activity`), `events.ndjson`.
 
 ## Isolation probes (PASS only if refused uniformly)
