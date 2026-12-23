@@ -788,7 +788,7 @@ class _ConnectChildScreenState extends State<ConnectChildScreen> {
         Text(
             viaCode
                 ? 'On her tablet: tap "A grown-up does this", then "I\'m the grown-up", then "Connect to a phone". It shows six numbers.'
-                : 'On her tablet: tap "A grown-up does this", then "I\'m the grown-up", then "Connect to a phone". Tap the picture shown here and type your PIN there.',
+                : 'On her tablet: tap "A grown-up does this", then "I\'m the grown-up". Among the nearby pictures there, tap the one shown here, then type your PIN there.',
             key: const Key('connectSteps')),
         const SizedBox(height: 12),
         if (viaCode && widget.simulate) _simulatedTabletCard(w),
@@ -808,8 +808,11 @@ class _ConnectChildScreenState extends State<ConnectChildScreen> {
             childrenPadding: EdgeInsets.zero,
             expandedCrossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
-              const Text("Keep both devices close and on the same Wi-Fi. On her tablet, tap Back and open \"Connect to a phone\" again. "
-                  'If it still does not find this phone, start again here: it takes a few seconds and nothing is lost.'),
+              Text(viaCode
+                  ? 'Keep both devices close and on the same Wi-Fi. On her tablet, tap Back and open "Connect to a phone" again. '
+                      'If it still does not find this phone, start again here: it takes a few seconds and nothing is lost.'
+                  : 'Keep both devices close and on the same Wi-Fi. On her tablet, tap Back, then "I\'m the grown-up" again. '
+                      'If it still does not find this phone, start again here: it takes a few seconds and nothing is lost.'),
               const SizedBox(height: 8),
               OutlinedButton(key: const Key('connectStartAgain'), onPressed: _startAgain, child: const Text('Start again')),
             ],
