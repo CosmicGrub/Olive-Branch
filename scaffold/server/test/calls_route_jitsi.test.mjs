@@ -79,7 +79,8 @@ const end = (api, childId, sid, tok) => api.handle('POST', `/v1/children/${child
 
 function claimsOf(jwt) {
   const [h, b, s] = jwt.split('.');
-  const want = createHmac('sha256', Buffer.from(JITSI_SECRET_HEX, 'hex')).update(`${h}.${b}`).digest();
+  // As Prosody does: the key is the configured text, not the bytes it decodes to.
+  const want = createHmac('sha256', JITSI_SECRET_HEX).update(`${h}.${b}`).digest();
   const got = Buffer.from(s, 'base64url');
   return { sigOk: want.length === got.length && timingSafeEqual(want, got), c: JSON.parse(Buffer.from(b, 'base64url')) };
 }
