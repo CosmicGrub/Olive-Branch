@@ -336,10 +336,17 @@ class _MessagePlayerScreenState extends State<MessagePlayerScreen> with WidgetsB
   bool _disposed = false;
   PlaybackSnapshot _snap = const PlaybackSnapshot();
 
+  /// Whether the app is in the foreground right now, so a download/init that finishes while she has backgrounded
+  /// the app does not start playing behind her back (and get wrongly recorded as opened).
+  bool _appResumed = true;
+  bool _pendingAutoplay = false;
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    final AppLifecycleState? initial = WidgetsBinding.instance.lifecycleState;
+    if (initial != null) _appResumed = initial == AppLifecycleState.resumed;
     unawaited(_start());
   }
 
@@ -361,7 +368,13 @@ class _MessagePlayerScreenState extends State<MessagePlayerScreen> with WidgetsB
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed && _snap.playing) unawaited(_port?.pause());
+    _appResumed = state == AppLifecycleState.resumed;
+    if (!_appResumed && _snap.playing) {
+      unawaited(_port?.pause());
+    } else if (_appResumed && _pendingAutoplay) {
+      _pendingAutoplay = false;
+      unawaited(_port?.play());
+    }
   }
 
   void _tellOpened() {
@@ -421,7 +434,13 @@ class _MessagePlayerScreenState extends State<MessagePlayerScreen> with WidgetsB
       if (_disposed) return;
       port.state.addListener(_onPlayback);
       if (mounted) setState(() => _phase = _Phase.shown);
-      await port.play();
+      // If she backgrounded the app while this was loading, don't start playing behind her back — wait for
+      // didChangeAppLifecycleState to see the app resumed.
+      if (_appResumed) {
+        await port.play();
+      } else {
+        _pendingAutoplay = true;
+      }
     } catch (e) {
       _calm(e);
     }
