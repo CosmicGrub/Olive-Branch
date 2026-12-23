@@ -61,6 +61,10 @@ const sec = (envAfter.match(/^JWT_APP_SECRET=([0-9a-f]+)$/m) || [])[1];
 ok(sec && sec.length === 64, 'a 32-byte hex JWT secret was generated');
 ok(/^AUTH_TYPE=jwt$/m.test(envAfter) && /^ENABLE_AUTH=1$/m.test(envAfter) && /^ENABLE_GUESTS=0$/m.test(envAfter), 'jwt auth on, guests off');
 ok(/^JWT_ACCEPTED_AUDIENCES=jitsi$/m.test(envAfter) && /^JWT_ACCEPTED_ISSUERS=olive-calls$/m.test(envAfter), 'issuer and audience pinned');
+// The last line wins in a compose .env, so read it the way compose does.
+const last = (txt, k) => (txt.match(new RegExp(`^${k}=.*$`, 'gm')) || ['=']).pop().split('=')[1];
+const roles = (txt) => ['XMPP_MUC_MODULES', 'JICOFO_ENABLE_AUTH', 'ENABLE_AUTO_OWNER'].map((k) => last(txt, k)).join(' ');
+ok(roles(envAfter) === 'token_affiliation 0 0', `the token decides who moderates, Jicofo promotes nobody (got "${roles(envAfter)}")`);
 ok(!r.stdout.includes(sec) && !r.stderr.includes(sec), 'the secret is never printed');
 ok(/https:\/\/192\.168\.1\.50:8443/.test(r.stdout), 'prints the LAN URL');
 ok(/10000/.test(r.stdout) && /3478/.test(r.stdout), 'names the UDP media and TURN ports');
@@ -73,6 +77,17 @@ r = run('calls-on.sh', ['--timeout', '3'], { FAKE_RUNNING: '1', FAKE_RUNNING_ANY
 ok(r.status === 0, 'second run exits 0 even though containers are running (config already present)');
 ok(readFileSync(join(stackDir, '.env'), 'utf8').match(/^JWT_APP_SECRET=/gm).length === 1, 'JWT block is added exactly once');
 ok(readFileSync(join(stackDir, '.env'), 'utf8').includes(`JWT_APP_SECRET=${sec}`), 'the secret is not rotated');
+ok(readFileSync(join(stackDir, '.env'), 'utf8') === envAfter, 'a second run changes nothing in .env');
+
+// ---- a stack that got its JWT block before the moderator rule existed --------------------------
+const oldStack = `${baseEnv}XMPP_MUC_MODULES=my_module\nENABLE_AUTH=1\nAUTH_TYPE=jwt\nENABLE_GUESTS=0\nJWT_APP_ID=olive-calls\nJWT_APP_SECRET=${sec}\n`;
+writeFileSync(join(stackDir, '.env'), oldStack);
+r = run('calls-on.sh', ['--timeout', '3'], { FAKE_RUNNING: '1', FAKE_RUNNING_ANY: '1' });
+ok(r.status === 2 && /--recreate/.test(r.stderr) && readFileSync(join(stackDir, '.env'), 'utf8') === oldStack, 'running without the moderator rule: refused, .env untouched');
+r = run('calls-on.sh', ['--timeout', '3', '--recreate'], { FAKE_RUNNING: '1', FAKE_RUNNING_ANY: '1' });
+const upgraded = readFileSync(join(stackDir, '.env'), 'utf8');
+ok(r.status === 0 && roles(upgraded) === 'my_module,token_affiliation 0 0', `--recreate adds the rule and keeps the owner's own modules (got "${roles(upgraded)}")`);
+ok(upgraded.match(/^JWT_APP_SECRET=/gm).length === 1 && upgraded.includes(`JWT_APP_SECRET=${sec}`), '... without touching the secret');
 
 // ---- refusals ---------------------------------------------------------------------------------
 writeFileSync(join(stackDir, '.env'), baseEnv);
