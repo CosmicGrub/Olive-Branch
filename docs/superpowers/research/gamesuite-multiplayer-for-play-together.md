@@ -511,7 +511,7 @@ release (D10): Connect 4 first, then War, Puzzle, Pictionary, Uno last.
 |---|---|
 | `v` | Integer protocol version. A receiver accepts `v <= own`, ignores unknown fields (GameSuite `NetJson`, `RemoteStateChecks.kt:11-12`), and answers `hello_ok` with the highest common version. A message with no `v` is the legacy dialect, handled by a shim for one release. |
 | `sid` | 64-bit random session id minted by the authority at `hello`. Replaces GameSuite's `SyncEpoch` (a fresh `sid` simply resets both counters, no epoch arithmetic). Messages with an unknown `sid` are dropped (stray/hostile). |
-| `n` / `ack` | Per-sender monotonic counter and the highest peer `n` seen. Receiver drops `n <= lastN` for ordering-sensitive kinds (`event`, `intent`); a `state` snapshot is idempotent, latest `n` wins, older is dropped. A gap in `event` kinds triggers `req_state`. This is `co_view_logic.dart` C3, applied to games. |
+| `n` / `ack` | `n` is a per-sender monotonic counter; `ack` is the highest CONTIGUOUS peer `n` processed, never merely the highest seen (separate HTTP POSTs can arrive out of order, and acknowledging 18 before 17 would lose 17 for good). Ordering-sensitive kinds (`event`, `intent`) apply strictly in order: a duplicate (`n <= ack`) is dropped, a message past a gap is held in a small buffer, and the sender resends everything unacknowledged. A `state` snapshot is idempotent, latest `n` wins, older is dropped, and does not advance `ack` over a missing `intent`. An `event` gap that resending does not fill triggers `req_state`; a snapshot can never recover a missing `intent`. This is `co_view_logic.dart` C3, applied to games. |
 | `t` | `hello`, `hello_ok`, `state` (authority to peer, already redacted for that recipient), `intent` (peer to authority), `event` (lockstep move), `req_state`, `rematch`, `rematch_ok`, `bye`. |
 | `g` | Game id from the registry (5.3). |
 | `p` | Game payload. **Audited by `auditLiveView` on send and on receive.** The receive-side audit is new: a peer must not be able to push `score`/`streak`/`countdown` keys into the child's screen. |
@@ -690,8 +690,10 @@ resume stores the pile order (`UnoGame.kt:216-217,119-121`). For Olive Branch:
 - Lockstep games with **public** randomness (Connect 4 first mover, a shared puzzle id, a dice roll in a table tool) can
   share a seed: both devices derive the same outcome and the digest in 5.8 proves it.
 - **Hidden-information** games (Uno, War) must keep the shuffle on the authority only and send redacted copies. A shared
-  seed would give the peer the whole deck. Seeds are for the authority's own determinism: reproducible tests, small
-  snapshots (seed + move count instead of pile order), and reproducing a reported bug.
+  seed would give the peer the whole deck. Seeds are for the authority's own determinism: reproducible tests, and
+  reproducing a reported bug. A resumable snapshot must keep the current draw-pile order and the PRNG state: seed + move
+  count cannot rebuild a pile that was reshuffled from the discards (`uno_session.dart` `_ensureDrawable`), because that
+  order depends on the plays themselves.
 - Specify the PRNG and the shuffle in the TS reference and publish vectors; do not rely on `dart:math` `Random(seed)`
   staying stable across SDK versions.
 
