@@ -130,6 +130,16 @@ void main() {
       expect(find.text('Last one for today'), findsOneWidget);
     });
 
+    testWidgets('the Join words use the button\'s own readable colour', (t) async {
+      final r = Rig();
+      await t.pumpWidget(wrap(CoViewChildScreen(follower: r.follower)));
+      r.leader.start();
+      await t.pumpAndSettle();
+      final Finder words = find.descendant(of: find.byKey(const Key('coViewJoin')), matching: find.byType(RichText)).first;
+      final BuildContext c = t.element(find.byKey(const Key('coViewJoin')));
+      expect(t.widget<RichText>(words).text.style!.color, Theme.of(c).colorScheme.onPrimary);
+    });
+
     testWidgets('no cue when there is plenty of time', (t) async {
       final r = Rig();
       await t.pumpWidget(wrap(CoViewChildScreen(follower: r.follower)));
@@ -334,6 +344,13 @@ void main() {
       await t.pump();
       expect(r.leader.limitMin, 135);
       expect((t.widget<Text>(find.byKey(const Key('coViewLine')))).data, 'Saved.');
+      // The sheet stays open: going back to the first value is a change again, and says so.
+      await t.tap(find.byKey(const Key('coViewLess')));
+      await t.pump();
+      expect((t.widget<Text>(find.byKey(const Key('coViewLine')))).data, isNot('Saved.'));
+      await t.tap(find.byKey(const Key('coViewSave')));
+      await t.pump();
+      expect(r.leader.limitMin, 120);
     });
 
     testWidgets('Off is a real choice and reads as Off', (t) async {
