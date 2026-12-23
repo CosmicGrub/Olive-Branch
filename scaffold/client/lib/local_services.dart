@@ -332,8 +332,9 @@ const List<LocalDataEntry> localDataCatalogue = <LocalDataEntry>[
   LocalDataEntry(
       area: 'account', scope: LocalScope.device, encrypted: true, maxBytes: 4 * 1024,
       what: 'Whether this phone has an optional Olive account, how far setting it up got, and which child was added '
-          'to it (an id, never her name). Never a PIN, an invite code or a sign-in key: those are not kept here '
-          '(the sign-in key lives only in the phone\'s secure storage). Sealed on the device. Nothing here is '
+          'to it (an id, never her name), and which account was the first to connect here (an id), so another account '
+          'on the same phone does not open its records. Never a PIN, an invite code or a sign-in key: those are not '
+          'kept here (the sign-in key lives only in the phone\'s secure storage). Sealed on the device. Nothing here is '
           'needed to use Olive on this phone, and a device wipe removes it.'),
   LocalDataEntry(
       area: 'updates', scope: LocalScope.device, encrypted: true, maxBytes: 8 * 1024,
@@ -373,6 +374,7 @@ class LocalServices {
     this.isLive = false,
     this.demoSeeds = true,
     this.keyring,
+    this.standInChildId,
   }) {
     scopeChild(childId); // fails fast on an illegal live scope
   }
@@ -415,6 +417,10 @@ class LocalServices {
   /// Held only to drop the encryption key on a wipe.
   final StoreCipherKeyring? keyring;
 
+  /// The id a grown-up's shell carries when it does not know the child's own. It is the same for every account, so when a
+  /// second account uses the phone, what is asked for by that id comes from [childId] instead (guardian_boot.dart).
+  final String? standInChildId;
+
   static LocalServices _current = LocalServices.memory();
   static LocalServices get current => _current;
   static void install(LocalServices services) => _current = services;
@@ -452,7 +458,7 @@ class LocalServices {
   /// [StateError] in a live build for the preview literal 'demo-child', so a
   /// live screen can never write into the demo scope.
   String scopeChild([String? id]) {
-    final String raw = id ?? childId;
+    final String raw = id == null || id == standInChildId ? childId : id;
     if (isLive && raw == 'demo-child') {
       throw StateError('a live build must not scope data to the literal "demo-child"');
     }
@@ -477,10 +483,11 @@ class LocalServices {
   }
 
   /// The same storage, showing child [id].
-  LocalServices withChild(String id) => id == childId
+  LocalServices withChild(String id, {String? standIn}) => id == childId && standIn == standInChildId
       ? this
       : LocalServices(
-          store: store, childId: id, guardianId: guardianId, isLive: isLive, demoSeeds: demoSeeds, keyring: keyring);
+          store: store, childId: id, guardianId: guardianId, isLive: isLive, demoSeeds: demoSeeds, keyring: keyring,
+          standInChildId: standIn);
 
   /// Brings what was kept for ONE child under several ids ([from]) together under [into], area by area, and empties the
   /// others, so it happens once and there is a single copy from then on. Where two of them hold the same thing the one

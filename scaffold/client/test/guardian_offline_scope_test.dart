@@ -69,10 +69,10 @@ void main() {
     await t.pump();
   }
 
-  Future<void> connect(WidgetTester t) async {
+  Future<void> connect(WidgetTester t, {String who = 'mom-1'}) async {
     await t.runAsync(() async {
-      await bootLiveGuardian(guardianId: 'mom-1',
-          session: AuthSession.dev(baseUrl: kLiveBaseUrl, userId: 'mom-1', refreshable: false));
+      await bootLiveGuardian(guardianId: who,
+          session: AuthSession.dev(baseUrl: kLiveBaseUrl, userId: who, refreshable: false));
       await Future<void>.delayed(const Duration(milliseconds: 20));
     });
     await t.pump();
@@ -186,6 +186,34 @@ void main() {
     });
     await connect(t);
     expect(LocalServices.current.childId, _ivy);
+    expect(await now(t, 'emergencycard', 'doc'), _peanut);
+    await close(t);
+  });
+
+  testWidgets('another account on the same phone never opens the first one\'s notes, and the first finds them again',
+      (WidgetTester t) async {
+    await t.runAsync(() async {
+      final LocalServices s = await phone();
+      await wrote(s, kOfflineChildScope, 'emergencycard', 'doc', _peanut, 1);
+    });
+    await connect(t);
+    expect(await now(t, 'emergencycard', 'doc', owner: kLiveChildId), _peanut);
+
+    await connect(t, who: 'someone-else');
+    expect(await now(t, 'emergencycard', 'doc'), isNull);
+    expect(await now(t, 'emergencycard', 'doc', owner: kLiveChildId), isNull, reason: 'More asks by the id it carries');
+    await t.runAsync(() => LocalServices.current.area('emergencycard', ownerId: kLiveChildId).put('doc', _old));
+    expect(await now(t, 'emergencycard', 'doc'), _old);
+
+    // Nor when the account names its child: the first family's notes are not carried over to her.
+    await t.runAsync(() => accountRecordStoreFor(LocalServices.current)
+        .save(AccountRecord(stage: AccountStage.childAdded, childId: _ivy, at: DateTime.utc(2026, 11))));
+    await connect(t, who: 'someone-else');
+    expect(LocalServices.current.childId, _ivy);
+    expect(await now(t, 'emergencycard', 'doc'), isNull);
+
+    await t.runAsync(() => accountRecordStoreFor(LocalServices.current).clear());
+    await connect(t);
     expect(await now(t, 'emergencycard', 'doc'), _peanut);
     await close(t);
   });

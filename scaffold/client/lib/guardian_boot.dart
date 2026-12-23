@@ -54,6 +54,7 @@ import 'local_guardian_home.dart';
 import 'local_pin.dart' show kLocalGuardianScope;
 import 'local_pin_screens.dart';
 import 'local_services.dart';
+import 'local_store.dart' show LocalNamespace;
 import 'onboarding_draft.dart' show kPendingDeviceScope;
 import 'pairing_redeem_screen.dart';
 import 'theme.dart';
@@ -163,6 +164,30 @@ Future<void> _showChild(String childId) async {
   }
 }
 
+const String _phoneOwnerKey = 'phoneOwner';
+
+/// Whether [guardianId] is the account this phone's notes belong to: the first one that ever connected here. Not knowing
+/// counts as no, because a wrong yes shows one family's notes to another.
+Future<bool> _ownsThisPhone(String guardianId) async {
+  try {
+    final LocalNamespace ns = LocalServices.current.area('account');
+    final Object? owner = await ns.get(_phoneOwnerKey);
+    if (owner == null) await ns.put(_phoneOwnerKey, guardianId);
+    return owner == null || owner == guardianId;
+  } catch (_) {
+    return false;
+  }
+}
+
+/// [_showChild] for a connected account. An account that signs in on a phone that already belongs to another one gets
+/// the child's own place, or a place of its own when her id is not known, and nothing written here before moves into it.
+Future<void> _showConnectedChild(String guardianId, String childId) async {
+  if (await _ownsThisPhone(guardianId)) return _showChild(childId);
+  LocalServices.install(_noIdYet.contains(childId)
+      ? LocalServices.current.withChild('account-$guardianId', standIn: childId)
+      : LocalServices.current.withChild(childId));
+}
+
 /// Opens this device's on-device storage. If the platform storage cannot be opened the app
 /// runs in memory (nothing persists that run) rather than failing to boot.
 Future<void> _openLocalStorage(String guardianId) async {
@@ -195,7 +220,7 @@ Future<void> bootLiveGuardian({required String guardianId, required AuthSession 
     return;
   }
   unawaited(_startUpdater());
-  await _showChild(childId);
+  await _showConnectedChild(guardianId, childId);
   final GuardianLocalServices local = GuardianLocalServices.from(LocalServices.current);
   final initialTheme = await _fetchInitialTheme(guardianId, childId);
   final bool? serverHasPin = await _fetchServerHasPin(guardianId);
