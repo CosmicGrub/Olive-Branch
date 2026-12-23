@@ -17,6 +17,11 @@
 //     concurrent action is void (it is listed under `voided`), a mutual revoke voids both sides, and a key that is
 //     claimed by two concurrent additions belongs to the canonically earlier one. A revoked or departed key or
 //     person can never come back: the tombstone is permanent. Every fork is REPORTED, never silently resolved.
+//     While a revocation is still inside its notice, what the phone does on another branch stands; it is void once the
+//     notice has run out. A concurrent revoke of another grown-up's phone, or a concurrent removal, is void from the
+//     start (otherwise two grown-ups could each cut the other off). A vote counts only while the voting phone is not
+//     revoked. When every grown-up leaves at once without having seen the others, the last departure in the one
+//     canonical order does not take effect, exactly as if they had left one after the other.
 //
 // PROVISIONAL. The design (section 11) says the merge rule of 3.2 is the piece most likely to need revision once it
 // is fuzzed, and this is a first model of it, tested on the hostile cases listed in the test file. Read the residual
@@ -89,6 +94,24 @@ class PendingItem {
   final int? expMs;
 }
 
+/// Who may answer one gated entry and what has been answered so far, by the rules the reduce itself uses (signature,
+/// the devices that were asked, the time window, phones since revoked). Screens read this instead of the raw votes.
+class LedgerBallot {
+  LedgerBallot({required this.voterKeysHex, required this.answers, required this.withdrawn, required this.firstNoAtMs});
+
+  /// The device keys whose answer counts: the ones the people asked had, out of settle-in, when it was signed.
+  final Set<String> voterKeysHex;
+
+  /// Person id to 'yes' or 'no', for the people asked (the proposer and the candidate are not in it).
+  final Map<String, String> answers;
+
+  /// The proposer took it back.
+  final bool withdrawn;
+
+  /// The time of the first "no" that counted, or null.
+  final int? firstNoAtMs;
+}
+
 /// Two or more entries that follow the same entry. The family is told in one plain sentence; nothing is dropped.
 class LedgerFork {
   LedgerFork(this.parentHex, this.childrenHex, this.sameSigner);
@@ -109,6 +132,7 @@ class LedgerState {
         members = const <LedgerMember>[],
         devices = const <LedgerDevice>[],
         pending = const <PendingItem>[],
+        ballots = const <String, LedgerBallot>{},
         voided = const <String, String>{},
         orphans = const <String>[],
         forks = const <LedgerFork>[],
@@ -125,6 +149,7 @@ class LedgerState {
     required this.members,
     required this.devices,
     required this.pending,
+    required this.ballots,
     required this.rejected,
     required this.voided,
     required this.orphans,
@@ -150,6 +175,9 @@ class LedgerState {
   final List<LedgerMember> members;
   final List<LedgerDevice> devices;
   final List<PendingItem> pending;
+
+  /// The answers to every valid gated entry, by entry hash, whatever became of it.
+  final Map<String, LedgerBallot> ballots;
 
   /// Entries that were refused, by hash, with a short reason. Some are only "not yet" ('from-the-future', 'orphan').
   final Map<String, String> rejected;
@@ -220,6 +248,8 @@ class _Gate {
   final Set<String> proposerKeys;
   final Map<String, int> yesAt = <String, int>{}; // gid or '*' for the candidate -> time of the latest yes
   bool declined = false;
+  final List<({String role, LedgerVote vote})> counted = <({String role, LedgerVote vote})>[]; // refusals that ended it
+  bool cut = false; // the last count left out a phone that has been revoked
 }
 
 class _Node {
@@ -252,6 +282,9 @@ class _St {
   final Set<String> knownKeys = <String>{}, knownGids = <String>{}, deadKeys = <String>{}, deadGids = <String>{};
   FamilyPolicy policy = const FamilyPolicy();
   int epoch = 0;
+
+  /// Departures that do not take effect because they would leave the family with no grown-up.
+  final List<_Node> stoodDown = <_Node>[];
 
   List<LedgerDevice> devicesOf(String gid) =>
       <LedgerDevice>[for (final LedgerDevice d in devices.values) if (d.gidHex == gid) d];
@@ -385,8 +418,40 @@ class _Reducer {
     // 6. Removal beats a concurrent add.
     _markVoids();
     // 7. The state as of now.
-    final _St st = _fold(null, now, useVoid: true);
+    _St st = _fold(null, now, useVoid: true);
+    while (_voidAfterFold(st)) {
+      st = _fold(null, now, useVoid: true);
+    }
     return _finish(st, orphans);
+  }
+
+  /// What only the whole picture shows: a departure that stood down, and anything signed by somebody whose own
+  /// addition turned out not to have taken effect (a needed yes came from a phone that was already revoked). Each
+  /// round only ever adds to the void entries, so this ends.
+  bool _voidAfterFold(_St st) {
+    bool changed = false;
+    void mark(_Node n, String why) {
+      if (n.voided) return;
+      n.voided = true;
+      n.voidReason = why;
+      changed = true;
+    }
+
+    for (final _Node n in st.stoodDown) {
+      mark(n, 'last-guardian');
+    }
+    final Map<String, List<_Node>> adders = <String, List<_Node>>{};
+    for (final _Node n in order) {
+      if (n.reject != null) continue;
+      final List<_Node> mine = <_Node>[for (final _Node a in adders[n.signerHex] ?? const <_Node>[]) if (n.anc.contains(a.h)) a];
+      if (mine.isNotEmpty && mine.every((_Node a) => a.voided || _activation(a, now + kClockSkewMs) == null)) {
+        mark(n, 'signer-was-added-by-a-void-entry');
+      }
+      if (n.type == EntryType.genesis || n.type == EntryType.memberAdd || n.type == EntryType.deviceAdd) {
+        (adders[hexOf(DeviceRecord.fromValue(n.e.body['dev'])!.key)] ??= <_Node>[]).add(n);
+      }
+    }
+    return changed;
   }
 
   // ------------------------------------------------------------------------------------------------------------
@@ -695,9 +760,14 @@ class _Reducer {
   /// Counts the votes on a gated entry. A required person's yes counts once (the earliest). ANY no from a required
   /// person, from the candidate, or a withdrawal by the proposer ends the proposal for good: there is no tie-break
   /// and no second vote on the same proposal (village design 5.1). A yes that arrives after the expiry is ignored.
-  void _applyVotes(_Node n, _Gate g) {
+  /// [cutAt] names the revoked phones and when each was cut off: an answer from then on is not an answer.
+  void _applyVotes(_Node n, _Gate g, [Map<String, int> cutAt = const <String, int>{}]) {
+    g.yesAt.clear();
+    g.counted.clear();
+    g.declined = false;
+    g.cut = false;
     final List<LedgerVote> vs = votesByTarget[n.h] ?? const <LedgerVote>[];
-    final List<LedgerVote> refusals = <LedgerVote>[];
+    final List<({String role, LedgerVote vote})> refusals = <({String role, LedgerVote vote})>[];
     for (final LedgerVote v in vs) {
       final String? role = v.voterHex == g.acceptKey
           ? '*'
@@ -707,14 +777,19 @@ class _Reducer {
       if (v.atMs < n.e.issuedAtMs - kClockSkewMs) continue; // cannot answer a question not yet asked
       final int? exp = g.exp;
       if (exp != null && v.atMs >= exp) continue; // silence ran out: a late answer is not an answer
+      final int? cut = cutAt[v.voterHex];
+      if (cut != null && v.atMs >= cut) {
+        g.cut = true;
+        continue;
+      }
       if (role == g.proposerGid) {
         // The proposer's yes is implied by signing. Only a withdrawal (or a no) means anything.
-        if (v.answer == 'withdraw' || v.answer == 'no') refusals.add(v);
+        if (v.answer == 'withdraw' || v.answer == 'no') refusals.add((role: role, vote: v));
         continue;
       }
       if (v.answer == 'withdraw') continue; // only the proposer withdraws
       if (v.answer == 'no') {
-        refusals.add(v);
+        refusals.add((role: role, vote: v));
       } else {
         final int? cur = g.yesAt[role];
         if (cur == null || v.atMs < cur) g.yesAt[role] = v.atMs;
@@ -724,8 +799,10 @@ class _Reducer {
     // way to undo a grown-up or a device that was already let in (that is guardian.remove or device.revoke, which
     // have their own rules). Only a refusal dated BEFORE the gate was satisfied ends the proposal.
     final int? done = _completedAt(n, g);
-    for (final LedgerVote v in refusals) {
-      if (done == null || v.atMs < done) g.declined = true;
+    for (final ({String role, LedgerVote vote}) r in refusals) {
+      if (done != null && r.vote.atMs >= done) continue;
+      g.declined = true;
+      g.counted.add(r);
     }
   }
 
@@ -769,25 +846,28 @@ class _Reducer {
   // The fold
   // ------------------------------------------------------------------------------------------------------------
 
-  /// The device keys whose revocation is in force at [asOf] (the same entries the fold itself accepts).
-  Set<String> _revokedKeys(Set<String>? include, int asOf, bool useVoid) {
+  /// The revoked device keys among [include], each with the time its revocation takes effect (the same entries the fold
+  /// itself accepts).
+  Map<String, int> _cutTimes(Set<String>? include, bool useVoid) {
     final List<_Node> revokes = <_Node>[];
     final Set<String> cancelled = <String>{};
     for (final _Node n in order) {
       if (include != null && n.topo != 0 && !include.contains(n.h)) continue;
       if (n.reject != null || (useVoid && n.voided)) continue;
-      if (n.type != EntryType.deviceRevoke && n.type != EntryType.deviceRevokeCancel) continue;
-      if (_activation(n, asOf) == null) continue;
       if (n.type == EntryType.deviceRevoke) {
         revokes.add(n);
-      } else {
+      } else if (n.type == EntryType.deviceRevokeCancel) {
         cancelled.add(hexOf(n.e.body['revoke']! as Uint8List));
       }
     }
-    return <String>{
-      for (final _Node r in revokes)
-        if (!cancelled.contains(r.h) && (r.e.body['eff']! as int) <= asOf) hexOf(r.e.body['key']! as Uint8List),
-    };
+    final Map<String, int> out = <String, int>{};
+    for (final _Node r in revokes) {
+      if (cancelled.contains(r.h)) continue;
+      final String k = hexOf(r.e.body['key']! as Uint8List);
+      final int eff = r.e.body['eff']! as int;
+      if (out[k] == null || eff < out[k]!) out[k] = eff;
+    }
+    return out;
   }
 
   _St _fold(Set<String>? include, int asOf, {required bool useVoid}) {
@@ -795,10 +875,18 @@ class _Reducer {
     final List<_Node> policyNodes = <_Node>[];
     final List<_Node> revokes = <_Node>[];
     final Set<String> cancelled = <String>{};
-    final Set<String> revokedByNow = _revokedKeys(include, asOf, useVoid);
+    final Map<String, int> cutAt = _cutTimes(include, useVoid);
+    final Set<String> revokedByNow = <String>{
+      for (final MapEntry<String, int> c in cutAt.entries) if (c.value <= asOf) c.key,
+    };
+    final Set<String> left = <String>{}; // the people who left
+    final List<_Node> removals = <_Node>[];
     for (final _Node n in order) {
       if (include != null && n.topo != 0 && !include.contains(n.h)) continue; // the genesis is in every fold
       if (n.reject != null || (useVoid && n.voided)) continue;
+      // Count the votes as this view of the ledger sees them: only the revocations in it cut a phone off.
+      final _Gate? g = n.gate;
+      if (g != null && (cutAt.isNotEmpty || g.cut)) _applyVotes(n, g, cutAt);
       final int? act = _activation(n, asOf);
       if (act == null) continue;
       final Map<String, Object?> b = n.e.body;
@@ -864,7 +952,23 @@ class _Reducer {
           cancelled.add(hexOf(b['revoke']! as Uint8List));
           break;
         case EntryType.guardianLeave:
+          final String gid = hexOf(b['gid']! as Uint8List);
+          // The entry itself was checked against what it follows; this is about departures it had not seen. Somebody
+          // removed counts as gone only if this departure already knew it (a removal gives way to a departure, below).
+          final bool another = st.members.values.any((_Mem m) =>
+              m.kind == 'guardian' && m.gidHex != gid && !left.contains(m.gidHex) &&
+              !removals.any((_Node r) =>
+                  n.anc.contains(r.h) && hexOf(r.e.body['gid']! as Uint8List) == m.gidHex &&
+                  _activation(r, n.e.issuedAtMs) != null));
+          if (another) {
+            left.add(gid);
+            st.deadGids.add(gid);
+          } else {
+            st.stoodDown.add(n);
+          }
+          break;
         case EntryType.guardianRemove:
+          removals.add(n);
           st.deadGids.add(hexOf(b['gid']! as Uint8List));
           break;
         case EntryType.policySet:
@@ -875,6 +979,16 @@ class _Reducer {
           break;
         default:
           break; // reserved types change nothing
+      }
+    }
+    // The same floor for removals: if nobody would be left, the last one in the canonical order does not take effect.
+    if (st.members.values.every((_Mem m) => m.kind != 'guardian' || st.deadGids.contains(m.gidHex))) {
+      for (final _Node r in removals.reversed) {
+        final String gid = hexOf(r.e.body['gid']! as Uint8List);
+        if (left.contains(gid)) continue;
+        st.deadGids.remove(gid);
+        st.stoodDown.addAll(removals.where((_Node x) => hexOf(x.e.body['gid']! as Uint8List) == gid));
+        break;
       }
     }
     for (final _Node r in revokes) {
@@ -909,8 +1023,31 @@ class _Reducer {
     return g.declined || (exp != null && exp <= now);
   }
 
+  /// A revoke that waits out a notice (another grown-up's phone); every other revoke is immediate.
+  static bool _isNotice(_Node n) =>
+      n.type == EntryType.deviceRevoke && (n.e.body['eff']! as int) > n.e.issuedAtMs;
+
+  /// Does the removal [t] of [n]'s signer, on a branch [n] is not part of, make [n] void?
+  bool _removalVoids(_Node t, _Node n) {
+    if (!_isNotice(t)) return true;
+    // Cutting another grown-up off while being cut off: void from the start, whatever the notice, so nobody can lock
+    // the others out.
+    if (_isNotice(n) || n.type == EntryType.guardianRemove) return true;
+    final int eff = t.e.body['eff']! as int;
+    // Something that was removed at once during the notice does not come back when the notice ends.
+    final bool removes = n.type == EntryType.deviceRevoke || n.type == EntryType.guardianLeave;
+    if (removes && n.e.issuedAtMs < eff) return false;
+    return eff <= now;
+  }
+
   void _markVoids() {
     final List<_Node> good = <_Node>[for (final _Node n in order) if (n.reject == null) n];
+    // A departure that does not take effect removes nobody, so it must not void anything either. (This fold also counts
+    // every vote as the whole ledger sees it.)
+    for (final _Node n in _fold(null, now, useVoid: false).stoodDown) {
+      n.voided = true;
+      n.voidReason = 'last-guardian';
+    }
     final Set<String> cancelled = <String>{
       for (final _Node n in good)
         if (n.type == EntryType.deviceRevokeCancel) hexOf(n.e.body['revoke']! as Uint8List),
@@ -925,10 +1062,10 @@ class _Reducer {
           if (!cancelled.contains(n.h)) tombKeys[n] = <String>{hexOf(b['key']! as Uint8List)};
           break;
         case EntryType.guardianLeave:
-          tombGids[n] = <String>{hexOf(b['gid']! as Uint8List)};
+          if (!n.voided) tombGids[n] = <String>{hexOf(b['gid']! as Uint8List)};
           break;
         case EntryType.guardianRemove:
-          if (_activation(n, now) != null) tombGids[n] = <String>{hexOf(b['gid']! as Uint8List)};
+          if (!n.voided && _activation(n, now) != null) tombGids[n] = <String>{hexOf(b['gid']! as Uint8List)};
           break;
         case EntryType.genesis:
         case EntryType.memberAdd:
@@ -944,7 +1081,7 @@ class _Reducer {
     }
     final List<_Node> rotations = <_Node>[for (final _Node n in good) if (n.type == EntryType.keyRotate) n];
     for (final _Node n in good) {
-      if (n.type == EntryType.genesis) continue;
+      if (n.type == EntryType.genesis || n.voided) continue;
       final String sk = n.signerHex;
       final String? sg = keyGid[sk];
       // (a) The entry that made this signer a member is itself void: nothing the signer did survives.
@@ -961,6 +1098,7 @@ class _Reducer {
         final bool hitsKey = (tombKeys[t]?.contains(sk) ?? false) || (sg != null && (tombGids[t]?.contains(sg) ?? false));
         if (!hitsKey) continue;
         if (n.anc.contains(t.h) || t.anc.contains(n.h)) continue; // ordered, not concurrent
+        if (!_removalVoids(t, n)) continue;
         hit = true;
         break;
       }
@@ -970,13 +1108,14 @@ class _Reducer {
         continue;
       }
       // (c) Two concurrent additions of the same device key: the canonically earlier one keeps it. One that came to
-      // nothing (void, turned down, or run out unanswered) never held the key, so it cannot take it from another. One
-      // that is still being answered can.
+      // nothing (void, turned down, or run out unanswered) never held the key, so it cannot take it from another. Nor
+      // can one that is still being answered take it from one that is already in effect.
       if (n.type == EntryType.memberAdd || n.type == EntryType.deviceAdd) {
         final String kh = hexOf(DeviceRecord.fromValue(n.e.body['dev'])!.key);
         for (final _Node o in adders[kh] ?? const <_Node>[]) {
           if (identical(o, n) || o.topo > n.topo || n.anc.contains(o.h) || o.anc.contains(n.h)) continue;
           if (o.voided || _cameToNothing(o)) continue;
+          if (_activation(o, now) == null && _activation(n, now) != null) continue;
           n.voided = true;
           n.voidReason = 'device-key-claimed-by-an-earlier-entry';
           break;
@@ -1000,6 +1139,24 @@ class _Reducer {
   // ------------------------------------------------------------------------------------------------------------
   // Result
   // ------------------------------------------------------------------------------------------------------------
+
+  LedgerBallot _ballot(_Gate g) {
+    int? noAt;
+    for (final ({String role, LedgerVote vote}) r in g.counted) {
+      if (r.vote.answer == 'no' && (noAt == null || r.vote.atMs < noAt)) noAt = r.vote.atMs;
+    }
+    return LedgerBallot(
+      voterKeysHex: Set<String>.unmodifiable(g.voterKeys.keys),
+      answers: Map<String, String>.unmodifiable(<String, String>{
+        for (final String r in g.yesAt.keys)
+          if (r != '*') r: 'yes',
+        for (final ({String role, LedgerVote vote}) r in g.counted)
+          if (r.role != '*' && r.role != g.proposerGid) r.role: 'no',
+      }),
+      withdrawn: g.counted.any((({String role, LedgerVote vote}) r) => r.role == g.proposerGid),
+      firstNoAtMs: noAt,
+    );
+  }
 
   LedgerState _finish(_St st, List<String> orphans) {
     final List<LedgerMember> members = <LedgerMember>[
@@ -1063,6 +1220,10 @@ class _Reducer {
       members: members,
       devices: devices,
       pending: pending,
+      ballots: <String, LedgerBallot>{
+        for (final _Node n in order)
+          if (n.reject == null && n.gate != null) n.h: _ballot(n.gate!),
+      },
       rejected: rejected,
       voided: voided,
       orphans: orphans,

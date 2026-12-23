@@ -370,6 +370,155 @@ void main() {
     });
   });
 
+  group('what only shows once two branches meet', () {
+    /// The state at [now], checked to be the same whatever order the entries and votes arrive in.
+    Future<LedgerState> anyOrder(Fam f, int now) async {
+      final LedgerState s = await f.state(now);
+      final Random rng = Random(11);
+      for (int i = 0; i < 12; i++) {
+        final List<LedgerEntry> es = List<LedgerEntry>.of(f.entries)..shuffle(rng);
+        final List<LedgerVote> vs = List<LedgerVote>.of(f.votes)..shuffle(rng);
+        expect(Fam.summary(await reduceLedger(entries: es, votes: vs, nowMs: now, pin: f.pin)), Fam.summary(s), reason: 'permutation $i');
+      }
+      return s;
+    }
+
+    Future<Fam> twoParents() async {
+      final Fam f = await Fam.found(mom);
+      await f.welcomeParent(mom, dad, others: <P>[]);
+      f.clock += 4 * day;
+      return f;
+    }
+
+    Future<LedgerEntry> leave(Fam f, P who, List<List<int>> prev) =>
+        f.add(who, EntryType.guardianLeave, <String, Object?>{'gid': who.gid}, prev: prev);
+
+    test('an unanswered addition does not keep a device key from an accepted one beside it', () async {
+      final Fam f = await twoParents();
+      final List<Uint8List> head = (await f.state()).heads;
+      final LedgerEntry a = await f.add(mom, EntryType.deviceAdd, f.childBody(kid, childId: 'a'), prev: head);
+      final LedgerEntry b = await f.add(dad, EntryType.deviceAdd, f.childBody(kid, childId: 'b'), prev: head);
+      // Accept only one: whichever it is, wherever it falls in the one order everyone uses, it is in.
+      for (final LedgerEntry e in <LedgerEntry>[a, b]) {
+        final int before = f.votes.length;
+        await f.vote(kid, e, 'yes');
+        final LedgerState s = await anyOrder(f, f.clock + 400 * day);
+        expect(s.deviceFor(kid.key.publicKey)?.childId, e.body['childId']);
+        f.votes.removeRange(before, f.votes.length);
+      }
+    });
+
+    test('while a notice is running, what that phone did on another branch stands; it is void when the notice ends', () async {
+      final Fam f = await twoParents();
+      final List<Uint8List> head = (await f.state()).heads;
+      final int eff = f.clock + 80 * hour;
+      await f.add(mom, EntryType.deviceRevoke, f.revokeBody(dad, eff: eff), prev: head);
+      final LedgerEntry add = await f.add(dad, EntryType.deviceAdd, f.childBody(kid), prev: head);
+      await f.vote(kid, add, 'yes');
+      final LedgerState during = await anyOrder(f, eff - hour);
+      expect(during.voided, isEmpty);
+      expect(during.holdsAnything(kid.key.publicKey), isTrue);
+      final LedgerState after = await anyOrder(f, eff + hour);
+      expect(after.voided[add.hashHex], 'signer-removed-concurrently');
+      expect(after.holdsAnything(kid.key.publicKey), isFalse);
+    });
+
+    test('a tablet that phone removed during the notice stays removed after it', () async {
+      final Fam f = await twoParents();
+      await f.addChild(mom, kid);
+      final List<Uint8List> head = (await f.state()).heads;
+      final int eff = f.clock + 80 * hour;
+      await f.add(mom, EntryType.deviceRevoke, f.revokeBody(dad, eff: eff), prev: head);
+      await f.add(dad, EntryType.deviceRevoke, f.revokeBody(kid, reason: 'forgotten'), prev: head);
+      expect((await anyOrder(f, eff - hour)).holdsAnything(kid.key.publicKey), isFalse);
+      expect((await anyOrder(f, eff + hour)).holdsAnything(kid.key.publicKey), isFalse);
+    });
+
+    test('a mutual revoke is void from the start, with the notices still running', () async {
+      final Fam f = await twoParents();
+      final List<Uint8List> head = (await f.state()).heads;
+      final LedgerEntry a = await f.add(mom, EntryType.deviceRevoke, f.revokeBody(dad, eff: f.clock + 80 * hour), prev: head);
+      final LedgerEntry b = await f.add(dad, EntryType.deviceRevoke, f.revokeBody(mom, eff: f.clock + 90 * hour), prev: head);
+      for (final int h in <int>[1, 85, 200]) {
+        final LedgerState s = await anyOrder(f, f.clock + h * hour);
+        expect(s.voided.keys, containsAll(<String>[a.hashHex, b.hashHex]));
+        expect(s.guardianDeviceKeys.length, 2);
+      }
+    });
+
+    test('two grown-ups who leave at once without seeing each other: one stays, and can go on', () async {
+      final Fam f = await twoParents();
+      final List<Uint8List> head = (await f.state()).heads;
+      final LedgerEntry a = await leave(f, mom, head), b = await leave(f, dad, head);
+      final LedgerState s = await anyOrder(f, f.clock + hour);
+      expect(s.guardians.length, 1);
+      expect(s.voided.values, <String>['last-guardian']);
+      expect(<String>[a.hashHex, b.hashHex], contains(s.voided.keys.single));
+      final P stays = s.guardians.single.gidHex == mom.gidHex ? mom : dad;
+      final LedgerEntry next = await f.addChild(stays, kid);
+      final LedgerState on = await anyOrder(f, f.clock + hour);
+      expect(on.rejected.containsKey(next.hashHex), isFalse);
+      expect(on.holdsAnything(kid.key.publicKey), isTrue);
+      expect(on.guardians.single.gidHex, stays.gidHex);
+      // And welcoming somebody else does not quietly make the old departure take effect after all.
+      await f.welcomeParent(stays, stranger, others: <P>[]);
+      expect((await anyOrder(f, f.clock + hour)).guardians.length, 2);
+    });
+
+    test('three who leave at once: exactly one stays', () async {
+      final Fam f = await twoParents();
+      await f.welcomeParent(mom, stranger, others: <P>[dad]);
+      f.clock += 4 * day;
+      final List<Uint8List> head = (await f.state()).heads;
+      for (final P p in <P>[mom, dad, stranger]) {
+        await leave(f, p, head);
+      }
+      expect((await anyOrder(f, f.clock + hour)).guardians.length, 1);
+    });
+
+    test('a removal agreed after the other grown-up left does not empty the family', () async {
+      final Fam f = await twoParents();
+      final LedgerEntry rm = await f.add(mom, EntryType.guardianRemove, <String, Object?>{'gid': dad.gid, 'exp': f.clock + 60000 + 5 * day});
+      await leave(f, mom, <List<int>>[rm.hash]);
+      await f.vote(dad, rm, 'yes');
+      final LedgerState s = await anyOrder(f, f.clock + hour);
+      expect(s.guardians.single.gidHex, dad.gidHex);
+      expect(s.voided[rm.hashHex], 'last-guardian');
+    });
+
+    test('a yes from a phone after it was cut off does not count; one from before does', () async {
+      final P dadLost = await P.make(12, person: 2);
+      for (final bool late in <bool>[true, false]) {
+        final Fam f = await twoParents();
+        final LedgerEntry second = await f.add(dad, EntryType.deviceAdd, <String, Object?>{
+          'kind': 'guardian', 'gid': dad.gid, 'childId': null, 'name': 'Old phone', 'dev': dadLost.recValue, 'legacy': false, 'orig': null,
+        });
+        await f.vote(dadLost, second, 'yes');
+        f.clock += 4 * day;
+        final LedgerEntry p = await f.add(mom, EntryType.memberAdd, f.memberBody(stranger, electors: <P>[mom, dad], name: 'Eve'));
+        await f.vote(stranger, p, 'yes');
+        final List<Uint8List> onP = <Uint8List>[p.hash];
+        final int cut = f.clock + 60000;
+        await f.add(dad, EntryType.deviceRevoke, f.revokeBody(dadLost), prev: onP);
+        await f.vote(dadLost, p, 'yes', at: late ? cut + hour : cut - 1);
+        final LedgerState s = await anyOrder(f, cut + day);
+        expect(s.holdsAnything(stranger.key.publicKey), !late);
+        expect(s.ballots[p.hashHex]!.answers, late ? isEmpty : <String, String>{dad.gidHex: 'yes'});
+        // What the new person signed on a branch that had not heard of the revocation goes with them.
+        final LedgerEntry byEve = await f.add(stranger, EntryType.deviceAdd, f.childBody(kid), prev: onP, at: cut + 5 * day);
+        await f.vote(kid, byEve, 'yes', at: cut + 5 * day);
+        final LedgerState then = await anyOrder(f, cut + 6 * day);
+        expect(then.holdsAnything(kid.key.publicKey), !late);
+        if (late) {
+          expect(then.voided[byEve.hashHex], 'signer-was-added-by-a-void-entry');
+          // The parent can still answer from the phone they kept.
+          await f.vote(dad, p, 'yes', at: cut + 2 * hour);
+          expect((await anyOrder(f, cut + day)).holdsAnything(stranger.key.publicKey), isTrue);
+        }
+      }
+    });
+  });
+
   group('approvals bind to a position and to silence-never-yes', () {
     test('a yes given to one proposal does not count for another, even for the same person and the same text', () async {
       final Fam f = await Fam.found(mom);
