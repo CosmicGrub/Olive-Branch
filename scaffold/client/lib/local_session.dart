@@ -90,12 +90,17 @@ class LocalSessionServer {
       throw const LocalSessionException("Can't find a local network to play on right now.");
     }
     int shared = 0;
-    for (final InternetAddress a in addrs) {
-      final HttpServer server = await HttpServer.bind(a, shared);
-      shared = server.port;
-      server.serverHeader = null;
-      _servers.add(server);
-      server.listen(_handle);
+    try {
+      for (final InternetAddress a in addrs) {
+        final HttpServer server = await HttpServer.bind(a, shared);
+        shared = server.port;
+        server.serverHeader = null;
+        _servers.add(server);
+        server.listen(_handle);
+      }
+    } on SocketException {
+      await stop(); // all or none: nobody would ever close the ones already open
+      throw const LocalSessionException("Can't open a place to play on this network right now.");
     }
   }
 

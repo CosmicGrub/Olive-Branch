@@ -109,7 +109,7 @@ const SECRET_PATTERNS = [
   ['bearer-token', /\bBearer\s+(?!\$|\{|<|token\b|xxx|your|test|abc|dev)[A-Za-z0-9._~+/-]{24,}=*/],
 ];
 // name = "value" / name: "value" where the value looks like a real credential.
-const ASSIGN_RE = /\b([A-Za-z0-9_.-]{0,40}(?:password|passwd|passphrase|secret|token|api[_-]?key|apikey|private[_-]?key|credential|store_?pass)[A-Za-z0-9_.-]{0,40})\b["']?\s{0,4}[:=]\s{0,4}["']([^"'\s]{12,200})["']/i;
+const ASSIGN_RE = /\b([A-Za-z0-9_.-]{0,40}(?:password|passwd|passphrase|secret|token|api[_-]?key|apikey|private[_-]?key|credential|store_?pass)[A-Za-z0-9_.-]{0,40})\b["']?\s{0,4}[:=]\s{0,4}["']([^"'\s]{12,200})["']/gi;
 const PLACEHOLDER_VALUE = /^(?:\$|\{\{|<|%|\$\{|process\.env|env\[|change[-_]?me|your[-_]|example|dummy|sample|placeholder|test|fake|mock|redacted|xxx|\*{3,}|\.{3,}|none|null|undefined|secret$|password|devsecret|devkey|abcdef|12345)/i;
 function entropy(s) {
   const f = new Map(); for (const ch of s) f.set(ch, (f.get(ch) ?? 0) + 1);
@@ -229,8 +229,8 @@ function secretHits(s) {
     if (entropy(pw) < 2.8) continue;
     hits.push(['secret', `url-credentials: ${m[0]}`]);
   }
-  const a = ASSIGN_RE.exec(s);
-  if (a) {
+  // every assignment on the line: a placeholder first must not hide a real value after it
+  for (const a of s.matchAll(ASSIGN_RE)) {
     const v = a[2];
     const wordy = /^[a-z0-9]+(?:[-_.][a-z0-9]+)+$/i.test(v) && !/[A-Z].*[a-z].*[0-9]|[0-9].*[A-Za-z].*[0-9].*[A-Za-z]/.test(v) && v.length < 40;
     if (!PLACEHOLDER_VALUE.test(v) && !/[${}<>]/.test(v) && !/^(?:https?:\/\/|\/)/.test(v) && !wordy

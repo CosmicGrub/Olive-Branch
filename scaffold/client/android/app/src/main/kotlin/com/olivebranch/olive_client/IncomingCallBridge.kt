@@ -16,7 +16,8 @@ import io.flutter.plugin.common.MethodChannel
 // It does four small things and no more:
 //  1. Remembers the ring that OPENED the app (a tap on the knock notification, or the full-screen intent that
 //     fired while the screen was off) until Dart attaches and asks for it once ("attach"). A ring that arrives
-//     while Dart is attached is pushed to it as a "ring" event instead.
+//     while Dart is attached is pushed to it as a "ring" event instead. If the caller hangs up first, the
+//     remembered ring is dropped (or, once Dart is attached, a "cancel" event is sent).
 //  2. While a ring is up it lets the activity show over the lock screen and wake the screen, and puts that
 //     back the moment the ring is put away ("ringFinished") or the activity stops. Nothing else about the lock
 //     screen is touched: it never dismisses the keyguard, so a PIN-locked phone stays PIN-locked.
@@ -49,6 +50,8 @@ object IncomingCallBridge {
     private var channel: MethodChannel? = null
     private var attached = false
     private var pendingRing: Map<String, Any>? = null
+    /** The activity [pendingRing] woke, so a hang-up before Dart attaches can give the lock screen back. */
+    private var pendingActivity: Activity? = null
     private var pendingPermission: MethodChannel.Result? = null
 
     fun register(activity: Activity, methodChannel: MethodChannel) {
@@ -60,6 +63,7 @@ object IncomingCallBridge {
                     attached = true
                     val first = pendingRing
                     pendingRing = null
+                    pendingActivity = null
                     result.success(first)
                 }
                 M_RING_FINISHED -> {
@@ -96,7 +100,19 @@ object IncomingCallBridge {
             channel!!.invokeMethod(E_RING, ring)
         } else {
             pendingRing = ring
+            pendingActivity = activity
         }
+    }
+
+    /** The caller hung up (OlivePushReceiver, main thread). [ref] is already a checked session id. */
+    fun onCallCancelled(ref: String) {
+        val id = OliveNotifications.canonicalRef(ref)
+        if (pendingRing?.get(K_REF) == id) {
+            pendingRing = null
+            pendingActivity?.let { showOverLockScreen(it, false) }
+            pendingActivity = null
+        }
+        if (attached) channel?.invokeMethod(E_CANCEL, mapOf<String, Any>(K_REF to id))
     }
 
     /** The activity is no longer in front: give the lock screen back. */
@@ -107,6 +123,7 @@ object IncomingCallBridge {
     fun onDestroyed() {
         attached = false
         channel = null
+        pendingActivity = null
     }
 
     fun onPermissionResult(activity: Activity, requestCode: Int, grantResults: IntArray) {

@@ -15,7 +15,6 @@ import 'package:olive_client/calendar_day_logic.dart';
 import 'package:olive_client/child_home.dart';
 import 'package:olive_client/child_home_live.dart';
 import 'package:olive_client/child_more.dart';
-import 'package:olive_client/call_screen.dart';
 import 'package:olive_client/emergency_card.dart';
 import 'package:olive_client/exchange_screen.dart';
 import 'package:olive_client/expenses_screen.dart';
@@ -423,7 +422,7 @@ void main() {
     });
   });
 
-  group('C-22 — the kiosk lock-out screen: picture first, one tap to call, still fail-closed', () {
+  group('C-22 — the kiosk lock-out screen: picture first, a call only when it can reach someone, still fail-closed', () {
     setUp(() {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockStreamHandler(KioskChannel.eventChannel, _NoOpStream());
@@ -433,10 +432,10 @@ void main() {
           .setMockStreamHandler(KioskChannel.eventChannel, null);
     });
 
-    Future<void> lockOut(WidgetTester t) async {
+    Future<void> lockOut(WidgetTester t, {VoidCallback? onCall}) async {
       await t.pumpWidget(wrap(KioskShell(
         verifyPin: (_) async => false, verifyBiometric: () async => false,
-        callerName: 'Ivy', child: const Text('child home'))));
+        onLockedOutCall: onCall, child: const Text('child home'))));
       await t.pumpAndSettle();
       for (var i = 0; i < 5; i++) {
         await t.tap(find.byKey(const Key('guardianEscalationTrigger')));
@@ -454,7 +453,7 @@ void main() {
       }
     }
 
-    testWidgets('shows a big picture, big words and a Call button', (t) async {
+    testWidgets('shows a big picture and big words, and offers no call that would reach nobody', (t) async {
       await lockOut(t);
       expect(find.text('Take a little break'), findsOneWidget);
       expect(find.text('child home'), findsNothing);
@@ -462,17 +461,20 @@ void main() {
       expect(pic.size, greaterThanOrEqualTo(80));
       final Text title = t.widget(find.text('Take a little break'));
       expect(title.style!.fontSize, greaterThanOrEqualTo(28));
-      expect(t.getSize(find.byKey(const Key('lockedOutCall'))).height, greaterThanOrEqualTo(64));
+      expect(find.byKey(const Key('lockedOutCall')), findsNothing);
+      expect(find.textContaining('Tap to call'), findsNothing);
+      expect(find.text('Need someone? Find a grown-up.'), findsOneWidget);
     });
 
-    testWidgets('one tap on Call opens her call screen, and the lock stays closed', (t) async {
-      await lockOut(t);
+    testWidgets('given a call that works, one big button makes it and the lock stays closed', (t) async {
+      int calls = 0;
+      await lockOut(t, onCall: () => calls++);
+      expect(find.text('Need someone? Tap to call.'), findsOneWidget);
+      expect(t.getSize(find.byKey(const Key('lockedOutCall'))).height, greaterThanOrEqualTo(64));
       await t.tap(find.byKey(const Key('lockedOutCall')));
       await t.pump();
-      await t.pump();
-      final CallScreen call = t.widget(find.byType(CallScreen));
-      expect(call.who, 'ivy');
-      expect(call.displayName, 'Ivy');
+      expect(calls, 1);
+      expect(find.text('child home'), findsNothing);
     });
 
     testWidgets('the grown-up way back in is still there and still needs the PIN', (t) async {

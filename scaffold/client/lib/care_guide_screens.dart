@@ -398,7 +398,7 @@ class _HelplinesView extends StatelessWidget {
     Widget row(Helpline h) => Padding(
           padding: const EdgeInsets.symmetric(vertical: 6),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: <Widget>[
-            Text(h.name, style: t.bodyMedium),
+            Text('${h.name} (${h.region})', style: t.bodyMedium),
             SelectableText(h.number, key: Key('careNumber_${h.region}_${h.number}'), style: t.titleLarge?.copyWith(fontWeight: FontWeight.w800)),
             Text('From: ${_sourceNames(guide, h.sources)}', style: t.labelSmall),
           ]),

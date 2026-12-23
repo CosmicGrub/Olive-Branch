@@ -42,6 +42,9 @@ class LoopbackPlayTransport implements PlayTransport {
   /// Lose the next N messages after reporting a successful send (the network ate them).
   int dropNext = 0;
 
+  /// Fail the next N sends while the other device still counts as here (a POST that did not get through).
+  int failNext = 0;
+
   /// Deliver the next N messages twice.
   int duplicateNext = 0;
 
@@ -74,6 +77,11 @@ class LoopbackPlayTransport implements PlayTransport {
   @override
   Future<bool> send(Map<String, dynamic> wire) async {
     if (_presence == PeerPresence.away) {
+      refused++;
+      return false;
+    }
+    if (failNext > 0) {
+      failNext--;
       refused++;
       return false;
     }

@@ -166,6 +166,13 @@ void main() {
       expect(src, contains('hasPin: entry != GuardianEntry.serverPinSetup'));
     });
 
+    test('a phone that was cut off while booting is not taken back into the connected app', () {
+      final boot = src.substring(src.indexOf('Future<void> bootLiveGuardian('), src.indexOf('Future<void> bootGuardianDev('));
+      final check = boot.indexOf('if (session.hasEnded) return;', boot.indexOf('await _fetchServerHasPin(guardianId)'));
+      expect(check, greaterThan(-1));
+      expect(check, lessThan(boot.indexOf('runApp(')));
+    });
+
     test('the server answer is three-way: a server that cannot be asked is NOT folded into "no PIN" '
         '(that fold was the undismissable offline server-PIN trap)', () {
       final fn = src.substring(src.indexOf('Future<bool?> _fetchServerHasPin('), src.indexOf('/// Real POST /v1/me/pin'));

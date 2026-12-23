@@ -114,8 +114,8 @@ class _FirstRunFlowState extends State<FirstRunFlow> {
     try {
       await widget.draftRepository.save(draft);
     } catch (_) {
-      // Held for this run only; the store being full or unreadable must not
-      // stop her reaching the last step. (She would answer again after a
+      // Held for this run only (by the local repository itself); the store
+      // being full or unreadable must not stop her reaching the last step. (She would answer again after a
       // restart, which is the honest cost.)
     }
   }

@@ -92,6 +92,53 @@ void main() {
   });
 
   group('the other device away and back (the sendTurn no-op bug)', () {
+    test('a move that did not get through while the other device is still here is tried again by itself', () async {
+      final timers = <ManualTimer>[];
+      final t = TwoDevices<Connect4PlayGame>(connect4Spec,
+          timerFactory: (d, cb) { final m = ManualTimer(d, cb); timers.add(m); return m; });
+      addTearDown(t.dispose);
+      await t.start();
+      t.dealerGame.tapColumn(3);
+      await pumpEventQueue();
+      t.guestT.failNext = 2; // the move, and the first retry
+      t.guestGame.tapColumn(2);
+      await pumpEventQueue();
+      expect(_discs(t.dealerGame), 1);
+      expect(t.guestGame.awaiting, isTrue);
+      timers.last.fire();
+      await pumpEventQueue();
+      timers.last.fire();
+      await pumpEventQueue();
+      expect(t.dealerGame.board.columns[2], [Side.a]);
+      expect(t.guestGame.awaiting, isFalse);
+      expect(timers.where((m) => m.isActive), isEmpty);
+    });
+
+    test("a dealer's answer that did not get through is sent again, and a dead link is not tried for ever", () async {
+      final timers = <ManualTimer>[];
+      final t = TwoDevices<Connect4PlayGame>(connect4Spec,
+          timerFactory: (d, cb) { final m = ManualTimer(d, cb); timers.add(m); return m; });
+      addTearDown(t.dispose);
+      await t.start();
+      t.dealerT.failNext = 1;
+      t.dealerGame.tapColumn(3);
+      await pumpEventQueue();
+      expect(_discs(t.guestGame), 0);
+      timers.last.fire();
+      await pumpEventQueue();
+      expect(_discs(t.guestGame), 1);
+      t.dealerT.failNext = 1000;
+      timers.clear();
+      t.guestGame.tapColumn(2);
+      await pumpEventQueue();
+      for (var i = 0; i < timers.length; i++) {
+        timers[i].fire();
+        await pumpEventQueue();
+      }
+      expect(timers.length, inInclusiveRange(2, 20), reason: 'a few tries on each side, then both wait for the next message');
+      expect(timers.where((m) => m.isActive), isEmpty);
+    });
+
     test('a move made while away is kept and goes through when they find each other again', () async {
       final t = TwoDevices<Connect4PlayGame>(connect4Spec);
       addTearDown(t.dispose);
@@ -380,6 +427,87 @@ void main() {
       expect(game2.board.columns[0], [Side.a]);
     });
 
+    test('a restarted dealer that says hello first still counts the moves the guest makes afterwards', () async {
+      final store = _RecordingStore();
+      final t = TwoDevices<Connect4PlayGame>(connect4Spec, storeForDealer: store);
+      addTearDown(t.dispose);
+      await t.start();
+      t.dealerGame.tapColumn(3);
+      await pumpEventQueue();
+      t.guestGame.tapColumn(2);
+      await pumpEventQueue();
+      t.dealerGame.tapColumn(3);
+      await pumpEventQueue();
+      t.dealer.dispose(); // killed and reopened so fast the guest never saw it leave
+      final game2 = Connect4PlayGame(PlayContext(mode: PlayMode.pair, localSeatId: 'b', authoritySeatId: 'b', seatIds: const ['a', 'b']));
+      final dealer2 = PlaySessionController(spec: connect4Spec, game: game2, transport: t.dealerT, store: store,
+          sidBytes: () => const [9, 9, 9, 9, 9, 9, 9, 9]);
+      addTearDown(dealer2.dispose);
+      dealer2.start();
+      expect(await dealer2.resumeSavedGame(), isTrue);
+      await pumpEventQueue();
+      expect(t.guest.session.sid, '0909090909090909');
+      t.guestGame.tapColumn(0);
+      await pumpEventQueue();
+      expect(game2.board.columns[0], [Side.a]);
+      expect(t.guestGame.board.columns[0], [Side.a]);
+      expect(dealer2.rejected, isNot(contains('gap')));
+    });
+
+    test('a move lost together with the hello before it still counts when they find each other again', () async {
+      final store = _RecordingStore();
+      final t = TwoDevices<Connect4PlayGame>(connect4Spec, storeForDealer: store);
+      addTearDown(t.dispose);
+      await t.start();
+      t.dealerGame.tapColumn(3);
+      await pumpEventQueue();
+      t.dealer.dispose();
+      final game2 = Connect4PlayGame(PlayContext(mode: PlayMode.pair, localSeatId: 'b', authoritySeatId: 'b', seatIds: const ['a', 'b']));
+      final dealer2 = PlaySessionController(spec: connect4Spec, game: game2, transport: t.dealerT, store: store,
+          sidBytes: () => const [9, 9, 9, 9, 9, 9, 9, 9]);
+      addTearDown(dealer2.dispose);
+      t.guestT.dropNext = 3; // its hello back, its ask for the state, and then its move
+      dealer2.start();
+      expect(await dealer2.resumeSavedGame(), isTrue);
+      await pumpEventQueue();
+      t.guestGame.tapColumn(2);
+      await pumpEventQueue();
+      expect(t.guestT.dropNext, 0);
+      expect(_discs(game2), 1);
+      t.guestT.setLinked(false);
+      await pumpEventQueue();
+      t.guestT.setLinked(true);
+      await pumpEventQueue();
+      expect(game2.board.columns[2], [Side.a]);
+      expect(t.guestGame.board.columns[2], [Side.a]);
+      expect(dealer2.rejected, isNot(contains('duplicate')));
+    });
+
+    test('a move dropped because the dealer restarted does not make the next one look skipped', () async {
+      final store = _RecordingStore();
+      final t = TwoDevices<Connect4PlayGame>(connect4Spec, storeForDealer: store);
+      addTearDown(t.dispose);
+      await t.start();
+      t.dealerGame.tapColumn(3);
+      await pumpEventQueue();
+      t.guestT.setLinked(false);
+      await pumpEventQueue();
+      t.guestGame.tapColumn(2); // kept, for a dealer that is about to be gone
+      t.dealer.dispose();
+      final game2 = Connect4PlayGame(PlayContext(mode: PlayMode.pair, localSeatId: 'b', authoritySeatId: 'b', seatIds: const ['a', 'b']));
+      final dealer2 = PlaySessionController(spec: connect4Spec, game: game2, transport: t.dealerT, store: store,
+          sidBytes: () => const [9, 9, 9, 9, 9, 9, 9, 9]);
+      addTearDown(dealer2.dispose);
+      dealer2.start();
+      expect(await dealer2.resumeSavedGame(), isTrue);
+      t.guestT.setLinked(true);
+      await pumpEventQueue();
+      t.guestGame.tapColumn(0);
+      await pumpEventQueue();
+      expect(game2.board.columns[0], [Side.a]);
+      expect(dealer2.rejected, isNot(contains('gap')));
+    });
+
     test('a guest that hears the restarted dealer before it has said anything is still counted from where it is', () async {
       final store = _RecordingStore();
       final t = TwoDevices<Connect4PlayGame>(connect4Spec, storeForDealer: store);
@@ -464,6 +592,26 @@ void main() {
       expect(t.dealer.notice, PlayNoticeKind.ended);
       expect(await store.load('connect4'), isNull);
     });
+  });
+
+  test('finishing while the other device is away tells it when it comes back, after any move it had missed', () async {
+    final store = _RecordingStore();
+    final t = TwoDevices<Connect4PlayGame>(connect4Spec, storeForDealer: store);
+    addTearDown(t.dispose);
+    await t.start();
+    t.dealerGame.tapColumn(3);
+    await pumpEventQueue();
+    t.guestT.setLinked(false);
+    await pumpEventQueue();
+    t.guestGame.tapColumn(2);
+    await pumpEventQueue();
+    await t.guest.finishForNow();
+    expect(t.guest.endedForGood, isTrue);
+    expect(t.dealer.endedForGood, isFalse);
+    t.guestT.setLinked(true);
+    await pumpEventQueue();
+    expect(t.dealer.endedForGood, isTrue);
+    expect(await store.load('connect4'), isNull);
   });
 
   group('rematch: either side asks, the other chooses', () {

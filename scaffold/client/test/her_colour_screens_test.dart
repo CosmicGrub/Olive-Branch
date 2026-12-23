@@ -3,6 +3,8 @@
 // (a fact, a colour day, art style), the play window and its gentle ending, and
 // the Settings hub. No network anywhere in this file.
 import 'dart:io';
+import 'dart:ui' show SemanticsAction;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:olive_client/family_structure_screens.dart' show AgeBandsScreen;
@@ -260,6 +262,20 @@ void main() {
       expect(find.byKey(const Key('colourDayNote')), findsNothing);
       expect(find.textContaining('can choose again'), findsOneWidget);
       expect((await s.today()).ask, isTrue);
+    });
+
+    testWidgets('a screen reader can press an art style, not only hear its name', (t) async {
+      final SemanticsHandle h = t.ensureSemantics();
+      await big(t);
+      final s = store();
+      await t.pumpWidget(app(HerColourGuardianScreen(childName: 'Ivy', childAge: 9, store: s)));
+      await t.pumpAndSettle();
+      final Finder thumbs = find.bySemanticsLabel(RegExp(r'^(?!A sample|Art style).* style$'));
+      expect(thumbs, findsNWidgets(7));
+      for (int i = 0; i < 7; i++) {
+        expect(t.getSemantics(thumbs.at(i)).getSemanticsData().hasAction(SemanticsAction.tap), isTrue);
+      }
+      h.dispose();
     });
 
     testWidgets('the daily question and the coding activities switch off and on', (t) async {

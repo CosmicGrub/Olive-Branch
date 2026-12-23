@@ -39,7 +39,7 @@ const int kBundleMaxTextChars = 2 * 1024 * 1024;
 class SyncBundleOut {
   const SyncBundleOut(this.text, this.count, this.more);
 
-  /// The text to copy. Empty when there was nothing the other phone lacks.
+  /// The text to copy. Empty when this phone cannot make an update (no guardian key).
   final String text;
   final int count;
   final bool more;
@@ -66,15 +66,15 @@ Uint8List bundleHeaderMessage(List<int> fid, int epoch, List<int> from, List<int
     cat(<List<int>>[lv(utf8.encode(kBundleSigLabel)), lv(fid), _u32(epoch), lv(from), lv(haveEncoded)]);
 
 /// Builds an update for [peerHex]'s phone (the others' last summary is used when [peerHex] is null and exactly one is
-/// known; otherwise everything is offered). Never throws; an empty [SyncBundleOut.text] means "nothing new".
-Future<SyncBundleOut> exportBundle(SyncEngine engine, {String? peerHex, bool force = false}) async {
+/// known; otherwise everything is offered). With no event to send it is still an update (count 0): it tells the other
+/// phone what this one holds, which is the only way that phone learns its events arrived and moves on to the rest.
+/// Never throws; an empty [SyncBundleOut.text] means this phone cannot make one.
+Future<SyncBundleOut> exportBundle(SyncEngine engine, {String? peerHex}) async {
   if (!engine.ring.guardianDevice || engine.ring.gkEpochs.isEmpty) return const SyncBundleOut('', 0, false);
   final Map<String, SyncSummary> peers = engine.peers;
   final String? who = peerHex ?? (peers.length == 1 ? peers.keys.first : null);
   final SyncSummary? peer = who == null ? null : peers[who];
   final ({List<Uint8List> wires, bool more}) pick = engine.eventsFor(peer, maxEvents: kBundleMaxEvents);
-  // Nothing new for them: still worth sending when they have never told us what they hold (so they learn what we do).
-  if (pick.wires.isEmpty && !force && peer != null) return const SyncBundleOut('', 0, false);
   final int epoch = engine.ring.gkEpochs.last;
   final Uint8List outer = cat(<List<int>>[lv(utf8.encode(kBundleLabel)), _u32(epoch)]);
   final List<Object?> have = engine.summary().toValue();

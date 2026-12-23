@@ -78,6 +78,9 @@ class PlaySessionController extends ChangeNotifier implements PlayLink {
   Timer? _resendTimer;
   int _resends = 0;
 
+  /// The dealer's newest state did not leave this device. States are not kept like moves, so this is what brings it again.
+  bool _stateUnsent = false;
+
   /// The one-release shim for the old, un-enveloped dialects: called with the raw message when it has no `v`.
   final void Function(Map<String, dynamic> raw)? onLegacy;
 
@@ -137,7 +140,10 @@ class PlaySessionController extends ChangeNotifier implements PlayLink {
 
   // ------------------------------------------------------------- presence --
   void _onPresence(PeerPresence p) {
-    if (_endedForGood) return;
+    if (_endedForGood) {
+      if (p == PeerPresence.present) unawaited(_sendGoodbye());
+      return;
+    }
     if (p == PeerPresence.away) {
       _notice = PlayNoticeKind.away;
       _resendTimer?.cancel(); // finding each other again resends what was kept
@@ -193,17 +199,23 @@ class PlaySessionController extends ChangeNotifier implements PlayLink {
     if (!sent || (spec.authorityModel && !ctx.isAuthority)) _armResend(fresh: true);
   }
 
+  bool get _somethingWaits => session.unacked.isNotEmpty || _stateUnsent;
+
   void _armResend({required bool fresh}) {
     if (fresh) _resends = 0;
     _resendTimer?.cancel();
-    if (_disposed || _endedForGood || session.unacked.isEmpty || _resends >= _maxResends) return;
+    if (_disposed || _endedForGood || !_somethingWaits || _resends >= _maxResends) return;
     _resendTimer = _makeTimer(resendAfter * (1 << _resends), () async {
-      if (_disposed || _endedForGood || session.unacked.isEmpty) return;
+      if (_disposed || _endedForGood || !_somethingWaits) return;
       if (transport.currentPresence != PeerPresence.present) return;
       _resends++;
       await _resendRetained();
       // It may have arrived and only the answer was lost: the dealer drops the second copy, so ask where things stand.
-      if (!ctx.isAuthority) await _requestState();
+      if (!ctx.isAuthority) {
+        await _requestState();
+      } else if (_stateUnsent) {
+        await _sendState(retry: true);
+      }
       _armResend(fresh: false);
     });
   }
@@ -226,7 +238,7 @@ class PlaySessionController extends ChangeNotifier implements PlayLink {
     await _persist();
   }
 
-  Future<void> _sendState() async {
+  Future<void> _sendState({bool retry = false}) async {
     final Map<String, dynamic>? payload = game.stateFor(transport.peerSeat);
     if (payload == null) return;
     // The hidden-information rule (E6): a state sent to the other device never carries what this one must keep.
@@ -235,7 +247,9 @@ class PlaySessionController extends ChangeNotifier implements PlayLink {
       debugPrint('play_session: refusing to send a state that carries hidden or forbidden keys');
       return;
     }
-    await _sendEnv(session.stamp(PlayKind.state, spec.id, p: payload, d: stateDigest(game.publicDigestInput())));
+    final bool waited = _stateUnsent;
+    _stateUnsent = !await _sendEnv(session.stamp(PlayKind.state, spec.id, p: payload, d: stateDigest(game.publicDigestInput())));
+    if (_stateUnsent && !retry) _armResend(fresh: !waited); // still the same trouble: do not start counting again
   }
 
   Future<void> _requestState() async {
@@ -449,8 +463,26 @@ class PlaySessionController extends ChangeNotifier implements PlayLink {
   /// The grown-up chose "Finish for now": tell the other device and clear the save.
   Future<void> finishForNow() async {
     if (_endedForGood) return;
-    await _sendEnv(session.stamp(PlayKind.bye, spec.id));
+    _goodbye = session.stamp(PlayKind.bye, spec.id);
     _endForGood();
+    await _sendGoodbye();
+  }
+
+  /// The goodbye the other device has not been handed yet: it may be away when this side finishes, and must not go on
+  /// with (or keep the save of) a game that is over. Sent when it comes back, while this screen is still open.
+  PlayEnvelope? _goodbye;
+  Future<void> _sendGoodbye() async {
+    final PlayEnvelope? bye = _goodbye;
+    if (bye == null || _disposed) return;
+    _goodbye = null;
+    // Messages still waiting go first: the goodbye is counted after them.
+    for (final PlayEnvelope e in session.pendingResend()) {
+      if (!await transport.send(e.toJson())) {
+        _goodbye = bye;
+        return;
+      }
+    }
+    if (!await transport.send(bye.toJson())) _goodbye = bye;
   }
 
   void _endForGood() {

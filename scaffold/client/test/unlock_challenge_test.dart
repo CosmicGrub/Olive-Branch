@@ -126,6 +126,13 @@ void main() {
       expect(await host.accept(junk), isFalse);
     }
     expect(UnlockChallenge.parse('nonsense'), isNull);
+    // An end date no DateTime can hold is not a challenge (it used to throw out of inspect and stall the scanner).
+    final Uri good = Uri.parse(host.issue(UnlockPurpose.unlock).toQr());
+    final String qr = good.replace(queryParameters: <String, String>{
+      ...good.queryParameters, 'e': '9223372036854775807',
+    }).toString();
+    final UnlockResponder phone = UnlockResponder(adultKey: r.ak, kids: () async => <PairedKid>[r.kid], now: () => r.now());
+    expect(await phone.inspect(qr), isNull);
   });
 
   test('phone-only: the flag rides the signed answer, the tablet acts on it; forget clears the pairing', () async {
@@ -176,6 +183,9 @@ void main() {
     expect(after, isNotNull);
     expect(after!.phoneOnly, isTrue);
     expect(await pinRepo.load(), isNull);
+    // A check that was already running can put the old verifier back; the pairing still has no code.
+    await pinRepo.save(LocalPinRecord(iterations: 1, salt: Uint8List(16), hash: Uint8List(32)));
+    expect((await repo.load())!.unlockVerifier, isNull);
   });
 
   test('paired kids: phone-only is kept and forget removes', () async {

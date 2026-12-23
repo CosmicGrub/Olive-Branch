@@ -9,6 +9,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:olive_client/activity_overrides.dart';
+import 'package:olive_client/contact_labels.dart';
+import 'package:olive_client/grownup_labels.dart';
 import 'package:olive_client/game_picker.dart';
 import 'package:olive_client/joke_logic.dart';
 import 'package:olive_client/jokebook_screen.dart';
@@ -255,6 +257,18 @@ void main() {
   });
 
   group('tell a parent — honest about what it is', () {
+    testWidgets('the sheet uses her own word for her grown-up, as the card does', (tester) async {
+      await useNarrowSurface(tester);
+      await tester.pumpWidget(wrap(GrownupLabelScope(
+          labels: const GrownupLabels(contacts: <GrownupContact>[GrownupContact(id: 'g1', guardianLabel: 'Papa')]),
+          child: JokebookScreen(childName: 'Ivy', pick: () => 0))));
+      await tellMeOne(tester);
+      await reveal(tester);
+      await tester.tap(find.text('Tell Papa this one'));
+      await tester.pumpAndSettle();
+      expect(find.text('Tell Papa this one!'), findsOneWidget);
+    });
+
     testWidgets('opens a sheet with the whole joke and the parent\'s name, and never claims to send',
         (tester) async {
       await useNarrowSurface(tester);

@@ -25,6 +25,8 @@
 // anyone, so a visual alert is a steady border, a picture and words.
 library;
 
+import 'package:flutter/widgets.dart' show StringCharacters;
+
 import 'access_settings.dart';
 
 const int maxSuggestions = 5;
@@ -77,10 +79,11 @@ String? optionLabel(String id) {
 /// The longest free-text answer, in characters.
 const int maxCompassWords = 280;
 
-/// Trimmed, whitespace-collapsed, control characters dropped, capped.
+/// Trimmed, whitespace-collapsed, control characters dropped, capped. Counted the way the text field counts (an emoji
+/// is one), so nothing the field accepted is cut, and never through the middle of a character.
 String cleanCompassWords(String raw) {
   final String t = raw.replaceAll(RegExp(r'[\x00-\x1F\x7F]+'), ' ').replaceAll(RegExp(r' {2,}'), ' ').trim();
-  return t.length <= maxCompassWords ? t : t.substring(0, maxCompassWords).trimRight();
+  return t.characters.length <= maxCompassWords ? t : t.characters.take(maxCompassWords).toString().trimRight();
 }
 
 /// A guardian's answers. Any number may be chosen, none is fine. Unknown ids are

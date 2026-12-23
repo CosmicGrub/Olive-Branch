@@ -131,6 +131,8 @@ void main() {
     await t.pumpWidget(_host(WhoToCallScreen(principalRole: 'guardian', guide: fixtureCareGuide(helplines: lines, regions: <String>['XX', 'YY']))));
     expect(find.text('555-0100'), findsOneWidget);
     expect(find.text('555-0200'), findsOneWidget);
+    expect(find.text('Own line (XX)'), findsOneWidget, reason: 'the place each number serves is on the screen');
+    expect(find.text('Other line (YY)'), findsOneWidget);
     // a previewed draft shows only its own region even if the record (wrongly) lists more
     await t.pumpWidget(_host(WhoToCallScreen(
         principalRole: 'guardian', guide: fixtureCareGuide(status: 'DRAFT_UNREVIEWED', helplines: lines, regions: <String>['XX', 'YY']), draft: true)));

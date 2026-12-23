@@ -50,6 +50,7 @@ const int kShareDefaultExpiryDays = 7;
 const int kShareMinExpiryDays = 1;
 const int kShareMaxExpiryDays = 30;
 const int kShareMaxHeld = 3;
+const int kShareMaxGonePerSender = 1000;
 const int kShareMaxSealedBytes = 2 * 1024 * 1024;
 const int _skewMs = 5 * 60 * 1000;
 const int _dayMs = 24 * 60 * 60 * 1000;
@@ -402,17 +403,19 @@ class ShareBoxState {
   ShareBoxState({
     List<OutgoingShare>? out,
     List<HeldShare>? held,
-    List<String>? gone,
+    Map<String, int>? gone,
     List<ShareLogLine>? log,
   })  : out = out ?? <OutgoingShare>[],
         held = held ?? <HeldShare>[],
-        gone = gone ?? <String>[],
+        gone = gone ?? <String, int>{},
         log = log ?? <ShareLogLine>[];
   final List<OutgoingShare> out;
   final List<HeldShare> held;
 
-  /// `<sender key>:<share id>` of a share that was taken back or put away, so a late copy is dropped.
-  final List<String> gone;
+  /// `<sender key>:<share id>` of a share that was taken back or put away, so a late copy is dropped, with the time
+  /// (ms) until which one could still open: no share lasts longer than [kShareMaxExpiryDays]. 0 = from an older version of
+  /// Olive, which wrote no time; the next [ScreenShareService] sweep gives it one.
+  final Map<String, int> gone;
   final List<ShareLogLine> log;
 
   Map<String, Object?> toJson() => <String, Object?>{
@@ -431,7 +434,14 @@ class ShareBoxState {
     return ShareBoxState(
       out: list<OutgoingShare>(raw['out'], OutgoingShare.fromJson),
       held: list<HeldShare>(raw['in'], HeldShare.fromJson),
-      gone: raw['gone'] is List ? <String>[for (final Object? e in raw['gone'] as List) if (e is String) e] : <String>[],
+      gone: switch (raw['gone']) {
+        final List<Object?> old => <String, int>{for (final Object? e in old) if (e is String) e: 0},
+        final Map<Object?, Object?> m => <String, int>{
+            for (final MapEntry<Object?, Object?> e in m.entries)
+              if (e.key is String && e.value is int) e.key! as String: e.value! as int,
+          },
+        _ => <String, int>{},
+      },
       log: list<ShareLogLine>(raw['log'], (Object? e) {
         if (e is! Map) return null;
         final Object? at = e['at'], by = e['by'], to = e['to'];
@@ -517,11 +527,40 @@ class ScreenShareService {
 
   bool _expired(int expMs) => expMs <= _now();
 
+  /// How long [share] may still be shown; zero or less once it has expired.
+  Duration timeLeft(ReceivedShare share) => Duration(milliseconds: share.expiresAtMs - _now());
+
   ShareBoxState _sweep(ShareBoxState s) {
     s.out.removeWhere((OutgoingShare o) => _expired(o.expiresAtMs) && o.status != 'retracting');
     s.held.removeWhere((HeldShare h) => _expired(h.share.expiresAtMs));
+    s.gone.updateAll((String _, int until) => until == 0 ? _goneUntil() : until);
+    s.gone.removeWhere((String _, int until) => _expired(until));
     return s;
   }
+
+  /// The longest a copy of a share that exists now could still open, on a sender's clock that may run a little ahead.
+  int _goneUntil() => _now() + kShareMaxExpiryDays * _dayMs + 2 * _skewMs;
+
+  /// Remembers that a share is gone. Over [kShareMaxGonePerSender] the oldest marks of that same sender go first, so
+  /// nobody can push out the marks of another grown-up.
+  void _markGone(ShareBoxState s, String fromKeyHex, String idHex) {
+    s.gone['$fromKeyHex:$idHex'] = _goneUntil();
+    final List<String> same = <String>[for (final String k in s.gone.keys) if (k.startsWith('$fromKeyHex:')) k]
+      ..sort((String a, String b) => s.gone[a]!.compareTo(s.gone[b]!));
+    for (int i = 0; i < same.length - kShareMaxGonePerSender; i++) {
+      s.gone.remove(same[i]);
+    }
+    _removed.add(null);
+  }
+
+  final StreamController<void> _removed = StreamController<void>.broadcast();
+
+  /// Fires when a received picture was taken back or put away.
+  Stream<void> get removed => _removed.stream;
+
+  /// True once [share] was taken back or put away.
+  Future<bool> isGone(ReceivedShare share) =>
+      _locked(() async => (await box.load()).gone.containsKey('${share.fromKeyHex}:${share.idHex}'));
 
   /// Seals [png] to [to] and puts it in the outbox; tries the road once.
   Future<ShareSendOutcome> send({
@@ -588,8 +627,14 @@ class ScreenShareService {
 
   /// Tries the road for everything waiting. Returns how many left this phone.
   Future<int> flush() => _locked(() async {
-        if (await _id() == null) return 0;
+        final ShareIdentity? id = await _id();
+        if (id == null) return 0;
         final ShareBoxState s = _sweep(await box.load());
+        // The family may have changed since these were sealed: a picture goes only to someone it could go to today.
+        // One that may not go now keeps waiting (and can be taken back) until its time is up. A take-back always goes.
+        final Set<String> may = <String>{
+          for (final ShareRecipient r in eligibleShareRecipients(id.state, id.device.publicKey, _now())) r.keyHex,
+        };
         int n = 0;
         for (final OutgoingShare o in List<OutgoingShare>.of(s.out)) {
           if (o.status == 'retracting' && o.retract != null) {
@@ -597,7 +642,7 @@ class ScreenShareService {
               s.out.remove(o);
               n++;
             }
-          } else if (o.status == 'waiting' && o.sealed != null && await _deliver(o, o.sealed!)) {
+          } else if (o.status == 'waiting' && o.sealed != null && may.contains(o.toKeyHex) && await _deliver(o, o.sealed!)) {
             o.status = 'sent';
             o.sealed = null;
             n++;
@@ -618,18 +663,16 @@ class ScreenShareService {
         if (m['t'] == 'retract') {
           final RetractNotice? r = await openRetract(bytes: bytes, own: id.device, state: id.state, nowMs: now);
           if (r == null) return ShareReceiveOutcome.refused;
-          final String key = '${r.fromKeyHex}:${r.idHex}';
           final int before = s.held.length;
           s.held.removeWhere((HeldShare h) => h.share.idHex == r.idHex && h.share.fromKeyHex == r.fromKeyHex);
-          if (!s.gone.contains(key)) s.gone.add(key);
-          if (s.gone.length > 200) s.gone.removeRange(0, s.gone.length - 200);
+          _markGone(s, r.fromKeyHex, r.idHex);
           await box.save(s);
           return before != s.held.length ? ShareReceiveOutcome.takenBack : ShareReceiveOutcome.putAway;
         }
         final ReceivedShare? r = await openShare(
             sealed: bytes, own: id.device, agreement: id.agreement, state: id.state, nowMs: now);
         if (r == null) return ShareReceiveOutcome.refused;
-        if (s.gone.contains('${r.fromKeyHex}:${r.idHex}')) return ShareReceiveOutcome.putAway;
+        if (s.gone.containsKey('${r.fromKeyHex}:${r.idHex}')) return ShareReceiveOutcome.putAway;
         if (s.held.any((HeldShare h) => h.share.idHex == r.idHex && h.share.fromKeyHex == r.fromKeyHex)) {
           return ShareReceiveOutcome.duplicate;
         }
@@ -668,7 +711,7 @@ class ScreenShareService {
         final HeldShare? h = s.held.where((HeldShare e) => e.share.idHex == idHex).firstOrNull;
         if (h == null) return;
         s.held.remove(h);
-        s.gone.add('${h.share.fromKeyHex}:$idHex');
+        _markGone(s, h.share.fromKeyHex, idHex);
         await box.save(s);
       });
 

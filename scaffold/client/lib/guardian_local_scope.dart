@@ -98,7 +98,7 @@ ScreenShareService _screenShares(LocalServices s) => ScreenShareService(
 /// optional "connect this device" action.
 class GuardianLocalController extends ChangeNotifier {
   // ignore: prefer_initializing_formals
-  GuardianLocalController(this.services, {LocalFamily? family, this.onConnect, this.onAccount}) : _family = family;
+  GuardianLocalController(this.services, {LocalFamily? family, this.onConnect, this.onAccount, this.onRetry, this.onCleared}) : _family = family;
 
   final GuardianLocalServices services;
 
@@ -109,6 +109,14 @@ class GuardianLocalController extends ChangeNotifier {
   /// Opens the optional family account page (make an account, sign in, add a child, invite another grown-up). Null
   /// when the build has no server to reach. A phone with no account is the normal phone: nothing waits on this.
   final void Function(BuildContext context)? onAccount;
+
+  /// Asks the server again. Set only on a connected phone that is showing the local family because the server could not
+  /// be reached when the app opened.
+  final VoidCallback? onRetry;
+
+  /// Everything on this phone was just cleared: starts the shell again, since this controller, its PIN and the open
+  /// storage still hold what was erased (and would write it back).
+  final VoidCallback? onCleared;
 
   LocalFamily? _family;
   LocalFamily? get family => _family;

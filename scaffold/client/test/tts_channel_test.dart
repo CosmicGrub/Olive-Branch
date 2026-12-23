@@ -53,6 +53,36 @@ void main() {
     });
   });
 
+  group('TtsChannel.onDone and setVolume', () {
+    Future<void> complete() => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.handlePlatformMessage(
+        'flutter_tts', const StandardMethodCodec().encodeMethodCall(const MethodCall('speak.onComplete')), (_) {});
+
+    test('reports the end of the current reading, never of one being replaced', () async {
+      int done = 0;
+      final TtsChannel ch = TtsChannel()..onDone = () => done++;
+      await ch.speak('first');
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'stop') await complete(); // the old reading's end arrives during the hand-over
+        return 1;
+      });
+      await ch.speak('second');
+      expect(done, 0);
+      await complete();
+      expect(done, 1);
+    });
+
+    test('the volume reaches the plugin only when it changes', () async {
+      final TtsChannel ch = TtsChannel();
+      await ch.setVolume(1.0);
+      expect(calls, isEmpty);
+      await ch.setVolume(0.3);
+      await ch.setVolume(0.3);
+      await ch.setVolume(1.0);
+      expect(calls, ['setVolume', 'setVolume']);
+    });
+  });
+
   group('TtsChannel.stop', () {
     test('calls the real stop method', () async {
       await TtsChannel().stop();

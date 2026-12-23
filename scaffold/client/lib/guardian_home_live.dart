@@ -63,6 +63,8 @@ import 'package:http/http.dart' as http;
 import 'api_client.dart';
 import 'auth_session.dart';
 import 'calendar_day_logic.dart';
+import 'family_structure_logic.dart' show birthdayInfo;
+import 'family_structure_store.dart' show localIsoDate;
 import 'guardian_home.dart';
 
 enum _LoadState { loading, error, ready }
@@ -101,6 +103,7 @@ class _LiveGuardianHomeScreenState extends State<LiveGuardianHomeScreen> {
   String? _dayPart;
   bool? _reachable;
   List<RibbonBand> _childBands = const [];
+  int? _childAge;
   List<RibbonBand> _actorBands = const [];
 
   @override
@@ -116,8 +119,10 @@ class _LiveGuardianHomeScreenState extends State<LiveGuardianHomeScreen> {
           userId: widget.guardianId, client: widget.httpClient);
       final now = await api.fetchNow(widget.childId);
       final ribbon = await api.fetchRibbon(widget.childId);
+      final int? age = await _yearsOld(api.sessionToken);
       if (widget.httpClient == null) api.close();
       if (!mounted) return;
+      _childAge = age;
       final dayParts = (ribbon['dayParts'] as List).cast<Map<String, dynamic>>();
       final actorWindows = (ribbon['actorWindows'] as List).cast<Map<String, dynamic>>();
       setState(() {
@@ -155,6 +160,20 @@ class _LiveGuardianHomeScreenState extends State<LiveGuardianHomeScreen> {
         _state = _LoadState.error;
       });
     }
+  }
+
+  /// Her age in whole years, from the grown-up's own list of children (the only route that tells a guardian). Best
+  /// effort: the home opens without it, and then nothing guesses.
+  Future<int?> _yearsOld(String token) async {
+    try {
+      for (final c in await fetchMyChildren(widget.baseUrl, token, client: widget.httpClient)) {
+        final born = c['birthDate'];
+        if (c['id'] == widget.childId && born is String) return birthdayInfo(born, localIsoDate(DateTime.now()))?.yearsOld;
+      }
+    } catch (_) {
+      // Not known.
+    }
+    return null;
   }
 
   String _formatNowLocal() => formatTimeOfDay(hhmmNow());
@@ -205,6 +224,7 @@ class _LiveGuardianHomeScreenState extends State<LiveGuardianHomeScreen> {
             baseUrl: widget.baseUrl,
             guardianId: widget.guardianId,
             childId: widget.childId,
+            childAge: _childAge,
             availabilityHttpClient: widget.httpClient,
             dayPart: _dayPart,
             reachable: _reachable,

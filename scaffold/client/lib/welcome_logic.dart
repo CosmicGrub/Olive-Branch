@@ -427,6 +427,7 @@ class WelcomeRequest {
     required this.needsMyAnswer,
     required this.myAnswer,
     required this.settling,
+    this.otherPhone = false,
   });
   final String hashHex, askerGidHex, askerName, personName, personGidHex;
   final MemberProfile profile;
@@ -447,6 +448,10 @@ class WelcomeRequest {
   /// This phone is still settling in, so it cannot answer yet.
   final bool settling;
 
+  /// This parent is asked, but this phone was connected (or was still settling in) after the request was sent, so the
+  /// answer has to come from the phone they had then.
+  final bool otherPhone;
+
   bool get open => status == 'waiting';
   bool get isParentWelcome => tierOf(profile.preset) == MemberTier.parent;
 
@@ -456,6 +461,9 @@ class WelcomeRequest {
     return '$askerName asked to welcome $personName as $role for $child (${profileLine(profile).toLowerCase()}).';
   }
 }
+
+const String kAnswerOnOtherPhone =
+    'This was sent before this phone was ready to answer. Please answer on the phone you had then.';
 
 class WelcomeOverview {
   const WelcomeOverview({required this.forMe, required this.sent, required this.others, required this.history});
@@ -623,15 +631,11 @@ class WelcomeService {
     }
     final Map<String, String> names = _names(s);
     final String? myGid = s.deviceFor(_me.publicKey)?.gidHex;
-    final Map<String, List<LedgerVote>> votesBy = <String, List<LedgerVote>>{};
-    for (final LedgerVote v in context.votes) {
-      if (await v.verifySignature()) (votesBy[v.targetHex] ??= <LedgerVote>[]).add(v);
-    }
     final List<WelcomeRequest> all = <WelcomeRequest>[];
     for (final LedgerEntry e in context.entries) {
       if (e.type != EntryType.memberAdd) continue;
       if (s.rejected.containsKey(e.hashHex)) continue;
-      final WelcomeRequest? r = _read(e, s, names, myGid, votesBy[e.hashHex] ?? const <LedgerVote>[], now);
+      final WelcomeRequest? r = _read(e, s, names, myGid, now);
       if (r != null) all.add(r);
     }
     all.sort((WelcomeRequest a, WelcomeRequest b) => b.issuedAtMs - a.issuedAtMs);
@@ -650,8 +654,7 @@ class WelcomeService {
     );
   }
 
-  WelcomeRequest? _read(
-      LedgerEntry e, LedgerState s, Map<String, String> names, String? myGid, List<LedgerVote> votes, int now) {
+  WelcomeRequest? _read(LedgerEntry e, LedgerState s, Map<String, String> names, String? myGid, int now) {
     final Map<String, Object?> b = e.body;
     final MemberProfile? profile = MemberProfile.fromValue(b['profile']);
     final Object? pr = b['proposal'];
@@ -665,33 +668,24 @@ class WelcomeService {
     for (final PendingItem p in s.pending) {
       if (p.hashHex == e.hashHex) pend = p;
     }
+    // About THIS request, not the person: they may have been welcomed by another one (a smaller one, say).
+    final bool isIn = s.members.any((LedgerMember m) => m.gidHex == personGid);
     String status;
-    if (s.members.any((LedgerMember m) => m.gidHex == personGid)) {
+    if (pend == null) {
+      // Voided or not in effect for another reason: not shown as a request.
+      if (!isIn || s.voided.containsKey(e.hashHex)) return null;
       status = 'welcomed';
-    } else if (pend == null) {
-      return null; // voided or not in effect for another reason: not shown as a request
+    } else if (pend.status == 'pending') {
+      if (isIn) return null; // nothing left to ask
+      status = 'waiting';
     } else {
-      status = pend.status == 'pending' ? 'waiting' : pend.status;
+      status = pend.status;
     }
-    final Map<String, String> answers = <String, String>{};
-    bool askerStepped = false;
-    for (final LedgerVote v in votes) {
-      if (v.atMs >= exp || v.atMs < e.issuedAtMs - kClockSkewMs) continue;
-      final LedgerDevice? d = s.deviceFor(v.voter);
-      final String? g = d?.gidHex;
-      if (g == null || !electorate.contains(g)) continue;
-      if (g == askerGid) {
-        if (v.answer == 'withdraw' || v.answer == 'no') askerStepped = true;
-        continue;
-      }
-      if (v.answer == 'withdraw') continue;
-      final String prev = answers[g] ?? '';
-      if (v.answer == 'no') {
-        answers[g] = 'no';
-      } else if (prev != 'no') {
-        answers[g] = 'yes';
-      }
-    }
+    // The answers that count are the ones the ledger's own rule counts (the phones that were asked, in time, not since
+    // revoked), so this list never says something the ledger does not.
+    final LedgerBallot? ballot = s.ballots[e.hashHex];
+    final Map<String, String> answers = ballot?.answers ?? const <String, String>{};
+    final bool askerStepped = ballot?.withdrawn ?? false;
     final List<ElectorStatus> electors = <ElectorStatus>[
       for (final String g in electorate)
         ElectorStatus(
@@ -704,6 +698,8 @@ class WelcomeService {
     final String? mine = myGid == null ? null : answers[myGid];
     final bool isElector = myGid != null && electorate.contains(myGid) && myGid != askerGid;
     final bool settling = isElector && s.isSettling(_me.publicKey, now);
+    // Only the phones a parent had when the request was sent can answer it; one connected later cannot.
+    final bool canAnswerHere = ballot != null && ballot.voterKeysHex.contains(hexOf(_me.publicKey));
     return WelcomeRequest(
       hashHex: e.hashHex,
       askerGidHex: askerGid,
@@ -718,9 +714,10 @@ class WelcomeService {
       status: status,
       candidateYes: false,
       mine: myGid != null && myGid == askerGid,
-      needsMyAnswer: status == 'waiting' && isElector && mine == null && !settling,
+      needsMyAnswer: status == 'waiting' && isElector && canAnswerHere && mine == null && !settling,
       myAnswer: mine,
-      settling: settling,
+      settling: settling && canAnswerHere,
+      otherPhone: status == 'waiting' && isElector && !canAnswerHere && mine == null,
     );
   }
 
@@ -824,22 +821,13 @@ class WelcomeService {
       if (!bytesEqual((DeviceRecord.fromValue(e.body['dev'])!).key, candidateKey)) continue;
       final MemberProfile? old = MemberProfile.fromValue(e.body['profile']);
       if (old == null) continue;
-      final int? noAt = _noAt(e);
+      // Only a no that counted: from somebody who was asked, in time (the ledger decides, not the raw list).
+      final int? noAt = s.ballots[e.hashHex]?.firstNoAtMs;
       if (noAt != null && now - noAt < kCooldownAfterNoMs && !smallerThan(profile, old)) {
         throw const WelcomeRefused('wait-a-week',
             'That did not go ahead this time. Please wait a week, or ask for something smaller.');
       }
     }
-  }
-
-  /// When a required parent first said no to [e], or null.
-  int? _noAt(LedgerEntry e) {
-    int? at;
-    for (final LedgerVote v in context.votes) {
-      if (v.targetHex != e.hashHex || v.answer != 'no') continue;
-      if (at == null || v.atMs < at) at = v.atMs;
-    }
-    return at;
   }
 
   String _violationWords(String code) {
@@ -932,6 +920,7 @@ class WelcomeService {
     if (r.settling) {
       throw const WelcomeRefused('settling', 'This phone is still settling in. You can answer once that ends.');
     }
+    if (r.otherPhone) throw const WelcomeRefused('other-phone', kAnswerOnOtherPhone);
     if (!r.needsMyAnswer) {
       throw WelcomeRefused(r.myAnswer != null ? 'answered' : 'not-asked',
           r.myAnswer != null ? 'You have already answered this one.' : 'You are not one of the parents asked about this.');

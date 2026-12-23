@@ -876,11 +876,14 @@ const SECURITY_EVENT_SUMMARIES: Record<string, string> = {
   device_paired: 'A device was paired',
   'device_paired:child': 'A child device was paired',
   'device_paired:guardian': 'A guardian device was paired',
+  'device_paired:disconnect_asked': 'A parent asked to disconnect a child device; it stays connected for 72 hours unless the parent who connected it says no',
   export_taken: 'An export of the family records was taken',
   'export_taken:raw': 'A raw export of the family records was taken',
   'export_taken:certified': 'A certified export of the family records was taken',
   invite_created: 'A guardian invite was created',
   guardian_added: 'A grown-up was given access to a child',
+  'guardian_added:sitter': 'A sitter was given access to a child for a limited time',
+  'guardian_added:sitter_renewed': 'A sitter\'s time with a child was changed',
   account_recovered: 'A guardian account was recovered on a new device; its earlier devices were signed out',
 };
 
@@ -1036,6 +1039,51 @@ export async function adoptUntrackedBlobs(pool: pg.Pool, keys: string[]): Promis
       adopted += rows.length;
     }
     return adopted;
+  });
+}
+
+/**
+ * The message a retried send already created: same blob, same content. A client whose 201 was
+ * lost re-posts exactly what it sent; it must get that message back, not a refusal.
+ */
+export async function messageForUpload(
+  pool: pg.Pool,
+  m: { storageKey: string; childId: string; durationMs: number; captionKey: string | null;
+       targetLocalDate: string | null; daypart: string },
+): Promise<{ intentId: string; artifactId: string; state: string } | null> {
+  return withSystemSession(pool, async (q) => {
+    const rows = await q(
+      `SELECT di.id, di.payload_ref, di.state
+         FROM media_artifact a JOIN delivery_intent di ON di.payload_ref = a.id
+        WHERE a.storage_key = $1 AND a.child_id = $2 AND a.duration_ms = $3::float8
+          AND a.caption_key IS NOT DISTINCT FROM $4::text
+          AND di.target_local_date::text IS NOT DISTINCT FROM $5::text
+          AND di.target_daypart = $6
+        LIMIT 1`,
+      [m.storageKey, m.childId, m.durationMs, m.captionKey, m.targetLocalDate, m.daypart]);
+    return rows.length
+      ? { intentId: rows[0].id, artifactId: rows[0].payload_ref, state: rows[0].state } : null;
+  });
+}
+
+/**
+ * Deletes one orphan while holding its ledger row, so a message cannot attach the blob between
+ * the check and the delete. Returns null when it is no longer an orphan (or is being attached
+ * right now). A failed blob delete rolls back and keeps the row for the next sweep.
+ */
+export async function sweepOrphanedUpload(
+  pool: pg.Pool, storageKey: string, deleteBlob: (key: string) => Promise<boolean>,
+): Promise<{ existed: boolean } | null> {
+  return withSystemSession(pool, async (q) => {
+    const row = await q(
+      `SELECT 1 FROM media_upload WHERE storage_key = $1 FOR UPDATE SKIP LOCKED`, [storageKey]);
+    if (!row.length) return null;
+    // A separate statement: it sees an artifact committed while we waited for the lock.
+    const used = await q(`SELECT 1 FROM media_artifact WHERE storage_key = $1 LIMIT 1`, [storageKey]);
+    if (used.length) return null;
+    const existed = await deleteBlob(storageKey);
+    await q(`DELETE FROM media_upload WHERE storage_key = $1`, [storageKey]);
+    return { existed };
   });
 }
 
@@ -1653,7 +1701,8 @@ export async function deactivateAccount(
     // run out its remaining hour.
     await q(
       `UPDATE paired_device SET revoked_at = now()
-        WHERE role = 'guardian' AND target_id = $1 AND revoked_at IS NULL`, [userId]);
+        WHERE role = 'guardian' AND target_id = $1
+          AND (revoked_at IS NULL OR revoked_at > now())`, [userId]);
 
     // The row itself is NEVER deleted. RLS (0011_account_deletion.sql) has
     // no DELETE policy on app_user at all, so a stray "DELETE FROM app_user"
@@ -1696,72 +1745,74 @@ export async function deactivateAccount(
  * caller-scoped session, not a second authorization pass.
  */
 export async function childCtxFor(pool: pg.Pool, childId: string): Promise<ChildCtx | null> {
-  return withSystemSession(pool, async (q) => {
-    const child = await q(`SELECT home_tz FROM child WHERE id = $1`, [childId]);
-    if (!child.length) return null;
+  return withSystemSession(pool, (q) => loadChildCtx(q, childId));
+}
 
-    // Bounds are formatted to strict UTC ISO-8601 HERE, in SQL — not left as
-    // a bare `::text` cast. Real bug, found by review and reproduced:
-    // `lower(valid)::text` renders '2026-06-01 00:00:00+00' (a space, not
-    // 'T', and a bare '+00' offset — or '-04' etc., depending on the
-    // session's TimeZone), which Luxon's fromISO() rejects as an invalid
-    // DateTime. resolveZone() then silently found NO matching interval and
-    // fell back to home_tz, so essentially every real child_tz_interval row
-    // was ignored by the delivery gate, materialize() and the messaging
-    // pipeline. A pg type parser would NOT fix this — the explicit ::text
-    // cast means the driver never sees a timestamptz — and AT TIME ZONE
-    // 'UTC' makes the output independent of the connection's TimeZone. A
-    // NULL (open) bound stays NULL, which is what TzInterval's `null =
-    // open` contract expects. Same idiom as loadMessageChain() below.
-    const tzRows = await q(
-      `SELECT tz,
-              to_char(lower(valid) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS start,
-              to_char(upper(valid) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "end"
-         FROM child_tz_interval WHERE child_id = $1 ORDER BY lower(valid)`,
-      [childId],
-    );
-    // EVERY day-part, each with its own effective bounds (S-D10). This used
-    // to filter `effective @> CURRENT_DATE` -- the DATABASE's date, not the
-    // child's, and one frozen context reused for every future date, so a
-    // 60-night batch crossing a schedule change used today's bedtime for all
-    // of it. The engine (materialize.ts partsOn/activeDayPart) now resolves
-    // by the TARGET date. effective is a [) daterange, so the inclusive end
-    // the engine uses is upper - 1; NULL = open. Ordered so ties are
-    // deterministic.
-    // Bounds keep their SECONDS. They used to be cut to 'HH:mm' to match the
-    // engine's old string comparison, which ended a window up to 59 s early:
-    // an all-day window ending 23:59:59 stopped covering 23:59:00-23:59:59
-    // and a child could be rung during quiet hours in the last minute of her
-    // local day. A zero-seconds bound is still emitted as 'HH:mm' (the shape
-    // every other consumer, e.g. zonedWallClock, expects); the engine
-    // normalises both widths (materialize.ts hms()).
-    const dpRows = await q(
-      `SELECT kind,
-              regexp_replace(starts_local::text, ':00$', '') AS starts_local,
-              regexp_replace(ends_local::text, ':00$', '') AS ends_local,
-              days_of_week, reachable,
-              lower(effective)::text AS effective_from,
-              (upper(effective) - 1)::text AS effective_to
-         FROM day_part
-        WHERE child_id = $1
-        ORDER BY lower(effective) NULLS FIRST, starts_local, kind`,
-      [childId],
-    );
+async function loadChildCtx(q: Query, childId: string): Promise<ChildCtx | null> {
+  const child = await q(`SELECT home_tz FROM child WHERE id = $1`, [childId]);
+  if (!child.length) return null;
 
-    return {
-      homeTz: child[0].home_tz,
-      tzIntervals: tzRows.map((r: any) => ({ tz: r.tz, start: r.start, end: r.end })),
-      dayParts: dpRows.map((r: any) => ({
-        kind: r.kind,
-        startsLocal: r.starts_local,
-        endsLocal: r.ends_local,
-        daysOfWeek: r.days_of_week,
-        reachable: r.reachable,
-        effectiveFrom: r.effective_from ?? null,
-        effectiveTo: r.effective_to ?? null,
-      })),
-    };
-  });
+  // Bounds are formatted to strict UTC ISO-8601 HERE, in SQL — not left as
+  // a bare `::text` cast. Real bug, found by review and reproduced:
+  // `lower(valid)::text` renders '2026-06-01 00:00:00+00' (a space, not
+  // 'T', and a bare '+00' offset — or '-04' etc., depending on the
+  // session's TimeZone), which Luxon's fromISO() rejects as an invalid
+  // DateTime. resolveZone() then silently found NO matching interval and
+  // fell back to home_tz, so essentially every real child_tz_interval row
+  // was ignored by the delivery gate, materialize() and the messaging
+  // pipeline. A pg type parser would NOT fix this — the explicit ::text
+  // cast means the driver never sees a timestamptz — and AT TIME ZONE
+  // 'UTC' makes the output independent of the connection's TimeZone. A
+  // NULL (open) bound stays NULL, which is what TzInterval's `null =
+  // open` contract expects. Same idiom as loadMessageChain() below.
+  const tzRows = await q(
+    `SELECT tz,
+            to_char(lower(valid) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS start,
+            to_char(upper(valid) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "end"
+       FROM child_tz_interval WHERE child_id = $1 ORDER BY lower(valid)`,
+    [childId],
+  );
+  // EVERY day-part, each with its own effective bounds (S-D10). This used
+  // to filter `effective @> CURRENT_DATE` -- the DATABASE's date, not the
+  // child's, and one frozen context reused for every future date, so a
+  // 60-night batch crossing a schedule change used today's bedtime for all
+  // of it. The engine (materialize.ts partsOn/activeDayPart) now resolves
+  // by the TARGET date. effective is a [) daterange, so the inclusive end
+  // the engine uses is upper - 1; NULL = open. Ordered so ties are
+  // deterministic.
+  // Bounds keep their SECONDS. They used to be cut to 'HH:mm' to match the
+  // engine's old string comparison, which ended a window up to 59 s early:
+  // an all-day window ending 23:59:59 stopped covering 23:59:00-23:59:59
+  // and a child could be rung during quiet hours in the last minute of her
+  // local day. A zero-seconds bound is still emitted as 'HH:mm' (the shape
+  // every other consumer, e.g. zonedWallClock, expects); the engine
+  // normalises both widths (materialize.ts hms()).
+  const dpRows = await q(
+    `SELECT kind,
+            regexp_replace(starts_local::text, ':00$', '') AS starts_local,
+            regexp_replace(ends_local::text, ':00$', '') AS ends_local,
+            days_of_week, reachable,
+            lower(effective)::text AS effective_from,
+            (upper(effective) - 1)::text AS effective_to
+       FROM day_part
+      WHERE child_id = $1
+      ORDER BY lower(effective) NULLS FIRST, starts_local, kind`,
+    [childId],
+  );
+
+  return {
+    homeTz: child[0].home_tz,
+    tzIntervals: tzRows.map((r: any) => ({ tz: r.tz, start: r.start, end: r.end })),
+    dayParts: dpRows.map((r: any) => ({
+      kind: r.kind,
+      startsLocal: r.starts_local,
+      endsLocal: r.ends_local,
+      daysOfWeek: r.days_of_week,
+      reachable: r.reachable,
+      effectiveFrom: r.effective_from ?? null,
+      effectiveTo: r.effective_to ?? null,
+    })),
+  };
 }
 
 /**
@@ -2365,6 +2416,15 @@ export interface NewIntentBatch {
   endsLocal: string;
 }
 
+/** The one lock every writer of a child's day-parts or time-zone timeline takes. */
+export const lockSchedule = (q: Query, childId: string) =>
+  q(`SELECT pg_advisory_xact_lock(hashtext('day_part:' || $1::text))`, [childId]);
+
+export class UploadClaimError extends Error {
+  code: 'storage_key_unknown' | 'storage_key_in_use';
+  constructor(code: UploadClaimError['code']) { super(code); this.code = code; }
+}
+
 export interface PersistedCapture {
   artifactId: string;
   intentId: string;
@@ -2409,10 +2469,24 @@ export interface PersistedCapture {
 export async function persistCapturedMessage(
   pool: pg.Pool,
   capture: { artifact: ArtifactRow; intent: Omit<IntentRow, 'payloadRef'> },
-  opts: { newBatch?: NewIntentBatch } = {},
+  opts: {
+    newBatch?: NewIntentBatch;
+    /** The schedule the capture was timed against. If it has changed since, the row is left to the sweep. */
+    timedWith?: ChildCtx;
+    /** Attach a blob from the upload ledger; throws UploadClaimError if it is gone or already used. */
+    claimUpload?: boolean;
+  } = {},
 ): Promise<PersistedCapture> {
   return withSystemSession(pool, async (q) => {
     const a = capture.artifact;
+    if (opts.claimUpload) {
+      // The same row lock sweepOrphanedUpload() takes: either the sweep has already removed
+      // this upload, or it will see the artifact inserted below.
+      const up = await q(`SELECT 1 FROM media_upload WHERE storage_key = $1 FOR UPDATE`, [a.storageKey]);
+      if (!up.length) throw new UploadClaimError('storage_key_unknown');
+      const used = await q(`SELECT 1 FROM media_artifact WHERE storage_key = $1 LIMIT 1`, [a.storageKey]);
+      if (used.length) throw new UploadClaimError('storage_key_in_use');
+    }
     const artifactRows = await q(
       `INSERT INTO media_artifact
          (child_id, author_id, author_child_id, kind, storage_key, duration_ms,
@@ -2464,7 +2538,14 @@ export async function persistCapturedMessage(
     // window rolled to the NEXT day (a noon send for an evening bedtime
     // arrived ~24 h late). Both columns together or neither: a ready row
     // without scheduled_at could never be claimed.
-    const preScheduled = Boolean(i.scheduledAt && i.materializedTz);
+    let preScheduled = Boolean(i.scheduledAt && i.materializedTz);
+    if (preScheduled && opts.timedWith) {
+      // A schedule edit that committed after the capture read its context could not reset a
+      // row that did not exist yet. Every schedule writer holds this lock until it commits,
+      // so either we see the edit here or its invalidation trigger sees our row.
+      await lockSchedule(q, i.childId);
+      preScheduled = JSON.stringify(await loadChildCtx(q, i.childId)) === JSON.stringify(opts.timedWith);
+    }
     const intentRows = await q(
       `INSERT INTO delivery_intent
          (child_id, sender_id, sender_child_id, payload_kind, payload_ref,
@@ -2927,7 +3008,7 @@ export type CertifiedExportResult =
       /**
        * S-D13 -- the self-describing v2 bundle (roster, fault report, custody
        * order history, expense ledger and its history, exchange logs, doses,
-       * care notes, plus chain/attestation/callLog above) and its hash.
+       * plus chain/attestation/callLog above) and its hash.
        * `bundleHash` is the SHA-256 of canonicalJson(bundle): a third party
        * reproduces it from the file alone (ledger.ts verifyCertifiedBundle).
        * A broken message chain no longer refuses the export -- it is exported
@@ -3155,6 +3236,7 @@ export async function proposeExpense(
       `SELECT DISTINCT user_id::text AS id FROM effective_guardianship
         WHERE child_id = $1 AND role = 'guardian'`, [childId])).map((r: any) => r.id as string);
     let splitBp: Record<string, number>;
+    let payerSharePercent = input.payerSharePercent;
     if (input.participants) {
       const ids = input.participants.map(p => p.userId);
       if (new Set(ids).size !== ids.length || !ids.every(i => live.includes(i)) ||
@@ -3164,6 +3246,9 @@ export async function proposeExpense(
         return { error: 'bad_participants' as const };
       }
       splitBp = Object.fromEntries(input.participants.map(p => [p.userId, p.bp]));
+      // The explicit split is the truth; the legacy whole-percent field must describe the same
+      // expense, because the Flutter ledger reads only that one.
+      payerSharePercent = Math.round(splitBp[actorUserId] / 100);
     } else {
       // Legacy two-party input: the payer keeps payerSharePercent, the other
       // live guardians share the rest (integer basis points, remainder to the
@@ -3176,7 +3261,7 @@ export async function proposeExpense(
        VALUES ($1, $2, $3, $4, $5, $6::date, $7, $8::jsonb, $9, $10::jsonb)
        RETURNING ${EXPENSE_ROW_COLUMNS}`,
       [childId, actorUserId, input.description, input.amountCents, input.category, input.incurredOn,
-       input.receiptKey ?? null, JSON.stringify({ payerSharePercent: input.payerSharePercent }),
+       input.receiptKey ?? null, JSON.stringify({ payerSharePercent }),
        input.currency ?? 'USD', JSON.stringify(splitBp)],
     );
     return rowToExpense(rows[0]);
@@ -3447,9 +3532,10 @@ export async function recordDose(
          FROM medication_dose d JOIN app_user u ON u.id = d.by_user_id
         WHERE d.medication_id = $1 AND d.status = 'given'
           AND (d.local_date = $2::date
-               OR d.administered_at BETWEEN $3::timestamptz - interval '24 hours'
-                                        AND $3::timestamptz + interval '24 hours')`,
-      [medicationId, localDate, at.toUTC().toISO()],
+               OR d.administered_at BETWEEN $3::timestamptz - make_interval(secs => $4::float8 * 3600)
+                                        AND $3::timestamptz + make_interval(secs => $4::float8 * 3600))`,
+      // the 24 h cap AND the medication's own gap, which may be longer than a day
+      [medicationId, localDate, at.toUTC().toISO(), Math.max(24, Number(med.min_gap_hours ?? 0))],
     );
     const history: DoseRecord[] = hist.map((r: any) => ({
       medicationId, localDate: r.local_date, slot: r.slot,
@@ -3660,6 +3746,9 @@ export async function setMedicalRecord(
   expectedVersion: number,
 ): Promise<number> {
   return withSession(pool, { roleName: actorRole, userId: actorUserId, childId: null }, async (q) => {
+    // The row lock below cannot cover the FIRST write (there is no row yet), so writers
+    // queue on the child first.
+    await q(`SELECT pg_advisory_xact_lock(hashtext('medical_record:' || $1::text))`, [childId]);
     // FOR UPDATE: two concurrent writers with the same expectedVersion
     // serialise here, so exactly one wins and the other sees the bumped
     // version and gets the 409.
@@ -4311,14 +4400,22 @@ export async function certifiedExportBundleFor(
 
     const attestation = certify(chain, childId, now.toISOString());
 
-    // The roster: every id that appears anywhere in the bundle, plus everyone
+    // The roster: every person the bundle's records refer to, plus everyone
     // who has ever held an edge to this child, with the roles they held.
     const seen = new Set<string>([requestedBy, ...chain.map(e => e.authorId)]);
-    const uuid = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
-    for (const sec of [callLog, custodyOrders, expenses, expenseEvents, exchangeArrivals,
-                       exchangeRunningLate, doses]) {
-      for (const m of JSON.stringify(sec).matchAll(uuid)) seen.add(m[0].toLowerCase());
-    }
+    // Only columns that ARE user references. A UUID typed into an expense description must never pull an unrelated account's name into the file.
+    const refs = (rows: any[], ...cols: string[]) => {
+      for (const r of rows) for (const c of cols) {
+        for (const id of [r[c]].flat()) if (typeof id === 'string') seen.add(id.toLowerCase());
+      }
+    };
+    refs(callLog, 'startedBy', 'participantIds');
+    refs(custodyOrders, 'side_a_guardian_id', 'side_b_guardian_id');
+    refs(expenses, 'paid_by');
+    for (const e of expenses as any[]) for (const id of Object.keys(e.split_bp ?? {})) seen.add(id);
+    refs(expenseEvents, 'actor_id');
+    refs([...exchangeArrivals, ...exchangeRunningLate], 'reported_by_user_id');
+    refs(doses, 'by_user_id');
     const rosterRows = await q(
       `SELECT u.id::text AS id, u.display_name AS name,
               COALESCE((SELECT string_agg(DISTINCT g.role, ',' ORDER BY g.role)
@@ -4656,12 +4753,34 @@ export interface PairedDevice {
   pairedAt: string;
   revokedAt: string | null;
   lastSeenAt: string | null;
+  /** Set while another parent's request to disconnect this child device is still in its notice period. */
+  disconnectsAt: string | null;
+  /** True for a device the caller connected themself (only they can turn a disconnect request down). */
+  connectedByMe: boolean;
 }
 
-function rowToPairedDevice(r: any): PairedDevice {
+/**
+ * How long a child's device stays connected after a parent who did NOT connect it asks for it to be
+ * disconnected (docs/planning/FAMILY-IDENTITY-DESIGN.md 4.4, the same 72 hours as the family record).
+ * `paired_device.revoked_at` then holds the moment the notice ends, in the FUTURE: every reader must
+ * compare it with the clock ([deviceIsRevoked]), never test it for null alone.
+ */
+export const DEVICE_REVOKE_NOTICE_MS = 72 * 3600_000;
+
+/** Allowance for a database and an app server whose clocks differ: an immediate revoke must bite at once. */
+const REVOKE_CLOCK_SKEW_MS = 5 * 60_000;
+
+export function deviceIsRevoked(revokedAt: string | Date | null | undefined, now: Date): boolean {
+  if (revokedAt === null || revokedAt === undefined) return false;
+  return !(new Date(revokedAt).getTime() > now.getTime() + REVOKE_CLOCK_SKEW_MS); // an unreadable time is revoked
+}
+
+function rowToPairedDevice(r: any, now: Date): PairedDevice {
+  const revoked = deviceIsRevoked(r.revoked_at, now);
   return {
     id: r.id, role: r.role, targetId: r.target_id, label: r.label,
-    pairedAt: r.paired_at, revokedAt: r.revoked_at, lastSeenAt: r.last_seen_at,
+    pairedAt: r.paired_at, revokedAt: revoked ? r.revoked_at : null, lastSeenAt: r.last_seen_at,
+    disconnectsAt: revoked ? null : r.revoked_at ?? null, connectedByMe: r.connected_by_me === true,
   };
 }
 
@@ -4890,19 +5009,42 @@ export async function pairedDevicesForChild(
 ): Promise<PairedDevice[]> {
   return withSession(pool, { roleName: 'guardian', userId: callerId, childId: null }, async (q) => {
     const rows = await q(
-      `SELECT * FROM paired_device
-        WHERE (role = 'child' AND target_id = $1)
-           OR (role = 'guardian' AND target_id IN (
+      // The code row is only visible to whoever created it (device_pairing_code_owner_rw), so this
+      // says "you connected it" without telling anyone else who did.
+      `SELECT d.*, EXISTS (SELECT 1 FROM device_pairing_code c
+                            WHERE c.id = d.paired_via AND c.created_by = $2) AS connected_by_me
+         FROM paired_device d
+        WHERE (d.role = 'child' AND d.target_id = $1)
+           OR (d.role = 'guardian' AND d.target_id IN (
                  SELECT DISTINCT user_id FROM effective_guardianship WHERE child_id = $1
                ))
-        ORDER BY paired_at DESC`,
-      [childId],
+        ORDER BY d.paired_at DESC`,
+      [childId, callerId],
     );
-    return rows.map(rowToPairedDevice);
+    const now = new Date();
+    return rows.map((r: any) => rowToPairedDevice(r, now));
   });
 }
 
 export type RevokePairedDeviceError = 'not_found';
+
+/**
+ * The parent who connected this child's device, when they are still a live, unrestricted guardian of the
+ * child; null otherwise (a guardian's own phone, or a parent who has since gone). Read as `system`: a
+ * co-parent's session cannot see who created a pairing code, by design.
+ */
+async function deviceConnector(pool: pg.Pool, childId: string, deviceId: string): Promise<string | null> {
+  return withSystemSession(pool, async (q) => {
+    const rows = await q(
+      `SELECT c.created_by
+         FROM paired_device d JOIN device_pairing_code c ON c.id = d.paired_via
+         JOIN effective_guardianship g ON g.child_id = d.target_id AND g.user_id = c.created_by
+        WHERE d.id::text = $1 AND d.role = 'child' AND d.target_id = $2
+          AND g.role = 'guardian' AND g.restricted = false`,
+      [deviceId, childId]);
+    return rows[0]?.created_by ?? null;
+  });
+}
 
 /**
  * POST .../paired-devices/:deviceId/revoke — scoped to THIS exact childId
@@ -4912,11 +5054,23 @@ export type RevokePairedDeviceError = 'not_found';
  * policy. Idempotent on an already-revoked device, same reasoning
  * revokeGuardianInvite()/cancelDevicePairingCode() above both give for not
  * rewriting a real revocation instant on a double-tap.
+ *
+ * A child's device that ANOTHER live parent connected is not cut off at once: the
+ * request starts a 72-hour notice ([DEVICE_REVOKE_NOTICE_MS]) that parent can turn
+ * down (keepPairedDevice), and `disconnectsAt` says when it ends. Otherwise one
+ * parent could cut the other off from their child with a tap. Asking again never
+ * restarts the notice. If the parent who connected it has gone, it is immediate.
+ *
+ * `ownOnly`: the caller may cut off only a phone of their own (an observer-only
+ * guardian who lost it); any other device is `not_found`.
  */
 export async function revokePairedDevice(
   pool: pg.Pool, childId: string, deviceId: string, callerId: string, now: Date,
-): Promise<{ ok: true } | { ok: false; reason: RevokePairedDeviceError }> {
-  return withSession(pool, { roleName: 'guardian', userId: callerId, childId: null }, async (q) => {
+  opts: { ownOnly?: boolean } = {},
+): Promise<{ ok: true; disconnectsAt?: string } | { ok: false; reason: RevokePairedDeviceError }> {
+  const connector = opts.ownOnly ? null : await deviceConnector(pool, childId, deviceId);
+  const needsNotice = connector !== null && connector !== callerId;
+  const r = await withSession(pool, { roleName: 'guardian', userId: callerId, childId: null }, async (q) => {
     const rows = await q(
       `SELECT id, revoked_at FROM paired_device
         WHERE id = $1
@@ -4924,14 +5078,47 @@ export async function revokePairedDevice(
             OR (role = 'guardian' AND target_id IN (
                   SELECT DISTINCT user_id FROM effective_guardianship WHERE child_id = $2
                 )))
+          ${opts.ownOnly ? `AND role = 'guardian' AND target_id = $3` : ''}
         FOR UPDATE`,
-      [deviceId, childId],
+      opts.ownOnly ? [deviceId, childId, callerId] : [deviceId, childId],
     );
+    if (!rows.length) return { ok: false, reason: 'not_found' } as const;
+    const current = rows[0].revoked_at;
+    if (deviceIsRevoked(current, now)) return { ok: true } as const;
+    if (needsNotice && current) return { ok: true, disconnectsAt: new Date(current).toISOString() } as const;
+    const at = needsNotice ? new Date(now.getTime() + DEVICE_REVOKE_NOTICE_MS) : now;
+    await q(`UPDATE paired_device SET revoked_at = $2 WHERE id = $1`, [deviceId, at.toISOString()]);
+    return needsNotice
+      ? { ok: true, disconnectsAt: at.toISOString(), started: true } as const : { ok: true } as const;
+  });
+  if (r.ok && 'started' in r) {
+    // The other parent has to be able to see it, or the notice is no notice.
+    await withSystemSession(pool, (q) =>
+      insertSecurityEvent(q, callerId, 'device_paired', { childId, variant: 'disconnect_asked' }));
+    return { ok: true, disconnectsAt: r.disconnectsAt };
+  }
+  return r;
+}
+
+export type KeepPairedDeviceError = 'not_found' | 'only_who_connected_it' | 'already_disconnected';
+
+/**
+ * POST .../paired-devices/:deviceId/revoke/cancel — the parent who connected a child's device turns down
+ * another parent's request to disconnect it. Only during the notice: a device that is already cut off
+ * stays cut off for good. Nothing to turn down is a plain success.
+ */
+export async function keepPairedDevice(
+  pool: pg.Pool, childId: string, deviceId: string, callerId: string, now: Date,
+): Promise<{ ok: true } | { ok: false; reason: KeepPairedDeviceError }> {
+  const connector = await deviceConnector(pool, childId, deviceId);
+  return withSession(pool, { roleName: 'guardian', userId: callerId, childId: null }, async (q) => {
+    const rows = await q(
+      `SELECT revoked_at FROM paired_device
+        WHERE id::text = $1 AND role = 'child' AND target_id = $2 FOR UPDATE`, [deviceId, childId]);
     if (!rows.length) return { ok: false, reason: 'not_found' };
-    if (!rows[0].revoked_at) {
-      await q(`UPDATE paired_device SET revoked_at = $2 WHERE id = $1`,
-        [deviceId, now.toISOString()]);
-    }
+    if (connector !== callerId) return { ok: false, reason: 'only_who_connected_it' };
+    if (deviceIsRevoked(rows[0].revoked_at, now)) return { ok: false, reason: 'already_disconnected' };
+    if (rows[0].revoked_at) await q(`UPDATE paired_device SET revoked_at = NULL WHERE id::text = $1`, [deviceId]);
     return { ok: true };
   });
 }
@@ -4954,7 +5141,8 @@ export type RefreshDeviceSessionError =
  *      missing (against a dummy digest) so latency does not reveal existence.
  *   2. Only a caller who PROVED the credential learns the device was revoked
  *      (device_revoked). A revoked device's credential is dead for good:
- *      nothing here ever clears revoked_at.
+ *      nothing here ever clears revoked_at. A device still inside its
+ *      disconnect notice (a revoked_at in the future) keeps working.
  *   3. A guardian-role device whose account has since been deactivated
  *      (MASTERFILE section 2.10) gets account_deactivated, the same gate
  *      dev-login and WebAuthn login already apply — a deactivated guardian's
@@ -4987,7 +5175,7 @@ export async function refreshPairedDeviceSession(
     const credentialOk = Boolean(row) && typeof row.credential_hash === 'string' &&
       presented.length === stored.length && timingSafeEqual(presented, stored);
     if (!credentialOk) return { ok: false, reason: 'invalid_device_credential' };
-    if (row.revoked_at) return { ok: false, reason: 'device_revoked' };
+    if (deviceIsRevoked(row.revoked_at, now)) return { ok: false, reason: 'device_revoked' };
     if (row.role === 'guardian') {
       const u = await q(`SELECT deactivated_at FROM app_user WHERE id = $1`, [row.target_id]);
       if (!u.length || u[0].deactivated_at) return { ok: false, reason: 'account_deactivated' };
@@ -5013,7 +5201,7 @@ export async function revokeOwnPairedDevice(
 ): Promise<{ ok: boolean }> {
   return withSystemSession(pool, async (q) => {
     const rows = await q(
-      `UPDATE paired_device SET revoked_at = COALESCE(revoked_at, $2)
+      `UPDATE paired_device SET revoked_at = LEAST(revoked_at, $2::timestamptz)
         WHERE id = $1 RETURNING id`,
       [deviceId, now.toISOString()],
     );
@@ -5039,7 +5227,7 @@ export async function isPairedDeviceRevoked(pool: pg.Pool, deviceId: string): Pr
   return withSystemSession(pool, async (q) => {
     const rows = await q(`SELECT revoked_at FROM paired_device WHERE id = $1`, [deviceId]);
     if (!rows.length) return true;
-    return rows[0].revoked_at !== null;
+    return deviceIsRevoked(rows[0].revoked_at, new Date());
   });
 }
 
@@ -5337,7 +5525,7 @@ export type RecoverError =
  * POST /v1/auth/recover's real work -- no session (the whole point is that the
  * person has none). ONE transaction decides everything:
  *
- *   1. The code is looked up by its SHA-256 and locked FOR UPDATE, so two
+ *   1. The account, then the code (by its SHA-256), are locked FOR UPDATE, so two
  *      racing redemptions cannot both pass. An unknown, expired, already
  *      redeemed, burned/revoked code and a code whose account is gone or
  *      deactivated are ONE outcome (invalid_recovery): a caller without a live
@@ -5374,6 +5562,11 @@ export async function recoverAccount(
   if (!peek) return { ok: false, reason: 'invalid_recovery' };
   // pin_credential's owner-only policy admits a write only when the actor is that user (see signUpWithAllowance).
   return withSession(pool, { roleName: 'system', userId: peek, childId: null }, async (q) => {
+    // app_user first, then the code: the order issueRecoveryCode() locks them in. The other
+    // way round, issuing a replacement during a redemption deadlocks.
+    const user = await q(
+      `SELECT id FROM app_user WHERE id = $1 AND deactivated_at IS NULL FOR UPDATE`, [peek]);
+    if (!user.length) return { ok: false, reason: 'invalid_recovery' } as const;
     const codes = await q(
       `SELECT id, user_id, expires_at, failed_attempts, revoked_at, redeemed_at
          FROM account_recovery_code WHERE token_hash = $1 FOR UPDATE`, [digest]);
@@ -5382,9 +5575,6 @@ export async function recoverAccount(
         new Date(code.expires_at) <= input.now) {
       return { ok: false, reason: 'invalid_recovery' } as const;
     }
-    const user = await q(
-      `SELECT id FROM app_user WHERE id = $1 AND deactivated_at IS NULL FOR UPDATE`, [peek]);
-    if (!user.length) return { ok: false, reason: 'invalid_recovery' } as const;
 
     const attempt = await attemptPinInTx(q, peek, input.pin);
     if (!attempt.hasCredential) return { ok: false, reason: 'pin_not_set' } as const;
@@ -5408,7 +5598,7 @@ export async function recoverAccount(
     const device = await enrolGuardianDevice(q, peek, input.deviceLabel, input.now);
     const out = await q(
       `UPDATE paired_device SET revoked_at = $2
-        WHERE role = 'guardian' AND target_id = $1 AND revoked_at IS NULL AND id <> $3
+        WHERE role = 'guardian' AND target_id = $1 AND (revoked_at IS NULL OR revoked_at > $2) AND id <> $3
         RETURNING id`,
       [peek, input.now.toISOString(), device.deviceId]);
     await q(`UPDATE account_recovery_code SET redeemed_device_id = $2 WHERE id = $1`,
@@ -5444,7 +5634,7 @@ export const DEFAULT_DAY_PARTS: ReadonlyArray<{
 /** Inside the caller's transaction: writes DEFAULT_DAY_PARTS for a brand-new child. */
 async function insertDefaultDayParts(q: Query, childId: string): Promise<void> {
   // The same per-child writer lock the day-parts PUT route takes, so the two can never interleave.
-  await q(`SELECT pg_advisory_xact_lock(hashtext('day_part:' || $1::text))`, [childId]);
+  await lockSchedule(q, childId);
   for (const p of DEFAULT_DAY_PARTS) {
     await q(
       `INSERT INTO day_part (child_id, kind, starts_local, ends_local, days_of_week, reachable, effective)
@@ -5630,18 +5820,32 @@ async function liveEdgeCounts(q: Query, childId: string): Promise<{ parents: num
 }
 
 /**
+ * A sitter's access always ends by itself (MASTERFILE 8.2 and 22.2: time-boxed). The parent chooses how
+ * long when they say yes; without a choice it is the longest there is, [SITTER_ACCESS_DAYS]. The clock starts at the
+ * yes, not when the invite was sent. The end is `guardianship.expires_at`, which every authorization check and row policy already
+ * honours, so nothing has to run for it to take effect.
+ */
+export const SITTER_HOURS_MAX = SITTER_ACCESS_DAYS * 24;
+export const SITTER_HOURS_DEFAULT = SITTER_HOURS_MAX;
+export const validSitterHours = (v: unknown): v is number =>
+  typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= SITTER_HOURS_MAX;
+const sitterEnd = (now: Date, hours: number): string => new Date(now.getTime() + hours * 3600_000).toISOString();
+
+/**
  * POST /v1/guardian-invites/:inviteId/confirm — THE step that creates a
  * guardianship edge for an invited adult. Only the inviter can cause it (any
  * other caller is indistinguishable from "no such invite"), only for an
  * invite someone has actually presented (claimed), and only while the inviter
- * still holds a live guardian edge to the child themself. The edge carries
- * exactly the invite's role and scope, and a sitter's ends by itself. Edge insert and invite consumption are
+ * still holds a live guardian edge to the child themself, and not an observer
+ * one (§17.3 is read-only; adding a grown-up is a write). The edge carries
+ * exactly the invite's role and scope. Edge insert and invite consumption are
  * one transaction: there is no state with one and not the other.
  */
 export async function confirmGuardianInvite(
   pool: pg.Pool, inviteId: string, inviterId: string, now: Date,
+  accessHours: number = SITTER_HOURS_DEFAULT,
 ): Promise<
-  | { ok: true; childId: string; userId: string; role: string }
+  | { ok: true; childId: string; userId: string; role: string; accessEndsAt: string | null }
   | { ok: false; reason: ConfirmInviteError }
 > {
   return withSystemSession(pool, async (q) => {
@@ -5676,22 +5880,63 @@ export async function confirmGuardianInvite(
       return { ok: false, reason: 'family_full' };
     }
 
+    const accessEndsAt = row.role === 'sitter' ? sitterEnd(now, accessHours) : null;
+    // A sitter whose time ran out may be invited again: the same edge gets a new end. Every other
+    // existing edge (live, closed, restricted, another role) is left exactly as it is.
     const inserted = await q(
       `INSERT INTO guardianship (child_id, user_id, role, scope, valid, expires_at)
-       VALUES ($1, $2, $3, $4::jsonb, tstzrange(now() - interval '1 minute', NULL),
-               CASE WHEN $3 = 'sitter' THEN now() + make_interval(days => $5) END)
+       VALUES ($1, $2, $3, $4::jsonb, tstzrange(now() - interval '1 minute', NULL), $5::timestamptz)
        ON CONFLICT (child_id, user_id) DO UPDATE
          SET role = EXCLUDED.role, scope = EXCLUDED.scope, valid = EXCLUDED.valid,
              expires_at = EXCLUDED.expires_at
          WHERE ${LAPSED_SITTER_EDGE}
        RETURNING id`,
-      [row.child_id, row.claimant_user_id, row.role, JSON.stringify(row.scope ?? {}), SITTER_ACCESS_DAYS]);
+      [row.child_id, row.claimant_user_id, row.role, JSON.stringify(row.scope ?? {}), accessEndsAt]);
     if (!inserted.length) return { ok: false, reason: 'edge_exists' };
     await q(
       `UPDATE guardian_invite SET confirmed_at = $2, confirmed_by = $3 WHERE id = $1`,
       [inviteId, now.toISOString(), inviterId]);
-    await insertSecurityEvent(q, inviterId, 'guardian_added', { childId: row.child_id });
-    return { ok: true, childId: row.child_id, userId: row.claimant_user_id, role: row.role };
+    await insertSecurityEvent(q, inviterId, 'guardian_added',
+      { childId: row.child_id, variant: row.role === 'sitter' ? 'sitter' : undefined });
+    return { ok: true, childId: row.child_id, userId: row.claimant_user_id, role: row.role, accessEndsAt };
+  });
+}
+
+export type RenewSitterError = 'not_found' | 'not_a_sitter' | 'inviter_not_guardian' | 'access_closed' | 'family_full';
+
+/**
+ * POST /v1/guardian-invites/:inviteId/renew — the parent who let a sitter in sets a new end, counted from
+ * now: longer, shorter, or again after it ran out. It never reopens access that was closed or restricted,
+ * and it gives an end to a sitter from before sitters had one.
+ */
+export async function renewSitterAccess(
+  pool: pg.Pool, inviteId: string, inviterId: string, now: Date, accessHours: number,
+): Promise<{ ok: true; accessEndsAt: string } | { ok: false; reason: RenewSitterError }> {
+  return withSystemSession(pool, async (q) => {
+    const rows = await q(
+      `SELECT * FROM guardian_invite WHERE id = $1 AND invited_by = $2 FOR UPDATE`, [inviteId, inviterId]);
+    const row = rows[0];
+    if (!row || !row.confirmed_at) return { ok: false, reason: 'not_found' };
+    if (row.role !== 'sitter') return { ok: false, reason: 'not_a_sitter' };
+    const inviter = await q(
+      `SELECT 1 FROM effective_guardianship
+        WHERE child_id = $1 AND user_id = $2 AND role = 'guardian' AND restricted = false
+          AND observer_only = false`, [row.child_id, inviterId]);
+    if (!inviter.length) return { ok: false, reason: 'inviter_not_guardian' };
+    await q(`SELECT 1 FROM child WHERE id = $1 FOR UPDATE`, [row.child_id]);
+    const edges = await q(
+      `SELECT id, expires_at, (expires_at IS NOT NULL AND expires_at <= now()) AS ended FROM guardianship
+        WHERE child_id = $1 AND user_id = $2 AND role = 'sitter' AND closed_at IS NULL
+          AND restricted = false FOR UPDATE`, [row.child_id, row.claimant_user_id]);
+    if (!edges.length) return { ok: false, reason: 'access_closed' };
+    // Someone whose time ran out no longer holds one of the child's carer places (G-37).
+    if (edges[0].ended && (await liveEdgeCounts(q, row.child_id)).carers >= MAX_CARER_EDGES_PER_CHILD) {
+      return { ok: false, reason: 'family_full' };
+    }
+    const accessEndsAt = sitterEnd(now, accessHours);
+    await q(`UPDATE guardianship SET expires_at = $2 WHERE id = $1`, [edges[0].id, accessEndsAt]);
+    await insertSecurityEvent(q, inviterId, 'guardian_added', { childId: row.child_id, variant: 'sitter_renewed' });
+    return { ok: true, accessEndsAt };
   });
 }
 
@@ -5723,6 +5968,10 @@ export interface InviteListing {
   createdAt: string; expiresAt: string;
   /** Only once someone has presented the invite: the name they gave. Never an id or email. */
   claimantName: string | null;
+  /** A confirmed sitter whose access was not closed: when it ends (or ended). Null for everyone else. */
+  accessEndsAt: string | null;
+  /** True while a parent can set a new end for this sitter (POST .../renew). */
+  canRenew: boolean;
 }
 
 /** GET /v1/children/:childId/guardian-invites — the CALLER's own invites for this child, with their state. */
@@ -5731,8 +5980,11 @@ export async function guardianInvitesFor(
 ): Promise<InviteListing[]> {
   return withSystemSession(pool, async (q) => {
     const rows = await q(
-      `SELECT i.*, u.display_name AS claimant_name
+      `SELECT i.*, u.display_name AS claimant_name, g.id AS sitter_edge, g.expires_at AS access_ends_at
          FROM guardian_invite i LEFT JOIN app_user u ON u.id = i.claimant_user_id
+         LEFT JOIN guardianship g ON i.confirmed_at IS NOT NULL AND i.role = 'sitter'
+           AND g.child_id = i.child_id AND g.user_id = i.claimant_user_id AND g.role = 'sitter'
+           AND g.closed_at IS NULL AND g.restricted = false
         WHERE i.child_id = $1 AND i.invited_by = $2
         ORDER BY i.created_at DESC, i.id`,
       [childId, inviterId]);
@@ -5749,6 +6001,8 @@ export async function guardianInvitesFor(
         createdAt: new Date(r.created_at).toISOString(),
         expiresAt: new Date(r.expires_at).toISOString(),
         claimantName: r.claimant_user_id ? r.claimant_name : null,
+        accessEndsAt: r.access_ends_at ? new Date(r.access_ends_at).toISOString() : null,
+        canRenew: Boolean(r.sitter_edge),
       };
     });
   });
@@ -5935,6 +6189,10 @@ export async function learnSettingsFor(pool: pg.Pool, guardianId: string): Promi
   });
 }
 
+/** One writer per guardian across settings and house rules, so an opt-out can never miss a list being written. */
+const lockLearn = (q: Query, guardianId: string) =>
+  q(`SELECT pg_advisory_xact_lock(hashtext('learn:' || $1::text))`, [guardianId]);
+
 /**
  * PUT /v1/learn/settings — partial patch merged onto the current settings
  * (or defaults), re-validated through the pure parseSettings(), upserted.
@@ -5945,6 +6203,7 @@ export async function setLearnSettings(
   pool: pg.Pool, guardianId: string, patch: Partial<LearnSettings>,
 ): Promise<LearnSettings> {
   return withSession(pool, { roleName: 'guardian', userId: guardianId, childId: null }, async (q) => {
+    await lockLearn(q, guardianId);
     const cur = await q(
       `SELECT reflection, framing, rules_list, message_check
          FROM guardian_learn_settings WHERE guardian_id = $1`, [guardianId]);
@@ -6054,6 +6313,7 @@ export async function setHouseRules(
   pool: pg.Pool, guardianId: string, childId: string, rules: unknown,
 ): Promise<{ ok: true; count: number } | { ok: false; reason: 'rules_list_off' }> {
   return withSession(pool, { roleName: 'guardian', userId: guardianId, childId: null }, async (q) => {
+    await lockLearn(q, guardianId);
     const s = await q(
       `SELECT reflection, framing, rules_list, message_check
          FROM guardian_learn_settings WHERE guardian_id = $1`, [guardianId]);
@@ -6082,19 +6342,23 @@ export async function setHouseRules(
 export async function houseRulesFor(
   pool: pg.Pool, guardianId: string, childId: string,
 ): Promise<{ mine: HouseRule[]; others: HouseRule[] }> {
-  return withSession(pool, { roleName: 'guardian', userId: guardianId, childId: null }, async (q) => {
-    const rows = await q(
+  const rows = await withSession(pool, { roleName: 'guardian', userId: guardianId, childId: null }, (q) => q(
       `SELECT id, author_guardian_id, category, body
          FROM guardian_house_rule WHERE child_id = $1
-        ORDER BY created_at, id`, [childId]);
-    const all: HouseRule[] = rows.map((r: any) => ({
-      id: r.id, authorGuardianId: r.author_guardian_id, category: r.category, text: r.body,
-    }));
-    return {
-      mine: all.filter((r) => r.authorGuardianId === guardianId),
-      others: all.filter((r) => r.authorGuardianId !== guardianId),
-    };
-  });
+        ORDER BY created_at, id`, [childId]));
+  const all: HouseRule[] = rows.map((r: any) => ({
+    id: r.id, authorGuardianId: r.author_guardian_id, category: r.category, text: r.body,
+  }));
+  const others = all.filter((r) => r.authorGuardianId !== guardianId);
+  // An author whose own edge has ended can no longer withdraw a list (house_rule_author needs
+  // a live edge), so nobody else is shown it either.
+  const live = others.length ? await withSystemSession(pool, (q) => q(
+    `SELECT DISTINCT user_id::text AS id FROM effective_guardianship WHERE child_id = $1`, [childId])) : [];
+  const liveIds = new Set(live.map((r: any) => r.id as string));
+  return {
+    mine: all.filter((r) => r.authorGuardianId === guardianId),
+    others: others.filter((r) => liveIds.has(r.authorGuardianId)),
+  };
 }
 
 // ============================================================ delivery backlog ==

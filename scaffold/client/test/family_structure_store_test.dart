@@ -191,6 +191,16 @@ void main() {
       expect(u.state, 'applied');
       expect(names(await r.kid()), isEmpty);
     });
+    test('undoing the second of two held changes does not tell her the first', () async {
+      final Rig r = await Rig.make();
+      await r.add(putPerson(person('p1', 'Dana', 'step_parent', null, <String>['message'])));
+      final FamilyWrite a = await r.add(putPerson(person('p1', 'Aunt Dana', 'step_parent', null, <String>['message'])), hold);
+      final FamilyWrite b = await r.add(putPerson(person('p1', 'Auntie', 'step_parent', null, <String>['message'])), hold);
+      expect((await r.svc.undo(guardian, actorName: 'Dad', yearsOld: 7, changeId: b.id!)).state, 'held');
+      expect(names(await r.kid()), <String>['Dana']);
+      expect((await r.svc.undo(guardian, actorName: 'Dad', yearsOld: 7, changeId: a.id!)).state, 'applied');
+      expect(names(await r.kid()), <String>['Dana']);
+    });
     test('the history only grows: ids are unique and sequence is strictly increasing', () async {
       final Rig r = await Rig.make();
       for (int i = 0; i < 5; i++) {
@@ -322,11 +332,41 @@ void main() {
       expect((await svc.overview(guardian, yearsOld: 7)).released.homes.length, 1);
       expect(s.saves, greaterThan(0));
     });
+    test('a stand-in age draws the picture but is never kept as her band', () async {
+      final MemoryFamilyStore m = MemoryFamilyStore();
+      final FamilyService svc = FamilyService(m, clock: () => DateTime(2026, 11, 7, 9));
+      await svc.overview(guardian, yearsOld: 9, ageKnown: false);
+      expect((await m.load()).baselineBand, isNull);
+      await svc.overview(guardian, yearsOld: 6);
+      expect((await m.load()).baselineBand, isNotNull);
+    });
     test('a snapshot handed out cannot alias the stored one', () async {
       final MemoryFamilyStore m = MemoryFamilyStore();
       await m.save(const FamilySnapshot(birthDate: '2019-04-02'));
       final FamilySnapshot a = await m.load();
       expect(identical(a, await m.load()), isFalse);
+    });
+  });
+
+  group('a later edit never releases a held change', () {
+    // Records written before "tell her first" was asked for: the store refuses these now, so they go straight in.
+    test('what an older version recorded: her home move stays hidden when a new label was added after it', () async {
+      final Rig r = await Rig.make();
+      await r.add(putHome(home('h1', 'A')));
+      await r.add(putHome(home('h2', 'B')));
+      await r.add(putPerson(person('p1', 'Pat', 'relative', 'h1', <String>['message'])));
+      await r.add(putPerson(person('p1', 'Pat', 'relative', 'h2', <String>['message'])), hold);
+      final FamilySnapshot s = await r.svc.store.load();
+      final FamilyStructure intended = (await r.ov()).intended;
+      final Map<String, Object?> op = withBefore(intended, putPerson(person('p1', 'Patricia', 'relative', 'h2', <String>['message'])));
+      await r.svc.store.save(s.copyWith(records: <FamilyRecord>[
+        ...s.records,
+        FamilyRecord(entry: HistoryEntry.change(id: 'c${s.nextSeq}', seq: s.nextSeq, op: op, timing: Timing.now), actorName: 'Dad', createdOn: '2026-11-01'),
+      ], nextSeq: s.nextSeq + 1));
+      final FamilyStructure seen = (await r.ov()).released;
+      expect(seen.people.single.label, 'Patricia');
+      expect(seen.people.single.homeId, 'h1');
+      expect((await r.ov()).intended.people.single.homeId, 'h2');
     });
   });
 }

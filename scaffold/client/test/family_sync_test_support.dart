@@ -44,6 +44,26 @@ class SyncRig {
   }
 }
 
+/// The rig's family with [n] more grown-up phones listed (people 40, 41, ...). The engine reads only `ok` and `devices`.
+Future<LedgerState> manyPhones(SyncRig rig, int n) async => _ManyPhones(rig.state, <LedgerDevice>[
+      ...rig.state.devices,
+      for (int i = 0; i < n; i++)
+        LedgerDevice(
+            key: (await P.make(40 + i)).key.publicKey, kind: 'guardian', gidHex: null, childId: null, name: 'Phone', agree: null,
+            activatedAtMs: 0, settleUntilMs: 0, legacy: false, addedByHex: ''),
+    ]);
+
+class _ManyPhones implements LedgerState {
+  _ManyPhones(this._base, this.devices);
+  final LedgerState _base;
+  @override
+  final List<LedgerDevice> devices;
+  @override
+  bool get ok => _base.ok;
+  @override
+  dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
+}
+
 class Clock {
   Clock(this.ms);
   int ms;

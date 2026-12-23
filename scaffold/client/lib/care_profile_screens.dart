@@ -1071,16 +1071,48 @@ class CareProfileViewAsScreen extends StatefulWidget {
   State<CareProfileViewAsScreen> createState() => _ViewAsState();
 }
 
-class _ViewAsState extends State<CareProfileViewAsScreen> {
+class _ViewAsState extends State<CareProfileViewAsScreen> with WidgetsBindingObserver {
   CareProfileDoc? _doc;
   CareDoc? _med;
   List<CpPlanPhoto> _photos = const <CpPlanPhoto>[];
   bool _refused = false;
+  Timer? _next;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     unawaited(_load());
+  }
+
+  // A timer does not run while the phone sleeps, so look again on the way back.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _look();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _next?.cancel();
+    super.dispose();
+  }
+
+  /// Draws again now, and once more when the next time box ends or the day turns, so nothing stays up past its time.
+  void _look() {
+    _next?.cancel();
+    final CareProfileDoc? d = _doc;
+    if (!mounted || d == null) return;
+    setState(() {});
+    final DateTime now = (widget.clock ?? DateTime.now)();
+    DateTime at = DateTime(now.year, now.month, now.day + 1);
+    for (final CpPerson p in d.people) {
+      if (p.id != widget.personId) continue;
+      for (final CpGrant g in p.grants.values) {
+        if (g.until != null && g.until!.isAfter(now) && g.until!.isBefore(at)) at = g.until!;
+      }
+    }
+    _next = Timer(at.difference(now), _look);
   }
 
   Future<void> _load() async {
@@ -1101,6 +1133,7 @@ class _ViewAsState extends State<CareProfileViewAsScreen> {
           _med = m;
           _photos = ph;
         });
+        _look();
       }
     } on CareProfileRefused {
       if (mounted) setState(() => _refused = true);

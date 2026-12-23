@@ -87,6 +87,16 @@ class HttpUpdateTransport implements UpdateTransport {
   final Set<String>? getHosts;
   final Set<String>? openHosts;
 
+  /// The policy forbids a query because it judges a base URL. A file address may carry one (a signed download link), so
+  /// it is judged on everything else.
+  static Uri _withoutQuery(Uri u) => Uri(
+      scheme: u.scheme, userInfo: u.userInfo, host: u.host, port: u.hasPort ? u.port : null, path: u.path,
+      fragment: u.hasFragment ? u.fragment : null);
+
+  /// Drops an answer nobody will read: the connection is closed, its body is not downloaded.
+  static void _abandon(http.StreamedResponse res) =>
+      unawaited(res.stream.listen((_) {}, onError: (Object _) {}).cancel().catchError((Object _) {}));
+
   Future<http.StreamedResponse> _send(Uri url, int? rangeStart, UpdateCancel? cancel, List<Uri> finalUrl, Set<String>? hosts) async {
     Uri at = url;
     for (int hop = 0; hop <= maxRedirects; hop++) {
@@ -98,7 +108,7 @@ class HttpUpdateTransport implements UpdateTransport {
           ? ((at.scheme != 'https' || !hosts.contains(at.host.toLowerCase()) || (at.hasPort && at.port != 443))
               ? 'not an allowed address'
               : null)
-          : _policy.violation(at);
+          : _policy.violation(_withoutQuery(at));
       if (why != null || at.userInfo.isNotEmpty) {
         throw UpdateRefusal(hop == 0 ? UpdateRefusalCode.badUrl : UpdateRefusalCode.badRedirect, why ?? 'credentials');
       }
@@ -124,8 +134,7 @@ class HttpUpdateTransport implements UpdateTransport {
       final int s = res.statusCode;
       if (s == 301 || s == 302 || s == 303 || s == 307 || s == 308) {
         final String? loc = res.headers['location'];
-        // Drained so the connection is released; a redirect body is never read.
-        unawaited(res.stream.drain<void>().catchError((Object _) {}));
+        _abandon(res); // a redirect body is never read
         if (loc == null || loc.isEmpty || loc.length > 2048) {
           throw const UpdateRefusal(UpdateRefusalCode.badRedirect, 'no target');
         }
@@ -135,7 +144,7 @@ class HttpUpdateTransport implements UpdateTransport {
         continue;
       }
       if (s != 200 && s != 206) {
-        unawaited(res.stream.drain<void>().catchError((Object _) {}));
+        _abandon(res);
         throw UpdateRefusal(UpdateRefusalCode.httpError, 'status $s');
       }
       finalUrl.add(at);
@@ -150,7 +159,7 @@ class HttpUpdateTransport implements UpdateTransport {
     final http.StreamedResponse res = await _send(url, null, cancel, fin, getHosts);
     final int? declared = res.contentLength;
     if (declared != null && declared > maxBytes) {
-      unawaited(res.stream.drain<void>().catchError((Object _) {}));
+      _abandon(res);
       throw UpdateRefusal(UpdateRefusalCode.tooMuchData, 'declared $declared bytes');
     }
     final BytesBuilder b = BytesBuilder(copy: false);

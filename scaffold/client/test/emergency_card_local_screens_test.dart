@@ -170,6 +170,35 @@ void main() {
       expect(find.textContaining('Penicillin (rash)'), findsOneWidget);
     });
 
+    testWidgets('server unreachable: an edit to the local card is on screen at once, never the old allergies', (t) async {
+      final EmergencyCardService s = await written();
+      await pump(t, EmergencyCardScreen(
+          childName: 'Ivy', baseUrl: 'http://api.test', guardianId: 'ga', childId: 'child-a',
+          httpClient: server(fail: true), localService: s, principal: gA));
+      await t.tap(find.byKey(const Key('editLocalCard')));
+      await t.pumpAndSettle();
+      await t.enterText(find.byKey(const Key('cardAllergies')), 'Latex');
+      await t.ensureVisible(find.byKey(const Key('saveCard')));
+      await t.tap(find.byKey(const Key('saveCard')));
+      await t.pumpAndSettle();
+      expect(find.byType(EmergencyCardEditorScreen), findsNothing);
+      expect(find.textContaining('Latex'), findsOneWidget);
+      expect(find.textContaining('Penicillin'), findsNothing);
+      expect(find.text("Couldn't reach the server, so this is the card saved on this device."), findsOneWidget);
+    });
+
+    testWidgets('a doctor written down with only a practice and a number is still shown and read aloud', (t) async {
+      final EmergencyCardService s = EmergencyCardService.memory(clock: () => _t);
+      await s.save(gA, const LocalEmergencyCard(allergies: <String>['Egg'],
+          doctor: EcDoctor(practice: 'Riverside Surgery', phone: '020 7946 0000')), expectedVersion: 0, byName: 'Claire');
+      String? said;
+      await pump(t, EmergencyCardScreen(childName: 'Ivy', localService: s, principal: gA, speak: (String x) async => said = x));
+      expect(find.text('Riverside Surgery'), findsOneWidget);
+      expect(find.textContaining('020 7946 0000'), findsOneWidget);
+      await t.tap(find.byKey(const Key('readAloudButton')));
+      expect(said, contains('Riverside Surgery. Phone: 020 7946 0000'));
+    });
+
     testWidgets('server unreachable and no local card: the honest error with a retry, never demo data', (t) async {
       await pump(t, EmergencyCardScreen(
           childName: 'Ivy', baseUrl: 'http://api.test', guardianId: 'ga', childId: 'child-a',

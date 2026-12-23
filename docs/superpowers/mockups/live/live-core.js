@@ -98,6 +98,7 @@ L.after=function(ms,fn,name){var tm={id:++timerSeq,due:S.clock.t+ms,every:0,fn:f
 L.every=function(ms,fn,name){var tm={id:++timerSeq,due:S.clock.t+ms,every:Math.max(1000,ms),fn:fn,name:name||"every"};timers.push(tm);return tm.id;};
 L.cancel=function(id){timers=timers.filter(function(t){return t.id!==id;});};
 L.homeTz=function(){var f=S.family,g=f.guardians.filter(function(x){return x.id===f.custody.with;})[0]||f.guardians[0];return (g&&g.tz)||f.homeTz;};
+function heldBy(t){try{return (S.family.created&&S.family.guardians.length>1&&L.hooks.holder&&L.hooks.holder(t))||null;}catch(e){return null;}}
 /* next occurrence of a schedule point strictly after `from` (ms). kind: bedtime | morning | exchange | birthday */
 L.nextAt=function(kind,from){
   from=from==null?S.clock.t:from;var tz=L.homeTz(),f=S.family,sc=f.schedule,p0=L.parts(from,tz),hh,mm,i,c,pp;
@@ -106,7 +107,7 @@ L.nextAt=function(kind,from){
   var spec=kind==="exchange"?sc.exchange.time:(kind==="bedtime"?sc.bedtime:sc.morning);
   hh=+spec.split(":")[0];mm=+spec.split(":")[1];
   for(i=0;i<15;i++){var dd=new Date(Date.UTC(p0.y,p0.m-1,p0.d+i));c=L.zoned(dd.getUTCFullYear(),dd.getUTCMonth()+1,dd.getUTCDate(),hh,mm,tz);
-    if(c<=from)continue;if(kind==="exchange"){pp=L.parts(c,tz);if(pp.dow!==sc.exchange.dow)continue;}return c;}
+    if(c<=from)continue;if(kind==="exchange"){pp=L.parts(c,tz);if(pp.dow!==sc.exchange.dow&&!heldBy(c))continue;if(heldBy(c)&&heldBy(c)===heldBy(c-1))continue;}return c;}
   return Infinity;};
 function crossings(from){var o={};["bedtime","morning","exchange","birthday"].forEach(function(k){o[k]=S.family.created?L.nextAt(k,from):Infinity;});return o;}
 function nextEvent(cr){var best=null,i;for(i=0;i<timers.length;i++){if(!best||timers[i].due<best.at)best={at:timers[i].due,kind:"timer",ref:timers[i]};}
@@ -115,7 +116,7 @@ function fireCross(k,at){
   if(k==="bedtime")L.emit("time:bedtime",{at:at});
   else if(k==="morning")L.emit("time:morning",{at:at});
   else if(k==="exchange"){var f=S.family,gs=f.guardians,from=f.custody.with,to=from;
-    if(gs.length>1){to=gs.filter(function(g){return g.id!==from;})[0].id;f.custody={with:to,since:at};}
+    if(gs.length>1){to=heldBy(at)||gs.filter(function(g){return g.id!==from;})[0].id;if(to!==from)f.custody={with:to,since:at};}
     L.emit("time:exchange",{at:at,from:from,to:to});if(to!==from)L.emit("family:changed",{what:"custody",from:from,to:to});}
   else if(k==="birthday"){var c=S.family.child;if(c.age!=null&&c.age<17)L.setAge(c.age+1,{birthday:true});}}
 L.advance=function(ms){
@@ -249,7 +250,8 @@ L.renderTile=function(c,t){ // renders a registered tile as K.tile with navigati
   return L.withAct(h,t.act||"go",t.act?t.arg:t.screen,t.params?JSON.stringify(t.params):null);};
 
 /* ------------------------------------------------------------------ hooks -- */
-L.hooks={statusBar:null};
+/* holder(t): the guardian id she is with at t, from the released rhythm (mod-guardian); null = alternate weekly */
+L.hooks={statusBar:null,holder:null};
 L.afterRender=[];
 L.formOf=function(dev){return S.ui.form[dev]||(dev==="g"?"phone":"tablet");};
 L.setOnline=function(dev,on){var was=L.online(dev);S.net[dev].online=!!on;if(was!==!!on)L.emit("net:change",{dev:dev,online:!!on});queueRender();};
@@ -276,7 +278,11 @@ function buildDev(dev){
   if(u.toast)ov+=K.toast(u.toast.text,{ic:u.toast.ic,tone:u.toast.tone});
   var key=c.screenId+"|"+dev;
   var pal=S.ui.palette;if(dev==="k"&&S.ui.childColour!==false&&S.family.child.color&&K.SEEDS&&K.SEEDS[S.family.child.color])pal=S.family.child.color;if(dev==="k"&&S.dev.k.draft&&S.dev.k.draft.color&&!S.dev.k.paired&&K.SEEDS&&K.SEEDS[S.dev.k.draft.color])pal=S.dev.k.draft.color;
-  var theme=K.theme?K.theme(pal,S.ui.mode):"";
+  /* what a guardian published in "How her app looks" wins on her tablet; a seeded default is not a choice */
+  var mode=S.ui.mode,ga=dev==="k"&&S.dev.k.paired&&S.kid&&S.kid.ga,set=(ga&&ga.updated)||{};
+  if(set.palette&&K.SEEDS&&K.SEEDS[ga.palette])pal=ga.palette;
+  if(set.mode&&ga.mode)mode=ga.mode;
+  var theme=K.theme?K.theme(pal,mode):"";
   return {html:'<div class="ob '+(dev==="k"?"child":"guardian")+" f-"+c.form+'" data-dev="'+dev+'" data-screen="'+esc(c.screenId)+'" style="'+theme+'">'+sb+inner+ov+'</div>',key:key,hadSheet:!!u.sheet};
 }
 function renderDev(dev){

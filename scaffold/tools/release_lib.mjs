@@ -133,6 +133,13 @@ export function isPrerelease({ stable = false, prerelease = false } = {}) {
   return prerelease || !stable;
 }
 
+/** Why these options cannot be combined, or null. A reused APK carries no record of its commit, address or defines. */
+export function optionProblem({ publish = false, skipBuild = false } = {}) {
+  return publish && skipBuild
+    ? '--skip-build cannot be used with --publish: the release notes state which commit and settings the file was built from, and only a build in this run can prove that.'
+    : null;
+}
+
 /** Release notes: lead + verification paragraphs of the CHANGELOG section, its headings, the honest caveat. */
 export function releaseNotes({ version, date, title, section, sha, apk, sha256, size, repo = 'CosmicGrub/Olive-Branch', baseUrl = null, prerelease = false }) {
   const first = section.indexOf('\n### ');

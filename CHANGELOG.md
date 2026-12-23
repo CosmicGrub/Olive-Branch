@@ -16,6 +16,13 @@ Silent deletion is a process failure.
 
 ## [Unreleased]
 
+### Five rules the owner left open, settled (client + server; no outside service, no migration)
+- **A sitter's access ends by itself.** The parent now picks how long when saying yes (the app suggests 24 hours, 14 days at most) and can change or renew it with their PIN. Sitters let in before access had an end get one when a parent sets it.
+- **Neither parent can cut the other off from a child's tablet.** The parent who connected it disconnects it at once; anyone else's request waits 72 hours and that parent can say no. If they have left the family, it is immediate. In the family record and on the server.
+- **Removals win** over an addition made at the same moment (unchanged, now written down).
+- **A family always keeps a grown-up.** When both leave at the same moment, one goes and the other stays in.
+- **No Call button on the lock-out screen** until a tap there can really reach someone; it now says to find a grown-up.
+
 ### Automated-review findings still open on main (child safety, privacy, reliability; no migration)
 Every serious finding the automated reviewer left on already-merged pull requests was checked against `main`. These were still true and are fixed, each with a test that covers it. Full account in MASTERFILE 7.25. The lower-priority findings were not checked.
 - **Who may do what.** A sitter's access now ends 14 days after it starts and a new invite renews it (existing open-ended rows are not changed). A view-only guardian can no longer invite, confirm, pair or revoke. Handoff care notes no longer go into the certified court export, because a care note is not evidence (12.5); bundles exported earlier still verify.

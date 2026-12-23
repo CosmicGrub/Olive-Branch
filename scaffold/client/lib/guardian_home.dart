@@ -55,6 +55,7 @@ import 'guardian_more.dart';
 import 'local_services.dart';
 import 'guardian_state_line.dart';
 import 'handover_notes.dart';
+import 'local_services.dart' show LocalServices;
 import 'meds_care.dart';
 import 'message_banking.dart';
 import 'morning_briefing.dart';
@@ -118,7 +119,10 @@ class GuardianHome extends StatelessWidget {
     required this.actorLocalTime, this.childStateSentence,
     required this.childBands, required this.actorBands, this.overlapLabel,
     this.baseUrl, this.guardianId, this.childId, this.availabilityHttpClient,
-    this.dayPart, this.reachable});
+    this.dayPart, this.reachable, this.childAge});
+
+  /// Her age in whole years as the server or this phone's family knows it. Null = not known.
+  final int? childAge;
 
   final String childName, childLocalTime, childZoneAbbr, actorLocalTime;
   /// Real as of the same /now route send_time_guard.dart's live path now
@@ -200,7 +204,8 @@ class GuardianHome extends StatelessWidget {
             // Always one sentence: the caller's when it has one, else the honest
             // fallback (guardian_state_line.dart), never blank and never invented.
             ShareRedact(child: Text(guardianStateLine(childName: childName, sentence: childStateSentence,
-                connected: baseUrl != null, dayPart: dayPart),
+                connected: baseUrl != null, dayPart: dayPart,
+                timeLoaded: childLocalTime.isNotEmpty, reachable: reachable),
               key: const Key('guardianStateLine'),
               style: Theme.of(context).textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600))),
             const SizedBox(height: 4),
@@ -287,7 +292,7 @@ class GuardianHome extends StatelessWidget {
             final tiles = _kGuardianTiles(
               childName: childName, childLocalTime: childLocalTime,
               childZoneAbbr: childZoneAbbr, dayPart: dayPart, reachable: reachable,
-              baseUrl: baseUrl, guardianId: guardianId, childId: childId,
+              baseUrl: baseUrl, guardianId: guardianId, childId: childId, childAge: childAge,
               availabilityHttpClient: availabilityHttpClient,
             );
             final heroTile = tiles.firstWhere((t) => t.tier == _Tier.hero);
@@ -434,6 +439,7 @@ List<_TileSpec> _kGuardianTiles({
   required String? baseUrl,
   required String? guardianId,
   required String? childId,
+  required int? childAge,
   required http.Client? availabilityHttpClient,
 }) => <_TileSpec>[
   _TileSpec(icon: Icons.schedule_send, label: 'Message banking', tier: _Tier.hero,
@@ -494,9 +500,10 @@ List<_TileSpec> _kGuardianTiles({
   _TileSpec(icon: Icons.more_horiz, label: 'More', tier: _Tier.standard,
     onTap: (context) => Navigator.of(context).push(MaterialPageRoute<void>(
       builder: (_) => GuardianMoreScreen(childName: childName,
-        // The age the local family locked (guardian_local_scope.dart); 9 is the hub's own
-        // long-standing default when this tree has no local family.
-        childAge: GuardianLocalScope.maybeOf(context)?.family?.age ?? 9,
+        // The server's answer, else the age the local family locked (guardian_local_scope.dart); 9 is only the hub's own
+        // stand-in when neither knows, and it is told so.
+        childAge: childAge ?? GuardianLocalScope.maybeOf(context)?.family?.age ?? 9,
+        childAgeKnown: (childAge ?? GuardianLocalScope.maybeOf(context)?.family?.age) != null,
         baseUrl: baseUrl, guardianId: guardianId,
         // GuardianMoreScreen.childId is non-nullable (it also keys the
         // family-agreement fetch, which needs SOME concrete child even

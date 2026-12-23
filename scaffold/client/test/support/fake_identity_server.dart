@@ -40,6 +40,7 @@ class FakeInvite {
   final String id, childId, invitedBy, email, role, label;
   final DateTime expiresAt;
   bool accepted = false, revoked = false, declined = false, confirmed = false, bootstrapped = false;
+  DateTime? accessEndsAt;
   String? claimant;
 }
 
@@ -195,7 +196,7 @@ class FakeIdentityServer {
     if (path == '/v1/children' && req.method == 'POST') return _createChild(me, body);
     final RegExpMatch? kid = RegExp(r'^/v1/children/([^/]+)/(guardianships|guardian-invites)$').firstMatch(path);
     if (kid != null) return _kidRoute(me, req.method, kid.group(1)!, kid.group(2)!, body);
-    final RegExpMatch? act = RegExp(r'^/v1/guardian-invites/([^/]+)/(claim|confirm|decline|revoke)$').firstMatch(path);
+    final RegExpMatch? act = RegExp(r'^/v1/guardian-invites/([^/]+)/(claim|confirm|decline|revoke|renew)$').firstMatch(path);
     if (act != null) return _inviteAct(me, act.group(1)!, act.group(2)!, body);
     return _json(404, <String, Object>{'error': 'not_found'});
   }
@@ -313,6 +314,7 @@ class FakeIdentityServer {
               'id': i.id, 'role': i.role, 'label': i.label, 'invitedEmail': i.email, 'status': _status(i),
               'createdAt': now().toIso8601String(), 'expiresAt': i.expiresAt.toIso8601String(),
               'claimantName': i.claimant == null ? null : users[i.claimant]!.name,
+              'accessEndsAt': i.accessEndsAt?.toUtc().toIso8601String(), 'canRenew': i.confirmed && i.role == 'sitter',
             }
         ]
       });
@@ -404,6 +406,16 @@ class FakeIdentityServer {
     }
     // confirm / decline / revoke: only the inviter sees the row at all.
     if (i == null || i.invitedBy != me.id) return _json(404, <String, Object>{'error': 'not_found'});
+    if (act == 'renew') {
+      final Object? h = b['accessHours'];
+      if (h is! int || h < 1 || h > 336) return _json(400, <String, Object>{'error': 'invalid_access_hours'});
+      final http.Response? gate = _pinGate(me, b['pin']);
+      if (gate != null) return gate;
+      if (!i.confirmed) return _json(404, <String, Object>{'error': 'not_found'});
+      if (i.role != 'sitter') return _json(409, <String, Object>{'error': 'not_a_sitter'});
+      i.accessEndsAt = now().add(Duration(hours: h));
+      return _json(200, <String, Object>{'ok': true, 'accessEndsAt': i.accessEndsAt!.toIso8601String()});
+    }
     if (act == 'confirm') {
       final http.Response? gate = _pinGate(me, b['pin']);
       if (gate != null) return gate;
@@ -413,6 +425,7 @@ class FakeIdentityServer {
       if (i.claimant == null) return _json(409, <String, Object>{'error': 'not_claimed'});
       if (!i.expiresAt.isAfter(now())) return _json(410, <String, Object>{'error': 'expired'});
       i.confirmed = true;
+      if (i.role == 'sitter') i.accessEndsAt = now().add(Duration(hours: b['accessHours'] as int? ?? 24));
       guardianship[i.childId]!.add(i.claimant!);
       roles['${i.childId}|${i.claimant}'] = i.role;
       return _json(200, <String, Object>{'ok': true, 'role': i.role});

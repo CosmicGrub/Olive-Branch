@@ -72,6 +72,7 @@ class _Harness {
   int ticketCalls = 0, fetchCalls = 0, opened = 0;
   bool mediaDisposed = false;
   Completer<MediaTicket?>? hold;
+  Completer<void>? holdFetch;
 
   Widget screen({PictureBuilder? picture}) => MaterialApp(
         home: MessagePlayerScreen(
@@ -87,6 +88,7 @@ class _Harness {
           fetchMedia: (Uri u) async {
             fetchCalls++;
             if (fetchError != null) throw fetchError!;
+            if (holdFetch != null) await holdFetch!.future;
             return LocalMedia('/nowhere/file', () async => mediaDisposed = true);
           },
           onOpened: () async => opened++,
@@ -444,6 +446,34 @@ void main() {
       await t.pumpAndSettle();
       expect(h.opened, 0);
       expect(h.port!.plays, 0);
+    });
+
+    testWidgets('a file that arrives after the player gave up on it is deleted', (t) async {
+      final _Harness h = _Harness()..holdFetch = Completer<void>();
+      await t.pumpWidget(h.screen());
+      await t.pump();
+      await t.pump(const Duration(minutes: 4));
+      expect(h.mediaDisposed, isFalse);
+      h.holdFetch!.complete();
+      await t.pump();
+      expect(h.mediaDisposed, isTrue);
+      expect(h.port!.plays, 0);
+    });
+
+    testWidgets('a message that becomes ready while the app is away waits until she is back', (t) async {
+      final _Harness h = _Harness()..hold = Completer<MediaTicket?>();
+      await t.pumpWidget(h.screen());
+      await t.pump();
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      h.hold!.complete(MediaTicket(Uri.parse('$_base/media/x?sig=a'), 'video_msg'));
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 50));
+      expect(h.port!.plays, 0);
+      expect(h.opened, 0);
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await t.pumpAndSettle();
+      expect(h.port!.plays, 1);
+      expect(h.opened, 1);
     });
 
     testWidgets('the app going to the background pauses', (t) async {

@@ -289,8 +289,10 @@ Future<void> _openLocalStorage(String childId) async {
 /// One try at delivering the pairing-last draft: ask the server first (its own
 /// profile wins), then send the one answer the child session can write.
 Future<DraftSyncOutcome> _attemptDraftSync(
-    String childId, AuthSession session, OnboardingDraftRepository repo) =>
-  syncOnboardingDraft(
+    String childId, AuthSession session, OnboardingDraftRepository repo) async {
+  // A session that is over cannot deliver anything: end the retries. The draft itself is kept for the next pairing.
+  if (session.hasEnded) return DraftSyncOutcome.nothingPending;
+  return syncOnboardingDraft(
     repo: repo,
     fetchHasOnboarded: () async =>
         _fetchHasOnboarded(childId, await _resolveSessionToken(session)),
@@ -303,6 +305,7 @@ Future<DraftSyncOutcome> _attemptDraftSync(
       }
     },
   );
+}
 
 /// The Automatic First-Run Detection boot gate itself (docs/superpowers/
 /// specs/2026-09-14-automatic-first-run-detection-design.md) — sits between
@@ -331,6 +334,11 @@ Future<void> _bootWithOnboardingGate({
   // never runs again, and a failed delivery keeps the draft and retries.
   final draftRepo = LocalOnboardingDraftRepository(
       LocalServices.current.area('onboarding', ownerId: kPendingDeviceScope));
+  try {
+    await draftRepo.bindTo(childId);
+  } catch (_) {
+    // Could not be written: the draft is delivered now or stays as it was.
+  }
   await carryOverFirstRun(
     childId: childId, profile: profile, draftRepo: draftRepo,
     pendingNicknames: LocalNicknameRepository(

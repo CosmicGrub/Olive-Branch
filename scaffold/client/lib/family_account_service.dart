@@ -346,6 +346,7 @@ class FamilyAccountService {
           if (c != null) kids.add(c);
         }
         for (final AccountChild c in kids) {
+          if (c.role != 'guardian') continue; // the server lists invites to a guardian only
           for (final Map<String, dynamic> j
               in await fetchGuardianInvitesForChild(baseUrl, c.id, t, client: _client)) {
             final InviteView? v = InviteView.tryParse(j);
@@ -525,11 +526,21 @@ class FamilyAccountService {
       });
 
   /// The inviter says yes. Own PIN. The only step that gives the invited adult access.
-  Future<void> confirmInvite(String inviteId, String pin) =>
+  /// [accessHours] is how long a sitter may see her; leave it out for anyone else.
+  Future<void> confirmInvite(String inviteId, String pin, {int? accessHours}) =>
       _run<void>('confirm:$inviteId', AccountAction.confirmInvite, () async {
         if (!isServerId(inviteId)) throw _fix('That invite is not valid.', 'invalid_invite');
         if (!looksLikePin(pin)) throw _fix('Enter your PIN. It is 4 to 8 digits.', 'pin_required');
-        await _authed((String t) => confirmGuardianInvite(baseUrl, inviteId, t, pin, client: _client));
+        await _authed((String t) => confirmGuardianInvite(baseUrl, inviteId, t, pin, accessHours: accessHours, client: _client));
+      });
+
+  /// A new end to a sitter's access, [accessHours] from now. Own PIN.
+  Future<void> renewSitter(String inviteId, String pin, int accessHours) =>
+      _run<void>('renew:$inviteId', AccountAction.renewSitter, () async {
+        if (!isServerId(inviteId)) throw _fix('That invite is not valid.', 'invalid_invite');
+        if (!looksLikePin(pin)) throw _fix('Enter your PIN. It is 4 to 8 digits.', 'pin_required');
+        await _authed((String t) =>
+            renewSitterAccess(baseUrl, inviteId, t, pin, accessHours: accessHours, client: _client));
       });
 
   /// The inviter turns away whoever presented the invite (also ends one that was opened and not finished).

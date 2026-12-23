@@ -242,7 +242,7 @@ Object? jsonSafe(Object? v) {
 /// name, her age in whole years, and that onboarding finished.
 class ProfileCache {
   const ProfileCache({
-    this.displayName, this.yearsOld, required this.hasOnboarded, this.overrides, this.ageLocked = false});
+    this.displayName, this.yearsOld, required this.hasOnboarded, this.overrides, this.ageLocked = false, this.pairedAge});
   final String? displayName;
   final int? yearsOld;
   final bool hasOnboarded;
@@ -250,6 +250,10 @@ class ProfileCache {
   /// True when [yearsOld] was LOCKED (the kid picker, contact_labels.dart `lockKidAge`): the server's
   /// age no longer overwrites it here, and only a grown-up's PIN changes it. One bit (P2).
   final bool ageLocked;
+
+  /// The age a local pairing last delivered and this device took on. The pairing record never changes by itself, so the
+  /// same number at the next start is old news ([yearsOld] may have had a birthday since); a different one is a correction.
+  final int? pairedAge;
 
   /// The grown-up's last-known "hide / pace this" choices for her, exactly as
   /// the server sent them (activity_overrides.dart's wire shape). Remembered so
@@ -272,6 +276,7 @@ class ProfileCacheRepository {
       hasOnboarded: m['hasOnboarded'] == true,
       overrides: _asMap(m['overrides']),
       ageLocked: m['ageLocked'] == true && m['yearsOld'] is int,
+      pairedAge: m['pairedAge'] is int ? m['pairedAge'] as int : null,
     );
   }
 
@@ -281,6 +286,7 @@ class ProfileCacheRepository {
         'hasOnboarded': c.hasOnboarded,
         if (c.overrides != null) 'overrides': c.overrides,
         if (c.ageLocked) 'ageLocked': true,
+        if (c.pairedAge != null) 'pairedAge': c.pairedAge,
       });
 
   /// Records only that onboarding finished, keeping everything else cached.
@@ -288,7 +294,7 @@ class ProfileCacheRepository {
     final ProfileCache? e = await load();
     await save(ProfileCache(
         displayName: e?.displayName, yearsOld: e?.yearsOld, hasOnboarded: true,
-        overrides: e?.overrides, ageLocked: e?.ageLocked ?? false));
+        overrides: e?.overrides, ageLocked: e?.ageLocked ?? false, pairedAge: e?.pairedAge));
   }
 
   /// Locks her age at [age] (what she tapped on the kid picker), keeping everything else cached.
@@ -296,12 +302,12 @@ class ProfileCacheRepository {
     final ProfileCache? e = await load();
     await save(ProfileCache(
         displayName: e?.displayName, yearsOld: age, hasOnboarded: e?.hasOnboarded ?? false,
-        overrides: e?.overrides, ageLocked: true));
+        overrides: e?.overrides, ageLocked: true, pairedAge: e?.pairedAge));
   }
 
   /// Remembers what the home screen last learned from the server (her name,
   /// age and the grown-up's overrides), keeping the onboarding answer as is.
-  Future<void> rememberHome({String? displayName, int? yearsOld, Map<String, Object?>? overrides}) async {
+  Future<void> rememberHome({String? displayName, int? yearsOld, Map<String, Object?>? overrides, int? pairedAge}) async {
     final ProfileCache? e = await load();
     await save(ProfileCache(
         displayName: displayName ?? e?.displayName,
@@ -309,7 +315,8 @@ class ProfileCacheRepository {
         yearsOld: (e?.ageLocked ?? false) ? (e?.yearsOld ?? yearsOld) : (yearsOld ?? e?.yearsOld),
         hasOnboarded: e?.hasOnboarded ?? false,
         overrides: overrides ?? e?.overrides,
-        ageLocked: e?.ageLocked ?? false));
+        ageLocked: e?.ageLocked ?? false,
+        pairedAge: pairedAge ?? e?.pairedAge));
   }
 }
 
@@ -337,7 +344,7 @@ Future<bool> resolveHasOnboarded({
     try {
       await cache.save(ProfileCache(
           displayName: cached?.displayName, yearsOld: cached?.yearsOld, hasOnboarded: answer,
-          overrides: cached?.overrides, ageLocked: cached?.ageLocked ?? false));
+          overrides: cached?.overrides, ageLocked: cached?.ageLocked ?? false, pairedAge: cached?.pairedAge));
     } catch (_) {
       // A full or unwritable store must never turn a good answer into a crash.
     }

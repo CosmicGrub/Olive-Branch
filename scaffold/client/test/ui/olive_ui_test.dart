@@ -460,6 +460,42 @@ void main() {
       expect(find.text('dad@example.com'), findsOneWidget);
     });
 
+    testWidgets('OliveFormField follows a caller that swaps its controller and focus node, and never disposes theirs', (tester) async {
+      final a = TextEditingController(text: 'one'), b = TextEditingController(text: 'two');
+      final n1 = FocusNode(), n2 = FocusNode();
+      Future<void> show(TextEditingController? c, FocusNode? n) =>
+          tester.pumpWidget(host(OliveFormField(label: 'Name', controller: c, focusNode: n)));
+      await show(a, n1);
+      await show(b, n2);
+      n2.requestFocus();
+      await tester.pump();
+      await tester.enterText(find.byType(TextField), 'three');
+      expect([a.text, b.text], ['one', 'three']);
+      expect(n2.hasFocus, isTrue);
+      await show(null, null);
+      expect(find.text('three'), findsOneWidget);
+      await tester.enterText(find.byType(TextField), 'four');
+      expect(b.text, 'three');
+      await tester.pumpWidget(const SizedBox());
+      for (final x in <ChangeNotifier>[a, b, n1, n2]) {
+        x.addListener(() {}); // throws if it was disposed by the field
+        x.dispose();
+      }
+    });
+
+    testWidgets('PlayerChrome: the scrubber takes focus and seeks with the arrow keys', (tester) async {
+      final seeks = <double>[];
+      await tester.pumpWidget(host(PlayerChrome(progress: 0.5, playing: true, onPlayPause: () {}, onSeek: seeks.add)));
+      final seek = tester.getRect(find.bySemanticsLabel('Seek'));
+      for (var i = 0; i < 6 && FocusManager.instance.primaryFocus!.rect != seek; i++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pump();
+      }
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      expect(seeks, [closeTo(0.6, 1e-9), closeTo(0.4, 1e-9)]);
+    });
+
     testWidgets('PinPad: digits, delete and biometric callbacks; dots announce progress without digits', (tester) async {
       final digits = <int>[];
       var deleted = 0, bio = 0;
@@ -575,6 +611,37 @@ void main() {
       expect(find.text('Message banked'), findsOneWidget);
       await tester.tap(find.text('Undo'));
       expect(undone, 1);
+    });
+
+    testWidgets('a sheet and a dialog keep the audience and text size of whoever opened them', (tester) async {
+      final seen = <(OliveAudience, double)>[];
+      Widget probe() => Builder(builder: (c) {
+            seen.add((OliveAudienceScope.of(c), MediaQuery.textScalerOf(c).scale(10)));
+            return const SizedBox();
+          });
+      await tester.pumpWidget(MaterialApp(
+        theme: _theme(Brightness.light),
+        home: MediaQuery(
+          data: const MediaQueryData(size: Size(800, 600), textScaler: TextScaler.linear(2)),
+          child: OliveAudienceScope(
+            audience: OliveAudience.child,
+            child: Scaffold(
+              body: Builder(builder: (c) => Column(children: [
+                    TextButton(onPressed: () => OliveBottomSheet.show<void>(c, builder: (_) => probe()), child: const Text('sheet')),
+                    TextButton(onPressed: () => OliveDialog.show<void>(c, title: 'T', actions: (_) => [probe()]), child: const Text('dialog')),
+                  ])),
+            ),
+          ),
+        ),
+      ));
+      for (final which in ['sheet', 'dialog']) {
+        seen.clear();
+        await tester.tap(find.text(which));
+        await tester.pumpAndSettle();
+        expect(seen.toSet(), {(OliveAudience.child, 20.0)}, reason: which);
+        tester.state<NavigatorState>(find.byType(Navigator)).pop();
+        await tester.pumpAndSettle();
+      }
     });
 
     testWidgets('OliveBottomSheet.show presents a titled sheet that closes', (tester) async {

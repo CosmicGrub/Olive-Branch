@@ -198,9 +198,24 @@ String formatTimeOfDay(String hhmm) {
 /// preview build has no choice but to assume the device is set to her own
 /// timezone, which is the same honest-stub posture main.dart's demo data
 /// already takes for the rest of the client.
-String hhmmNow() {
-  final DateTime n = DateTime.now();
-  return '${n.hour.toString().padLeft(2, '0')}:${n.minute.toString().padLeft(2, '0')}';
+String hhmmNow() => hhmmAt(DateTime.now());
+
+/// "HH:mm" for [now], moved by [skewMinutes] (see [clockSkewMinutes]) and wrapped to one day.
+String hhmmAt(DateTime now, {int skewMinutes = 0}) {
+  final int m = (now.hour * 60 + now.minute + skewMinutes) % (24 * 60);
+  return '${(m ~/ 60).toString().padLeft(2, '0')}:${(m % 60).toString().padLeft(2, '0')}';
+}
+
+/// How far her clock is from this device's, in minutes: `/now`'s `childLocalTime` ("3:05 PM", her own zone) against the
+/// device's [now]. Null when the server's time cannot be read (the device clock is then all there is).
+int? clockSkewMinutes(Object? childLocalTime, DateTime now) {
+  if (childLocalTime is! String) return null;
+  final RegExpMatch? m = RegExp(r'^(\d{1,2}):(\d{2})\s*([AP])M$', caseSensitive: false).firstMatch(childLocalTime.trim());
+  if (m == null) return null;
+  final int h = int.parse(m[1]!), min = int.parse(m[2]!);
+  if (h < 1 || h > 12 || min > 59) return null;
+  final int hers = (h % 12 + (m[3]!.toUpperCase() == 'P' ? 12 : 0)) * 60 + min;
+  return hers - (now.hour * 60 + now.minute);
 }
 
 // ============================================== the async-message receipt ==

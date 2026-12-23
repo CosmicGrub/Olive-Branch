@@ -10,7 +10,7 @@
  * prints, so a red run named nothing.
  */
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -108,6 +108,20 @@ const run = (text, args = []) => {
 
   const many = Array.from({ length: 500 }, (_, i) => pad(frame('00:09', i, i + 1, `t${i}`, true)) + '\n').join('');
   check(g, '500 failures are all listed', run(many).file.stdout.trim().split('\n').length, 500);
+
+  // once a test was skipped the reporter puts "~N" between the two counters
+  check(g, 'a failure after a skipped test is named',
+    run(`${CR}00:04 +2 ~1 -1: failing case [E]\n${CR}00:05 +3 ~1 -1: Some tests failed.\n`).file.stdout, 'FAILED: failing case\n');
+  check(g, 'skips and failures counted but no name -> still exit 3',
+    run(`${CR}00:05 +3 ~1 -1: Some tests failed.\n`).file.status, 3);
+  check(g, 'skips without failures -> exit 0, nothing printed',
+    (({ status, stdout }) => `${status}|${stdout}`)(run(`${CR}00:05 +3 ~1: All tests passed!\n`).file), '0|');
+
+  // verify.sh reads the failure COUNT from the same prefix; run its own line, or a skip hides every failure
+  const countLine = /^ *f=\$\(printf .*\^\[0-9\]\+:.*$/m.exec(readFileSync(join(here, '..', 'verify.sh'), 'utf8'))?.[0] ?? 'f=missing';
+  check(g, 'verify.sh counts failures after a skipped test, and none in a green run with a skip',
+    ['00:05 +3 ~1 -2: Some tests failed.', '00:05 +3 ~1: All tests passed!', '00:05 +3 -2: Some tests failed.'].map((l) =>
+      spawnSync('bash', ['-c', `lines="$L"\n${countLine}\necho "\${f:-0}"`], { encoding: 'utf8', env: { ...process.env, L: l } }).stdout.trim()).join(), '2,0,2');
 
   const bad = spawnSync('bash', [SH, '/no/such/file.log'], { encoding: 'utf8' });
   check(g, 'unreadable file -> exit 2', bad.status, 2);

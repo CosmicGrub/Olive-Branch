@@ -3,6 +3,7 @@
  * MASTERFILE §16.2 #6 (third reversal). No database needed: the grant is a
  * pure function of an already-authorized mint.
  */
+import { createHmac } from 'node:crypto';
 import { resolveCallConfig, describeCallConfig } from '../call_config.mjs';
 import { buildCallGrant, callUnavailable } from '../call_grant.mjs';
 import { createSession, mintToken } from '../../packages/session-runtime/src/rooms.mjs';
@@ -81,6 +82,11 @@ check('switch', 'an unknown provider is a boot problem, never a silent fallback'
   const g = await buildCallGrant(jcfg, m, { displayName: 'Dad', isChild: false, observerOnly: false });
   check('grant', 'jitsi grant says provider jitsi', g.provider, 'jitsi');
   check('grant', 'jitsi grant carries jwt, room, serverURL', ['jwt', 'room', 'serverURL'].every((k) => typeof g[k] === 'string'), true);
+  {
+    const [h, b, s] = g.jwt.split('.');
+    check('grant', 'the jwt is signed with the secret STRING, the way Prosody verifies JWT_APP_SECRET',
+      createHmac('sha256', SECRET_HEX).update(`${h}.${b}`).digest('base64url') === s, true);
+  }
   check('grant', 'jitsi grant has NO livekit fields', 'token' in g || 'wsURL' in g, false);
   check('grant', 'the app secret is nowhere in the grant', JSON.stringify(g).includes(SECRET_HEX), false);
   check('grant', 'the raw session room name is not returned', JSON.stringify(g).includes(session.roomName), false);

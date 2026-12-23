@@ -143,9 +143,13 @@ class _Act {
 
 List<_Act> _actsOf(Map<String, Object?> step) {
   final List<_Act> out = <_Act>[];
-  for (final Object? o in step['acts']! as List<Object?>) {
-    final Map<String, Object?> a = o! as Map<String, Object?>;
+  final List<Object?> acts = step['acts']! as List<Object?>;
+  for (int i = 0; i < acts.length; i++) {
+    final Map<String, Object?> a = acts[i]! as Map<String, Object?>;
     switch (a['t']) {
+      case 'call':
+        // What a scripted call did happens where the call stood, not after everything else in the step.
+        out.addAll(_opsOf(step, i));
       case 'tap':
         final String name = a['name']! as String;
         final String? arg = a['arg'] as String?;
@@ -154,8 +158,14 @@ List<_Act> _actsOf(Map<String, Object?> step) {
         out.add(_Act('type:${a['path']}', 'type ${a['path']}', a['dev']! as String, value: a['value'] as String?, raw: a));
     }
   }
+  return out;
+}
+
+List<_Act> _opsOf(Map<String, Object?> step, int act) {
+  final List<_Act> out = <_Act>[];
   for (final Object? o in step['ops']! as List<Object?>) {
     final Map<String, Object?> a = o! as Map<String, Object?>;
+    if (a['act'] != act) continue;
     switch (a['op']) {
       case 'tap':
         final String name = a['name']! as String;
@@ -473,6 +483,11 @@ final Map<String, _Checker> _checkers = <String, _Checker>{
   },
 };
 
+/// Probes that are also checked when the prototype did NOT change them.
+const List<String> _holdable = <String>[
+  'net.k.online', 'net.g.online', 'label.mom', 'label.dad', 'child.age', 'child.ageLocked', 'band', 'dev.k.paired', 'play.config', 'play.state',
+];
+
 /// Picks [minute] (a multiple of 15) in the play window screen's time dropdown [key].
 Future<Res> _pickTime(ParityWorld w, String key, int minute) async {
   final Finder drop = find.byKey(Key(key));
@@ -524,6 +539,15 @@ Future<List<LedgerUnit>> runScenario(WidgetTester tester, Map<String, Object?> s
     }
   }
 
+  // The prototype's whole state so far, and the parts of it Flutter has been seen to share. A step lists only what
+  // CHANGED in the prototype; what should have stayed the same is checked against this.
+  final Map<String, Object?> ref = <String, Object?>{for (final Map<String, Object?> p in _list(scenario['initial'])) p['probe']! as String: p['value']};
+  final Set<String> shared = <String>{};
+  for (final String probe in _holdable) {
+    if (!ref.containsKey(probe)) continue;
+    if ((await _checkers[probe]!(w, ref[probe], const <String, Object?>{'ops': <Object?>[]})).status == UnitStatus.implemented) shared.add(probe);
+  }
+
   final List<LedgerUnit> units = <LedgerUnit>[];
   for (final Map<String, Object?> step in _list(scenario['steps'])) {
     final String stepId = step['id']! as String;
@@ -556,6 +580,17 @@ Future<List<LedgerUnit>> runScenario(WidgetTester tester, Map<String, Object?> s
         }
       }
       units.add(LedgerUnit('$stepId#e:$probe', sid, 'assert', '$probe = $value', r.status, rows: rows, note: r.note));
+      ref[probe] = value;
+      r.status == UnitStatus.implemented ? shared.add(probe) : shared.remove(probe);
+    }
+    final Set<Object?> changed = <Object?>{for (final Map<String, Object?> e in expect) e['probe']};
+    final bool clock = acts.any((_Act a) => a.key == 'op:clock');
+    for (final String probe in _holdable) {
+      if (blocked || !shared.contains(probe) || changed.contains(probe)) continue;
+      if (probe == 'play.state' && !clock) continue; // reading it puts the gate on screen; only time moves it
+      final Res r = await _checkers[probe]!(w, ref[probe], step);
+      units.add(LedgerUnit('$stepId#h:$probe', sid, 'assert', '$probe stays ${ref[probe]}', r.status, rows: rows, note: r.note));
+      if (r.status != UnitStatus.implemented) shared.remove(probe);
     }
     if (blocked) await w.adopt(expect);
   }

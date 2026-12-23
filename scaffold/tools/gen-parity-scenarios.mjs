@@ -97,10 +97,11 @@ function serialiseAct(a) {
   return { t: 'call' }; // a scripted closure; what it did is in `ops`
 }
 
-/** Records what a scripted `call` act does (the closure itself is not data): top-level operations only, only while it runs. */
+/** Records what a scripted `call` act does (the closure itself is not data): top-level operations only, only while it runs.
+ *  `act` is the index of that `call` in the step's acts, so a replay does things in the order they happened. */
 function installTrace(P) {
-  const L = P.L, trace = { ops: [], on: false, depth: 0 };
-  const rec = (o) => { if (trace.on && trace.depth === 0) { trace.ops.push(o); return o; } return null; };
+  const L = P.L, trace = { ops: [], on: false, depth: 0, act: 0 };
+  const rec = (o) => { if (trace.on && trace.depth === 0) { o.act = trace.act; trace.ops.push(o); return o; } return null; };
   const nested = (name, make) => {
     const orig = L[name];
     L[name] = function (...a) { rec(make(...a)); trace.depth++; try { return orig.apply(this, a); } finally { trace.depth--; } };
@@ -153,7 +154,8 @@ async function runScenario(id, def) {
   for (let i = 0; i < sc.steps.length; i++) {
     const st = sc.steps[i];
     ops.length = 0;
-    for (const a of st.acts) {
+    for (const [n, a] of st.acts.entries()) {
+      trace.act = n;
       await execAct(P, a);
       renderBoth(P);
       if (a.t !== 'wait' && a.t !== 'until') await P.pump(a.gap == null ? 380 : a.gap);

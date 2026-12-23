@@ -259,6 +259,10 @@ class AdultWindow extends ChangeNotifier {
   String _deviceName = '';
   Uint8List? _tagC;
   Uint8List? _sealed;
+
+  /// The sealed credential was asked for and given. A window that ran out first closes with this still false.
+  bool get handedOver => _handedOver;
+  bool _handedOver = false;
   Uint8List? _pollNonce;
   final List<Uint8List> _helloNonces = <Uint8List>[];
 
@@ -282,6 +286,11 @@ class AdultWindow extends ChangeNotifier {
   void allowChild({required Uint8List childKey, required Uint8List childSalt}) {
     if (state != WindowState.open) return;
     _allowedChildKey = Uint8List.fromList(childKey);
+    // A claim another device got in before the scan would hold the lock, and could still confirm, under the new rule.
+    if (_pending != null && !constantTimeEquals(_pending!.cpk, childKey)) {
+      _pending = null;
+      _pendingAt = null;
+    }
     _childSalt = Uint8List.fromList(childSalt);
     notifyListeners();
   }
@@ -585,6 +594,7 @@ class AdultWindow extends ChangeNotifier {
         if (password == null) return null;
         final PakeParty party =
             await PakeParty.start(isChild: false, password: password, sid: sid, ci: _channelId(cpk, bindAdult: m['fb'] == 1));
+        if (_allowedChildKey != null && !constantTimeEquals(_allowedChildKey!, cpk)) return null; // scanned meanwhile
         _pending = _Pending(party, cpk, _clip(m['dn']), qr, yc);
         _pendingAt = _now();
         return <String, dynamic>{'t': 'pake2', 'Ya': b64(party.share)};
@@ -630,6 +640,7 @@ class AdultWindow extends ChangeNotifier {
         if (state == WindowState.awaitingApproval) return <String, dynamic>{'t': 'wait', 'n': b64(_pollNonce!)};
         if (state == WindowState.approved) {
           final Uint8List sealed = _sealed!;
+          _handedOver = true;
           close(); // a credential is handed over once, and only to a device that proved it holds the key
           return <String, dynamic>{'t': 'approved', 'sealed': b64(sealed)};
         }

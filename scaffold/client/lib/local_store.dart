@@ -352,6 +352,7 @@ class LocalNamespace {
         if (utf8.encode(json).length > spec.maxBytes) throw LocalStoreFull(spec.name, spec.maxBytes);
         await _flush(next, json: json);
         _cache = next;
+        _epoch++;
       });
 
   /// Every key, sorted.
@@ -362,6 +363,7 @@ class LocalNamespace {
         await _store.backend.delete(spec.name);
         _cache = <String, Object?>{};
         _recovery = RecoveryKind.none;
+        _epoch++;
       });
 
   /// Typed read. A value this codec cannot decode is treated as absent.
@@ -388,7 +390,15 @@ class LocalNamespace {
     return out;
   }
 
-  void _forget() => _cache = null;
+  /// Goes up each time what is stored changed under this namespace (a wipe, a forgotten profile, [clear], [replaceWith]), so
+  /// an object that keeps its own copy of what it read knows to read again.
+  int get epoch => _epoch;
+  int _epoch = 0;
+
+  void _forget() {
+    _cache = null;
+    _epoch++;
+  }
 
   static void _checkKey(String key) {
     if (!isValidKey(key)) throw LocalStoreBadName('bad key "$key"');

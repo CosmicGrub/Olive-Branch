@@ -91,8 +91,10 @@ class _BigButton extends StatelessWidget {
   final bool quiet;
   @override
   Widget build(BuildContext context) {
-    final style = ButtonStyle(minimumSize: const WidgetStatePropertyAll(Size(220, 64)), shape: WidgetStatePropertyAll(RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.xl))));
-    final child = Text(label, style: Theme.of(context).textTheme.titleMedium);
+    final style = ButtonStyle(minimumSize: const WidgetStatePropertyAll(Size(220, 64)), shape: WidgetStatePropertyAll(RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.xl))),
+        // On the button, not the Text: the button then keeps its own readable foreground colour.
+        textStyle: WidgetStatePropertyAll(Theme.of(context).textTheme.titleMedium));
+    final child = Text(label);
     return quiet ? OutlinedButton(onPressed: onPressed, style: style, child: child) : FilledButton(onPressed: onPressed, style: style, child: child);
   }
 }
@@ -340,10 +342,16 @@ class CoViewAllowanceSheet extends StatefulWidget {
 }
 
 class _CoViewAllowanceSheetState extends State<CoViewAllowanceSheet> {
+  late int _saved = widget.currentMin;
   late int _value = widget.currentMin;
   String? _result;
 
-  AllowanceDirection get _direction => _value > widget.currentMin ? AllowanceDirection.raise : (_value < widget.currentMin ? AllowanceDirection.lower : AllowanceDirection.same);
+  void _choose(int v) => setState(() {
+        _value = v;
+        _result = null;
+      });
+
+  AllowanceDirection get _direction => _value > _saved ? AllowanceDirection.raise : (_value < _saved ? AllowanceDirection.lower : AllowanceDirection.same);
 
   String get _line => switch (_direction) {
         AllowanceDirection.raise => 'The other guardian will be told about this change.',
@@ -363,13 +371,13 @@ class _CoViewAllowanceSheetState extends State<CoViewAllowanceSheet> {
         const SizedBox(height: AppSpacing.md),
         Wrap(spacing: AppSpacing.sm, children: [
           for (final m in const [0, 60, 120, 180])
-            ChoiceChip(key: Key('coViewChip$m'), label: Text(_fmtMinutes(m)), selected: _value == m, onSelected: (_) => setState(() => _value = m)),
+            ChoiceChip(key: Key('coViewChip$m'), label: Text(_fmtMinutes(m)), selected: _value == m, onSelected: (_) => _choose(m)),
         ]),
         const SizedBox(height: AppSpacing.md),
         Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-          IconButton.filledTonal(key: const Key('coViewLess'), tooltip: '15 minutes less', onPressed: _value <= minAllowanceMin ? null : () => setState(() => _value = (_value - 15).clamp(minAllowanceMin, maxAllowanceMin)), icon: const Icon(Icons.remove)),
+          IconButton.filledTonal(key: const Key('coViewLess'), tooltip: '15 minutes less', onPressed: _value <= minAllowanceMin ? null : () => _choose((_value - 15).clamp(minAllowanceMin, maxAllowanceMin)), icon: const Icon(Icons.remove)),
           Text(_fmtMinutes(_value), key: const Key('coViewValue'), style: theme.textTheme.headlineMedium),
-          IconButton.filledTonal(key: const Key('coViewMore'), tooltip: '15 minutes more', onPressed: _value >= maxAllowanceMin ? null : () => setState(() => _value = (_value + 15).clamp(minAllowanceMin, maxAllowanceMin)), icon: const Icon(Icons.add)),
+          IconButton.filledTonal(key: const Key('coViewMore'), tooltip: '15 minutes more', onPressed: _value >= maxAllowanceMin ? null : () => _choose((_value + 15).clamp(minAllowanceMin, maxAllowanceMin)), icon: const Icon(Icons.add)),
         ]),
         const SizedBox(height: AppSpacing.sm),
         Text(_result ?? _line, key: const Key('coViewLine'), style: theme.textTheme.bodyMedium),
@@ -378,7 +386,10 @@ class _CoViewAllowanceSheetState extends State<CoViewAllowanceSheet> {
           key: const Key('coViewSave'),
           onPressed: _direction == AllowanceDirection.same ? null : () {
             final r = widget.onSave(_value);
-            setState(() => _result = r.ok ? 'Saved.' : 'That change was not allowed.');
+            setState(() {
+              if (r.ok) _saved = _value = r.limitMin;
+              _result = r.ok ? 'Saved.' : 'That change was not allowed.';
+            });
           },
           child: const Text('Save'),
         ),

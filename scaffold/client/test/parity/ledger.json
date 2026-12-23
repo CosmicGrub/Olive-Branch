@@ -1,33 +1,33 @@
 {
  "note": "Written by test/parity/scenario_parity_test.dart. Do not edit. ledger_baseline.json is the committed ratchet.",
  "totals": {
-  "implemented": 73,
-  "pending": 122,
+  "implemented": 197,
+  "pending": 123,
   "differs": 4
  },
  "groups": {
   "birthday": {
-   "implemented": 5,
+   "implemented": 22,
    "pending": 0,
    "differs": 0,
    "steps": {
-    "implemented": 2,
+    "implemented": 4,
     "pending": 0,
     "differs": 0
    }
   },
   "call": {
-   "implemented": 0,
+   "implemented": 10,
    "pending": 10,
    "differs": 0,
    "steps": {
-    "implemented": 0,
+    "implemented": 1,
     "pending": 4,
     "differs": 0
    }
   },
   "deletion": {
-   "implemented": 1,
+   "implemented": 5,
    "pending": 20,
    "differs": 0,
    "steps": {
@@ -37,27 +37,27 @@
    }
   },
   "family": {
-   "implemented": 10,
+   "implemented": 40,
    "pending": 0,
    "differs": 0,
    "steps": {
-    "implemented": 5,
+    "implemented": 6,
     "pending": 0,
     "differs": 0
    }
   },
   "golden": {
-   "implemented": 28,
+   "implemented": 46,
    "pending": 67,
    "differs": 0,
    "steps": {
-    "implemented": 3,
+    "implemented": 4,
     "pending": 17,
     "differs": 0
    }
   },
   "offline": {
-   "implemented": 4,
+   "implemented": 8,
    "pending": 21,
    "differs": 0,
    "steps": {
@@ -67,18 +67,18 @@
    }
   },
   "play": {
-   "implemented": 12,
+   "implemented": 54,
    "pending": 0,
    "differs": 0,
    "steps": {
-    "implemented": 6,
+    "implemented": 7,
     "pending": 0,
     "differs": 0
    }
   },
   "rules": {
-   "implemented": 13,
-   "pending": 4,
+   "implemented": 12,
+   "pending": 5,
    "differs": 4
   }
  },
@@ -96,6 +96,42 @@
    "group": "birthday",
    "kind": "assert",
    "label": "child.age = 12",
+   "status": "implemented",
+   "rows": [
+    "action:ob.kid.pickAge / askLock / lockAge"
+   ]
+  },
+  "birthday.01#h:band": {
+   "group": "birthday",
+   "kind": "assert",
+   "label": "band stays t812",
+   "status": "implemented",
+   "rows": [
+    "action:ob.kid.pickAge / askLock / lockAge"
+   ]
+  },
+  "birthday.01#h:child.ageLocked": {
+   "group": "birthday",
+   "kind": "assert",
+   "label": "child.ageLocked stays true",
+   "status": "implemented",
+   "rows": [
+    "action:ob.kid.pickAge / askLock / lockAge"
+   ]
+  },
+  "birthday.01#h:net.g.online": {
+   "group": "birthday",
+   "kind": "assert",
+   "label": "net.g.online stays true",
+   "status": "implemented",
+   "rows": [
+    "action:ob.kid.pickAge / askLock / lockAge"
+   ]
+  },
+  "birthday.01#h:net.k.online": {
+   "group": "birthday",
+   "kind": "assert",
+   "label": "net.k.online stays true",
    "status": "implemented",
    "rows": [
     "action:ob.kid.pickAge / askLock / lockAge"
@@ -129,6 +165,126 @@
    "rows": [
     "action:ob.kid.pickAge / askLock / lockAge",
     "sub:age bands bandOf"
+   ]
+  },
+  "birthday.02#h:child.ageLocked": {
+   "group": "birthday",
+   "kind": "assert",
+   "label": "child.ageLocked stays true",
+   "status": "implemented",
+   "rows": [
+    "action:ob.kid.pickAge / askLock / lockAge",
+    "sub:age bands bandOf"
+   ]
+  },
+  "birthday.02#h:net.g.online": {
+   "group": "birthday",
+   "kind": "assert",
+   "label": "net.g.online stays true",
+   "status": "implemented",
+   "rows": [
+    "action:ob.kid.pickAge / askLock / lockAge",
+    "sub:age bands bandOf"
+   ]
+  },
+  "birthday.02#h:net.k.online": {
+   "group": "birthday",
+   "kind": "assert",
+   "label": "net.k.online stays true",
+   "status": "implemented",
+   "rows": [
+    "action:ob.kid.pickAge / askLock / lockAge",
+    "sub:age bands bandOf"
+   ]
+  },
+  "birthday.03#h:band": {
+   "group": "birthday",
+   "kind": "assert",
+   "label": "band stays t1317",
+   "status": "implemented",
+   "rows": [
+    "scenario:birthday"
+   ]
+  },
+  "birthday.03#h:child.age": {
+   "group": "birthday",
+   "kind": "assert",
+   "label": "child.age stays 13",
+   "status": "implemented",
+   "rows": [
+    "scenario:birthday"
+   ]
+  },
+  "birthday.03#h:child.ageLocked": {
+   "group": "birthday",
+   "kind": "assert",
+   "label": "child.ageLocked stays true",
+   "status": "implemented",
+   "rows": [
+    "scenario:birthday"
+   ]
+  },
+  "birthday.03#h:net.g.online": {
+   "group": "birthday",
+   "kind": "assert",
+   "label": "net.g.online stays true",
+   "status": "implemented",
+   "rows": [
+    "scenario:birthday"
+   ]
+  },
+  "birthday.03#h:net.k.online": {
+   "group": "birthday",
+   "kind": "assert",
+   "label": "net.k.online stays true",
+   "status": "implemented",
+   "rows": [
+    "scenario:birthday"
+   ]
+  },
+  "birthday.04#h:band": {
+   "group": "birthday",
+   "kind": "assert",
+   "label": "band stays t1317",
+   "status": "implemented",
+   "rows": [
+    "scenario:birthday"
+   ]
+  },
+  "birthday.04#h:child.age": {
+   "group": "birthday",
+   "kind": "assert",
+   "label": "child.age stays 13",
+   "status": "implemented",
+   "rows": [
+    "scenario:birthday"
+   ]
+  },
+  "birthday.04#h:child.ageLocked": {
+   "group": "birthday",
+   "kind": "assert",
+   "label": "child.ageLocked stays true",
+   "status": "implemented",
+   "rows": [
+    "scenario:birthday"
+   ]
+  },
+  "birthday.04#h:net.g.online": {
+   "group": "birthday",
+   "kind": "assert",
+   "label": "net.g.online stays true",
+   "status": "implemented",
+   "rows": [
+    "scenario:birthday"
+   ]
+  },
+  "birthday.04#h:net.k.online": {
+   "group": "birthday",
+   "kind": "assert",
+   "label": "net.k.online stays true",
+   "status": "implemented",
+   "rows": [
+    "scenario:birthday"
    ]
   },
   "call.01#a0": {
@@ -171,6 +327,51 @@
    ],
    "note": "blocked: an action in call.01 is pending"
   },
+  "call.02#h:band": {
+   "group": "call",
+   "kind": "assert",
+   "label": "band stays t812",
+   "status": "implemented",
+   "rows": [
+    "scenario:call"
+   ]
+  },
+  "call.02#h:child.age": {
+   "group": "call",
+   "kind": "assert",
+   "label": "child.age stays 9",
+   "status": "implemented",
+   "rows": [
+    "scenario:call"
+   ]
+  },
+  "call.02#h:child.ageLocked": {
+   "group": "call",
+   "kind": "assert",
+   "label": "child.ageLocked stays true",
+   "status": "implemented",
+   "rows": [
+    "scenario:call"
+   ]
+  },
+  "call.02#h:net.g.online": {
+   "group": "call",
+   "kind": "assert",
+   "label": "net.g.online stays true",
+   "status": "implemented",
+   "rows": [
+    "scenario:call"
+   ]
+  },
+  "call.02#h:net.k.online": {
+   "group": "call",
+   "kind": "assert",
+   "label": "net.k.online stays true",
+   "status": "implemented",
+   "rows": [
+    "scenario:call"
+   ]
+  },
   "call.03#a0": {
    "group": "call",
    "kind": "act",
@@ -200,6 +401,51 @@
     "rule:knock-only-child"
    ],
    "note": "no Flutter counterpart for \"call.state\""
+  },
+  "call.04#h:band": {
+   "group": "call",
+   "kind": "assert",
+   "label": "band stays t812",
+   "status": "implemented",
+   "rows": [
+    "rule:knock-only-child"
+   ]
+  },
+  "call.04#h:child.age": {
+   "group": "call",
+   "kind": "assert",
+   "label": "child.age stays 9",
+   "status": "implemented",
+   "rows": [
+    "rule:knock-only-child"
+   ]
+  },
+  "call.04#h:child.ageLocked": {
+   "group": "call",
+   "kind": "assert",
+   "label": "child.ageLocked stays true",
+   "status": "implemented",
+   "rows": [
+    "rule:knock-only-child"
+   ]
+  },
+  "call.04#h:net.g.online": {
+   "group": "call",
+   "kind": "assert",
+   "label": "net.g.online stays true",
+   "status": "implemented",
+   "rows": [
+    "rule:knock-only-child"
+   ]
+  },
+  "call.04#h:net.k.online": {
+   "group": "call",
+   "kind": "assert",
+   "label": "net.k.online stays true",
+   "status": "implemented",
+   "rows": [
+    "rule:knock-only-child"
+   ]
   },
   "call.05#a0": {
    "group": "call",
@@ -378,6 +624,42 @@
    ],
    "note": "Flutter does not move the age on her birthday (matrix: sub:birthday auto-increments age at local midnight)"
   },
+  "deletion.05#h:band": {
+   "group": "deletion",
+   "kind": "assert",
+   "label": "band stays t812",
+   "status": "implemented",
+   "rows": [
+    "action:ob.kid.pickAge / askLock / lockAge"
+   ]
+  },
+  "deletion.05#h:child.ageLocked": {
+   "group": "deletion",
+   "kind": "assert",
+   "label": "child.ageLocked stays true",
+   "status": "implemented",
+   "rows": [
+    "action:ob.kid.pickAge / askLock / lockAge"
+   ]
+  },
+  "deletion.05#h:net.g.online": {
+   "group": "deletion",
+   "kind": "assert",
+   "label": "net.g.online stays true",
+   "status": "implemented",
+   "rows": [
+    "action:ob.kid.pickAge / askLock / lockAge"
+   ]
+  },
+  "deletion.05#h:net.k.online": {
+   "group": "deletion",
+   "kind": "assert",
+   "label": "net.k.online stays true",
+   "status": "implemented",
+   "rows": [
+    "action:ob.kid.pickAge / askLock / lockAge"
+   ]
+  },
   "deletion.06#a0": {
    "group": "deletion",
    "kind": "act",
@@ -473,6 +755,51 @@
     "row:Family/Family structure"
    ]
   },
+  "family.01#h:band": {
+   "group": "family",
+   "kind": "assert",
+   "label": "band stays t812",
+   "status": "implemented",
+   "rows": [
+    "row:Family/Family structure"
+   ]
+  },
+  "family.01#h:child.age": {
+   "group": "family",
+   "kind": "assert",
+   "label": "child.age stays 9",
+   "status": "implemented",
+   "rows": [
+    "row:Family/Family structure"
+   ]
+  },
+  "family.01#h:child.ageLocked": {
+   "group": "family",
+   "kind": "assert",
+   "label": "child.ageLocked stays true",
+   "status": "implemented",
+   "rows": [
+    "row:Family/Family structure"
+   ]
+  },
+  "family.01#h:net.g.online": {
+   "group": "family",
+   "kind": "assert",
+   "label": "net.g.online stays true",
+   "status": "implemented",
+   "rows": [
+    "row:Family/Family structure"
+   ]
+  },
+  "family.01#h:net.k.online": {
+   "group": "family",
+   "kind": "assert",
+   "label": "net.k.online stays true",
+   "status": "implemented",
+   "rows": [
+    "row:Family/Family structure"
+   ]
+  },
   "family.02#a0": {
    "group": "family",
    "kind": "act",
@@ -486,6 +813,51 @@
    "group": "family",
    "kind": "assert",
    "label": "fam.hist = held",
+   "status": "implemented",
+   "rows": [
+    "row:Family/Family structure"
+   ]
+  },
+  "family.02#h:band": {
+   "group": "family",
+   "kind": "assert",
+   "label": "band stays t812",
+   "status": "implemented",
+   "rows": [
+    "row:Family/Family structure"
+   ]
+  },
+  "family.02#h:child.age": {
+   "group": "family",
+   "kind": "assert",
+   "label": "child.age stays 9",
+   "status": "implemented",
+   "rows": [
+    "row:Family/Family structure"
+   ]
+  },
+  "family.02#h:child.ageLocked": {
+   "group": "family",
+   "kind": "assert",
+   "label": "child.ageLocked stays true",
+   "status": "implemented",
+   "rows": [
+    "row:Family/Family structure"
+   ]
+  },
+  "family.02#h:net.g.online": {
+   "group": "family",
+   "kind": "assert",
+   "label": "net.g.online stays true",
+   "status": "implemented",
+   "rows": [
+    "row:Family/Family structure"
+   ]
+  },
+  "family.02#h:net.k.online": {
+   "group": "family",
+   "kind": "assert",
+   "label": "net.k.online stays true",
    "status": "implemented",
    "rows": [
     "row:Family/Family structure"
@@ -509,6 +881,96 @@
     "row:Family/Family history"
    ]
   },
+  "family.03#h:band": {
+   "group": "family",
+   "kind": "assert",
+   "label": "band stays t812",
+   "status": "implemented",
+   "rows": [
+    "row:Family/Family history"
+   ]
+  },
+  "family.03#h:child.age": {
+   "group": "family",
+   "kind": "assert",
+   "label": "child.age stays 9",
+   "status": "implemented",
+   "rows": [
+    "row:Family/Family history"
+   ]
+  },
+  "family.03#h:child.ageLocked": {
+   "group": "family",
+   "kind": "assert",
+   "label": "child.ageLocked stays true",
+   "status": "implemented",
+   "rows": [
+    "row:Family/Family history"
+   ]
+  },
+  "family.03#h:net.g.online": {
+   "group": "family",
+   "kind": "assert",
+   "label": "net.g.online stays true",
+   "status": "implemented",
+   "rows": [
+    "row:Family/Family history"
+   ]
+  },
+  "family.03#h:net.k.online": {
+   "group": "family",
+   "kind": "assert",
+   "label": "net.k.online stays true",
+   "status": "implemented",
+   "rows": [
+    "row:Family/Family history"
+   ]
+  },
+  "family.04#h:band": {
+   "group": "family",
+   "kind": "assert",
+   "label": "band stays t812",
+   "status": "implemented",
+   "rows": [
+    "scenario:family"
+   ]
+  },
+  "family.04#h:child.age": {
+   "group": "family",
+   "kind": "assert",
+   "label": "child.age stays 9",
+   "status": "implemented",
+   "rows": [
+    "scenario:family"
+   ]
+  },
+  "family.04#h:child.ageLocked": {
+   "group": "family",
+   "kind": "assert",
+   "label": "child.ageLocked stays true",
+   "status": "implemented",
+   "rows": [
+    "scenario:family"
+   ]
+  },
+  "family.04#h:net.g.online": {
+   "group": "family",
+   "kind": "assert",
+   "label": "net.g.online stays true",
+   "status": "implemented",
+   "rows": [
+    "scenario:family"
+   ]
+  },
+  "family.04#h:net.k.online": {
+   "group": "family",
+   "kind": "assert",
+   "label": "net.k.online stays true",
+   "status": "implemented",
+   "rows": [
+    "scenario:family"
+   ]
+  },
   "family.05#a0": {
    "group": "family",
    "kind": "act",
@@ -522,6 +984,51 @@
    "group": "family",
    "kind": "assert",
    "label": "fam.people = 5",
+   "status": "implemented",
+   "rows": [
+    "row:Family/Family structure"
+   ]
+  },
+  "family.05#h:band": {
+   "group": "family",
+   "kind": "assert",
+   "label": "band stays t812",
+   "status": "implemented",
+   "rows": [
+    "row:Family/Family structure"
+   ]
+  },
+  "family.05#h:child.age": {
+   "group": "family",
+   "kind": "assert",
+   "label": "child.age stays 9",
+   "status": "implemented",
+   "rows": [
+    "row:Family/Family structure"
+   ]
+  },
+  "family.05#h:child.ageLocked": {
+   "group": "family",
+   "kind": "assert",
+   "label": "child.ageLocked stays true",
+   "status": "implemented",
+   "rows": [
+    "row:Family/Family structure"
+   ]
+  },
+  "family.05#h:net.g.online": {
+   "group": "family",
+   "kind": "assert",
+   "label": "net.g.online stays true",
+   "status": "implemented",
+   "rows": [
+    "row:Family/Family structure"
+   ]
+  },
+  "family.05#h:net.k.online": {
+   "group": "family",
+   "kind": "assert",
+   "label": "net.k.online stays true",
    "status": "implemented",
    "rows": [
     "row:Family/Family structure"
@@ -543,6 +1050,114 @@
    "status": "implemented",
    "rows": [
     "kid.openMyPeople+kid.callSheet+kid.msgTo"
+   ]
+  },
+  "family.06#h:band": {
+   "group": "family",
+   "kind": "assert",
+   "label": "band stays t812",
+   "status": "implemented",
+   "rows": [
+    "kid.openMyPeople+kid.callSheet+kid.msgTo"
+   ]
+  },
+  "family.06#h:child.age": {
+   "group": "family",
+   "kind": "assert",
+   "label": "child.age stays 9",
+   "status": "implemented",
+   "rows": [
+    "kid.openMyPeople+kid.callSheet+kid.msgTo"
+   ]
+  },
+  "family.06#h:child.ageLocked": {
+   "group": "family",
+   "kind": "assert",
+   "label": "child.ageLocked stays true",
+   "status": "implemented",
+   "rows": [
+    "kid.openMyPeople+kid.callSheet+kid.msgTo"
+   ]
+  },
+  "family.06#h:net.g.online": {
+   "group": "family",
+   "kind": "assert",
+   "label": "net.g.online stays true",
+   "status": "implemented",
+   "rows": [
+    "kid.openMyPeople+kid.callSheet+kid.msgTo"
+   ]
+  },
+  "family.06#h:net.k.online": {
+   "group": "family",
+   "kind": "assert",
+   "label": "net.k.online stays true",
+   "status": "implemented",
+   "rows": [
+    "kid.openMyPeople+kid.callSheet+kid.msgTo"
+   ]
+  },
+  "golden.01#h:child.age": {
+   "group": "golden",
+   "kind": "assert",
+   "label": "child.age stays null",
+   "status": "implemented",
+   "rows": [
+    "scenario:golden"
+   ]
+  },
+  "golden.01#h:child.ageLocked": {
+   "group": "golden",
+   "kind": "assert",
+   "label": "child.ageLocked stays false",
+   "status": "implemented",
+   "rows": [
+    "scenario:golden"
+   ]
+  },
+  "golden.01#h:dev.k.paired": {
+   "group": "golden",
+   "kind": "assert",
+   "label": "dev.k.paired stays false",
+   "status": "implemented",
+   "rows": [
+    "scenario:golden"
+   ]
+  },
+  "golden.01#h:label.dad": {
+   "group": "golden",
+   "kind": "assert",
+   "label": "label.dad stays Dad",
+   "status": "implemented",
+   "rows": [
+    "scenario:golden"
+   ]
+  },
+  "golden.01#h:label.mom": {
+   "group": "golden",
+   "kind": "assert",
+   "label": "label.mom stays Mom",
+   "status": "implemented",
+   "rows": [
+    "scenario:golden"
+   ]
+  },
+  "golden.01#h:net.g.online": {
+   "group": "golden",
+   "kind": "assert",
+   "label": "net.g.online stays true",
+   "status": "implemented",
+   "rows": [
+    "scenario:golden"
+   ]
+  },
+  "golden.01#h:net.k.online": {
+   "group": "golden",
+   "kind": "assert",
+   "label": "net.k.online stays true",
+   "status": "implemented",
+   "rows": [
+    "scenario:golden"
    ]
   },
   "golden.02#a0": {
@@ -946,6 +1561,33 @@
     "action:ob.pad / ob.join.go / ob.other.join"
    ]
   },
+  "golden.08#h:dev.k.paired": {
+   "group": "golden",
+   "kind": "assert",
+   "label": "dev.k.paired stays false",
+   "status": "implemented",
+   "rows": [
+    "action:ob.pad / ob.join.go / ob.other.join"
+   ]
+  },
+  "golden.08#h:net.g.online": {
+   "group": "golden",
+   "kind": "assert",
+   "label": "net.g.online stays true",
+   "status": "implemented",
+   "rows": [
+    "action:ob.pad / ob.join.go / ob.other.join"
+   ]
+  },
+  "golden.08#h:net.k.online": {
+   "group": "golden",
+   "kind": "assert",
+   "label": "net.k.online stays true",
+   "status": "implemented",
+   "rows": [
+    "action:ob.pad / ob.join.go / ob.other.join"
+   ]
+  },
   "golden.09#a0": {
    "group": "golden",
    "kind": "act",
@@ -998,6 +1640,33 @@
    "group": "golden",
    "kind": "assert",
    "label": "screen.k = ob.kid.age",
+   "status": "implemented",
+   "rows": [
+    "action:ob.kid.submit / retry / finish"
+   ]
+  },
+  "golden.10#h:dev.k.paired": {
+   "group": "golden",
+   "kind": "assert",
+   "label": "dev.k.paired stays false",
+   "status": "implemented",
+   "rows": [
+    "action:ob.kid.submit / retry / finish"
+   ]
+  },
+  "golden.10#h:net.g.online": {
+   "group": "golden",
+   "kind": "assert",
+   "label": "net.g.online stays true",
+   "status": "implemented",
+   "rows": [
+    "action:ob.kid.submit / retry / finish"
+   ]
+  },
+  "golden.10#h:net.k.online": {
+   "group": "golden",
+   "kind": "assert",
+   "label": "net.k.online stays true",
    "status": "implemented",
    "rows": [
     "action:ob.kid.submit / retry / finish"
@@ -1121,6 +1790,33 @@
    "group": "golden",
    "kind": "act",
    "label": "type dev.k.draft.nick.dad",
+   "status": "implemented",
+   "rows": [
+    "kid.rename"
+   ]
+  },
+  "golden.13#h:dev.k.paired": {
+   "group": "golden",
+   "kind": "assert",
+   "label": "dev.k.paired stays false",
+   "status": "implemented",
+   "rows": [
+    "kid.rename"
+   ]
+  },
+  "golden.13#h:net.g.online": {
+   "group": "golden",
+   "kind": "assert",
+   "label": "net.g.online stays true",
+   "status": "implemented",
+   "rows": [
+    "kid.rename"
+   ]
+  },
+  "golden.13#h:net.k.online": {
+   "group": "golden",
+   "kind": "assert",
+   "label": "net.k.online stays true",
    "status": "implemented",
    "rows": [
     "kid.rename"
@@ -1258,6 +1954,28 @@
     "labels.age-defaults"
    ],
    "note": "no Flutter screen for the prototype screen \"ob.kid.welcome\""
+  },
+  "golden.14#h:net.g.online": {
+   "group": "golden",
+   "kind": "assert",
+   "label": "net.g.online stays true",
+   "status": "implemented",
+   "rows": [
+    "action:ob.add.make / again / done",
+    "action:ob.kid.pickAge / askLock / lockAge",
+    "labels.age-defaults"
+   ]
+  },
+  "golden.14#h:net.k.online": {
+   "group": "golden",
+   "kind": "assert",
+   "label": "net.k.online stays true",
+   "status": "implemented",
+   "rows": [
+    "action:ob.add.make / again / done",
+    "action:ob.kid.pickAge / askLock / lockAge",
+    "labels.age-defaults"
+   ]
   },
   "golden.15#a0": {
    "group": "golden",
@@ -1430,6 +2148,16 @@
   "golden.18#a0": {
    "group": "golden",
    "kind": "act",
+   "label": "call: clock +119 min",
+   "status": "implemented",
+   "rows": [
+    "k-msgs",
+    "rule:delivery-worker"
+   ]
+  },
+  "golden.18#a1": {
+   "group": "golden",
+   "kind": "act",
    "label": "tap msg.worker",
    "status": "pending",
    "rows": [
@@ -1438,7 +2166,7 @@
    ],
    "note": "no Flutter driver for \"tap msg.worker\""
   },
-  "golden.18#a1": {
+  "golden.18#a2": {
    "group": "golden",
    "kind": "act",
    "label": "tap msg.kidSync",
@@ -1448,16 +2176,6 @@
     "rule:delivery-worker"
    ],
    "note": "no Flutter driver for \"tap msg.kidSync\""
-  },
-  "golden.18#a2": {
-   "group": "golden",
-   "kind": "act",
-   "label": "call: clock +119 min",
-   "status": "implemented",
-   "rows": [
-    "k-msgs",
-    "rule:delivery-worker"
-   ]
   },
   "golden.18#e:msg.0.attempts": {
    "group": "golden",
@@ -1648,7 +2366,54 @@
     "sub:offline/online as a feature (status 0)"
    ]
   },
+  "offline.02#h:band": {
+   "group": "offline",
+   "kind": "assert",
+   "label": "band stays t812",
+   "status": "implemented",
+   "rows": [
+    "sub:offline/online as a feature (status 0)"
+   ]
+  },
+  "offline.02#h:child.age": {
+   "group": "offline",
+   "kind": "assert",
+   "label": "child.age stays 9",
+   "status": "implemented",
+   "rows": [
+    "sub:offline/online as a feature (status 0)"
+   ]
+  },
+  "offline.02#h:child.ageLocked": {
+   "group": "offline",
+   "kind": "assert",
+   "label": "child.ageLocked stays true",
+   "status": "implemented",
+   "rows": [
+    "sub:offline/online as a feature (status 0)"
+   ]
+  },
+  "offline.02#h:net.g.online": {
+   "group": "offline",
+   "kind": "assert",
+   "label": "net.g.online stays true",
+   "status": "implemented",
+   "rows": [
+    "sub:offline/online as a feature (status 0)"
+   ]
+  },
   "offline.03#a0": {
+   "group": "offline",
+   "kind": "act",
+   "label": "call: clock +120 min",
+   "status": "implemented",
+   "rows": [
+    "k-msgs",
+    "msg-bank",
+    "rule:delivery-worker"
+   ]
+  },
+  "offline.03#a1": {
    "group": "offline",
    "kind": "act",
    "label": "tap msg.worker",
@@ -1660,7 +2425,7 @@
    ],
    "note": "no Flutter driver for \"tap msg.worker\""
   },
-  "offline.03#a1": {
+  "offline.03#a2": {
    "group": "offline",
    "kind": "act",
    "label": "go msg.gQueue",
@@ -1671,17 +2436,6 @@
     "rule:delivery-worker"
    ],
    "note": "no Flutter driver for \"go msg.gQueue\""
-  },
-  "offline.03#a2": {
-   "group": "offline",
-   "kind": "act",
-   "label": "call: clock +120 min",
-   "status": "implemented",
-   "rows": [
-    "k-msgs",
-    "msg-bank",
-    "rule:delivery-worker"
-   ]
   },
   "offline.03#e:msg.0.attempts": {
    "group": "offline",
@@ -1730,6 +2484,17 @@
   "offline.05#a0": {
    "group": "offline",
    "kind": "act",
+   "label": "call: network k on",
+   "status": "implemented",
+   "rows": [
+    "k-msgs",
+    "msg-bank",
+    "sub:offline/online as a feature (status 0)"
+   ]
+  },
+  "offline.05#a1": {
+   "group": "offline",
+   "kind": "act",
    "label": "tap msg.kidSync",
    "status": "pending",
    "rows": [
@@ -1739,7 +2504,7 @@
    ],
    "note": "no Flutter driver for \"tap msg.kidSync\""
   },
-  "offline.05#a1": {
+  "offline.05#a2": {
    "group": "offline",
    "kind": "act",
    "label": "go msg.kMessages",
@@ -1750,17 +2515,6 @@
     "sub:offline/online as a feature (status 0)"
    ],
    "note": "no Flutter driver for \"go msg.kMessages\""
-  },
-  "offline.05#a2": {
-   "group": "offline",
-   "kind": "act",
-   "label": "call: network k on",
-   "status": "implemented",
-   "rows": [
-    "k-msgs",
-    "msg-bank",
-    "sub:offline/online as a feature (status 0)"
-   ]
   },
   "offline.05#e:msg.0.onTablet": {
    "group": "offline",
@@ -1838,6 +2592,60 @@
     "play.window"
    ]
   },
+  "play.01#h:band": {
+   "group": "play",
+   "kind": "assert",
+   "label": "band stays t812",
+   "status": "implemented",
+   "rows": [
+    "play.window"
+   ]
+  },
+  "play.01#h:child.age": {
+   "group": "play",
+   "kind": "assert",
+   "label": "child.age stays 9",
+   "status": "implemented",
+   "rows": [
+    "play.window"
+   ]
+  },
+  "play.01#h:child.ageLocked": {
+   "group": "play",
+   "kind": "assert",
+   "label": "child.ageLocked stays true",
+   "status": "implemented",
+   "rows": [
+    "play.window"
+   ]
+  },
+  "play.01#h:net.g.online": {
+   "group": "play",
+   "kind": "assert",
+   "label": "net.g.online stays true",
+   "status": "implemented",
+   "rows": [
+    "play.window"
+   ]
+  },
+  "play.01#h:net.k.online": {
+   "group": "play",
+   "kind": "assert",
+   "label": "net.k.online stays true",
+   "status": "implemented",
+   "rows": [
+    "play.window"
+   ]
+  },
+  "play.01#h:play.config": {
+   "group": "play",
+   "kind": "assert",
+   "label": "play.config stays {on: true, open: 15:30, rest: 19:00, wind: 30}",
+   "status": "implemented",
+   "rows": [
+    "play.window"
+   ]
+  },
   "play.02#a0": {
    "group": "play",
    "kind": "act",
@@ -1874,6 +2682,51 @@
     "play.window"
    ]
   },
+  "play.02#h:band": {
+   "group": "play",
+   "kind": "assert",
+   "label": "band stays t812",
+   "status": "implemented",
+   "rows": [
+    "play.window"
+   ]
+  },
+  "play.02#h:child.age": {
+   "group": "play",
+   "kind": "assert",
+   "label": "child.age stays 9",
+   "status": "implemented",
+   "rows": [
+    "play.window"
+   ]
+  },
+  "play.02#h:child.ageLocked": {
+   "group": "play",
+   "kind": "assert",
+   "label": "child.ageLocked stays true",
+   "status": "implemented",
+   "rows": [
+    "play.window"
+   ]
+  },
+  "play.02#h:net.g.online": {
+   "group": "play",
+   "kind": "assert",
+   "label": "net.g.online stays true",
+   "status": "implemented",
+   "rows": [
+    "play.window"
+   ]
+  },
+  "play.02#h:net.k.online": {
+   "group": "play",
+   "kind": "assert",
+   "label": "net.k.online stays true",
+   "status": "implemented",
+   "rows": [
+    "play.window"
+   ]
+  },
   "play.03#a0": {
    "group": "play",
    "kind": "act",
@@ -1883,10 +2736,181 @@
     "play.window"
    ]
   },
+  "play.03#h:band": {
+   "group": "play",
+   "kind": "assert",
+   "label": "band stays t812",
+   "status": "implemented",
+   "rows": [
+    "play.window"
+   ]
+  },
+  "play.03#h:child.age": {
+   "group": "play",
+   "kind": "assert",
+   "label": "child.age stays 9",
+   "status": "implemented",
+   "rows": [
+    "play.window"
+   ]
+  },
+  "play.03#h:child.ageLocked": {
+   "group": "play",
+   "kind": "assert",
+   "label": "child.ageLocked stays true",
+   "status": "implemented",
+   "rows": [
+    "play.window"
+   ]
+  },
+  "play.03#h:net.g.online": {
+   "group": "play",
+   "kind": "assert",
+   "label": "net.g.online stays true",
+   "status": "implemented",
+   "rows": [
+    "play.window"
+   ]
+  },
+  "play.03#h:net.k.online": {
+   "group": "play",
+   "kind": "assert",
+   "label": "net.k.online stays true",
+   "status": "implemented",
+   "rows": [
+    "play.window"
+   ]
+  },
+  "play.03#h:play.config": {
+   "group": "play",
+   "kind": "assert",
+   "label": "play.config stays {on: true, open: 07:30, rest: 19:30, wind: 15}",
+   "status": "implemented",
+   "rows": [
+    "play.window"
+   ]
+  },
+  "play.04#h:band": {
+   "group": "play",
+   "kind": "assert",
+   "label": "band stays t812",
+   "status": "implemented",
+   "rows": [
+    "scenario:play"
+   ]
+  },
+  "play.04#h:child.age": {
+   "group": "play",
+   "kind": "assert",
+   "label": "child.age stays 9",
+   "status": "implemented",
+   "rows": [
+    "scenario:play"
+   ]
+  },
+  "play.04#h:child.ageLocked": {
+   "group": "play",
+   "kind": "assert",
+   "label": "child.ageLocked stays true",
+   "status": "implemented",
+   "rows": [
+    "scenario:play"
+   ]
+  },
+  "play.04#h:net.g.online": {
+   "group": "play",
+   "kind": "assert",
+   "label": "net.g.online stays true",
+   "status": "implemented",
+   "rows": [
+    "scenario:play"
+   ]
+  },
+  "play.04#h:net.k.online": {
+   "group": "play",
+   "kind": "assert",
+   "label": "net.k.online stays true",
+   "status": "implemented",
+   "rows": [
+    "scenario:play"
+   ]
+  },
+  "play.04#h:play.config": {
+   "group": "play",
+   "kind": "assert",
+   "label": "play.config stays {on: true, open: 07:30, rest: 19:30, wind: 15}",
+   "status": "implemented",
+   "rows": [
+    "scenario:play"
+   ]
+  },
   "play.05#a0": {
    "group": "play",
    "kind": "act",
    "label": "call: clock +105 min",
+   "status": "implemented",
+   "rows": [
+    "scenario:play"
+   ]
+  },
+  "play.05#h:band": {
+   "group": "play",
+   "kind": "assert",
+   "label": "band stays t812",
+   "status": "implemented",
+   "rows": [
+    "scenario:play"
+   ]
+  },
+  "play.05#h:child.age": {
+   "group": "play",
+   "kind": "assert",
+   "label": "child.age stays 9",
+   "status": "implemented",
+   "rows": [
+    "scenario:play"
+   ]
+  },
+  "play.05#h:child.ageLocked": {
+   "group": "play",
+   "kind": "assert",
+   "label": "child.ageLocked stays true",
+   "status": "implemented",
+   "rows": [
+    "scenario:play"
+   ]
+  },
+  "play.05#h:net.g.online": {
+   "group": "play",
+   "kind": "assert",
+   "label": "net.g.online stays true",
+   "status": "implemented",
+   "rows": [
+    "scenario:play"
+   ]
+  },
+  "play.05#h:net.k.online": {
+   "group": "play",
+   "kind": "assert",
+   "label": "net.k.online stays true",
+   "status": "implemented",
+   "rows": [
+    "scenario:play"
+   ]
+  },
+  "play.05#h:play.config": {
+   "group": "play",
+   "kind": "assert",
+   "label": "play.config stays {on: true, open: 07:30, rest: 19:30, wind: 15}",
+   "status": "implemented",
+   "rows": [
+    "scenario:play"
+   ]
+  },
+  "play.05#h:play.state": {
+   "group": "play",
+   "kind": "assert",
+   "label": "play.state stays open",
    "status": "implemented",
    "rows": [
     "scenario:play"
@@ -1910,6 +2934,60 @@
     "play.window"
    ]
   },
+  "play.06#h:band": {
+   "group": "play",
+   "kind": "assert",
+   "label": "band stays t812",
+   "status": "implemented",
+   "rows": [
+    "play.window"
+   ]
+  },
+  "play.06#h:child.age": {
+   "group": "play",
+   "kind": "assert",
+   "label": "child.age stays 9",
+   "status": "implemented",
+   "rows": [
+    "play.window"
+   ]
+  },
+  "play.06#h:child.ageLocked": {
+   "group": "play",
+   "kind": "assert",
+   "label": "child.ageLocked stays true",
+   "status": "implemented",
+   "rows": [
+    "play.window"
+   ]
+  },
+  "play.06#h:net.g.online": {
+   "group": "play",
+   "kind": "assert",
+   "label": "net.g.online stays true",
+   "status": "implemented",
+   "rows": [
+    "play.window"
+   ]
+  },
+  "play.06#h:net.k.online": {
+   "group": "play",
+   "kind": "assert",
+   "label": "net.k.online stays true",
+   "status": "implemented",
+   "rows": [
+    "play.window"
+   ]
+  },
+  "play.06#h:play.config": {
+   "group": "play",
+   "kind": "assert",
+   "label": "play.config stays {on: true, open: 07:30, rest: 19:30, wind: 15}",
+   "status": "implemented",
+   "rows": [
+    "play.window"
+   ]
+  },
   "play.07#a0": {
    "group": "play",
    "kind": "act",
@@ -1923,6 +3001,60 @@
    "group": "play",
    "kind": "assert",
    "label": "play.state = open",
+   "status": "implemented",
+   "rows": [
+    "play.window"
+   ]
+  },
+  "play.07#h:band": {
+   "group": "play",
+   "kind": "assert",
+   "label": "band stays t812",
+   "status": "implemented",
+   "rows": [
+    "play.window"
+   ]
+  },
+  "play.07#h:child.age": {
+   "group": "play",
+   "kind": "assert",
+   "label": "child.age stays 9",
+   "status": "implemented",
+   "rows": [
+    "play.window"
+   ]
+  },
+  "play.07#h:child.ageLocked": {
+   "group": "play",
+   "kind": "assert",
+   "label": "child.ageLocked stays true",
+   "status": "implemented",
+   "rows": [
+    "play.window"
+   ]
+  },
+  "play.07#h:net.g.online": {
+   "group": "play",
+   "kind": "assert",
+   "label": "net.g.online stays true",
+   "status": "implemented",
+   "rows": [
+    "play.window"
+   ]
+  },
+  "play.07#h:net.k.online": {
+   "group": "play",
+   "kind": "assert",
+   "label": "net.k.online stays true",
+   "status": "implemented",
+   "rows": [
+    "play.window"
+   ]
+  },
+  "play.07#h:play.config": {
+   "group": "play",
+   "kind": "assert",
+   "label": "play.config stays {on: true, open: 07:30, rest: 19:30, wind: 15}",
    "status": "implemented",
    "rows": [
     "play.window"
@@ -1998,10 +3130,11 @@
    "group": "rules",
    "kind": "rule",
    "label": "expiry.fourteenDays",
-   "status": "implemented",
+   "status": "pending",
    "rows": [
     "rule:expiry"
-   ]
+   ],
+   "note": "nothing in lib/ gives her reply a lifetime; the prototype keeps it 14 days"
   },
   "rules#family.limits": {
    "group": "rules",

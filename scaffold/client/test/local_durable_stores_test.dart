@@ -50,6 +50,39 @@ void main() {
       expect(await b.clearColourDay(), isTrue);
     });
 
+    test('her answer survives a colour day that is cleared after a restart', () async {
+      clock = DateTime(2026, 11, 7, 8, 0);
+      final MemoryStoreBackend disk = MemoryStoreBackend();
+      await colour(_device(disk)).answer('sea');
+      await colour(_device(disk)).setColourDay('mint');
+      expect(await colour(_device(disk)).clearColourDay(), isTrue);
+      final LocalColourStore c = colour(_device(disk));
+      expect((await c.today()).colourId, 'sea');
+      expect((await c.today()).ask, isTrue);
+    });
+
+    test('a wipe empties an open store too: nothing cleared is shown or written back', () async {
+      final MemoryStoreBackend disk = MemoryStoreBackend();
+      final LocalServices s = _device(disk);
+      final LocalColourStore c = colour(s);
+      await c.answer('sea');
+      await c.saveArt(<String, dynamic>{'dailyQuestion': false});
+      await s.wipeAll();
+      expect((await c.today()).colourId, isNull);
+      expect((await c.art()).dailyQuestion, isTrue);
+      await c.savePlayWindow(const PlayWindow(opensMin: 480, restsMin: 1140, windDownMin: 10));
+      final Object? days = await _device(disk).area('colour').get('days');
+      expect(days, isEmpty);
+    });
+
+    test('the guardian screen tells the store her age, so pixel can be saved for a child of 8', () async {
+      final LocalColourStore c = colour(_device(MemoryStoreBackend()), age: 7);
+      final Map<String, dynamic> pixel = <String, dynamic>{'allowedStyles': <String>['paper', 'pixel'], 'artStyle': 'pixel'};
+      expect((await c.saveArt(pixel)).ok, isFalse);
+      c.useAge(8);
+      expect((await c.saveArt(pixel)).ok, isTrue);
+    });
+
     test('yesterday carries over after a restart; days older than two weeks are not kept (no tally of picks)', () async {
       final MemoryStoreBackend disk = MemoryStoreBackend();
       final LocalServices s = _device(disk);

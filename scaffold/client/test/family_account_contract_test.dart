@@ -60,6 +60,8 @@ void main() {
       ('POST', OliveApi.guardianInviteBootstrap, true),
       ('POST', OliveApi.guardianInviteClaim, false),
       ('POST', OliveApi.guardianInviteConfirm, false),
+      ('POST', OliveApi.guardianInviteRenew, false),
+      ('POST', OliveApi.pairedDeviceKeep, false),
       ('POST', OliveApi.guardianInviteDecline, false),
       ('POST', OliveApi.guardianInviteRevoke, false),
       ('POST', OliveApi.devicePairingRedeem, true),
@@ -120,7 +122,17 @@ void main() {
     test('claim with an existing account', () => check('POST', OliveApi.guardianInviteClaim,
         () => claimGuardianInvite(_base, _id, 't', client: rec)));
     test('the inviter says yes', () => check('POST', OliveApi.guardianInviteConfirm,
-        () => confirmGuardianInvite(_base, _id, 't', '4821', client: rec)));
+        () => confirmGuardianInvite(_base, _id, 't', '4821', accessHours: 24, client: rec)));
+    test('a new end for a sitter', () => check('POST', OliveApi.guardianInviteRenew,
+        () => renewSitterAccess(_base, _id, 't', '4821', accessHours: 24, client: rec)));
+    test('every time a parent can pick is one the server takes', () {
+      final String pool = File('../packages/db/src/pool.ts').readAsStringSync();
+      // The app always sends its choice; the server's own default (its maximum) is only for a caller that sends none.
+      expect(pool, contains('SITTER_ACCESS_DAYS = 14;'));
+      expect(pool, contains('SITTER_HOURS_MAX = SITTER_ACCESS_DAYS * 24;'));
+      expect(kSitterTimes.keys.every((int h) => h >= 1 && h <= 14 * 24), isTrue);
+      expect(kSitterTimes, contains(kSitterHoursDefault));
+    });
     test('the inviter turns them away', () => check('POST', OliveApi.guardianInviteDecline,
         () => declineGuardianInvite(_base, _id, 't', client: rec)));
     test('the inviter cancels', () => check('POST', OliveApi.guardianInviteRevoke,
@@ -135,7 +147,8 @@ void main() {
         OliveApi.authSignup, OliveApi.authRecover, OliveApi.children, OliveApi.meChildren, OliveApi.guardianships,
         OliveApi.childGuardianInvites,
         OliveApi.guardianInvite, OliveApi.guardianInviteAccept, OliveApi.guardianInviteBootstrap,
-        OliveApi.guardianInviteClaim, OliveApi.guardianInviteConfirm, OliveApi.guardianInviteDecline,
+        OliveApi.guardianInviteClaim, OliveApi.guardianInviteConfirm, OliveApi.guardianInviteRenew,
+        OliveApi.guardianInviteDecline,
         OliveApi.guardianInviteRevoke,
       ];
       final Set<String> reasons = <String>{};
@@ -185,7 +198,7 @@ void main() {
       }
       expect(poolInterfaceFields('OwnChild'), containsAll(<String>['id', 'displayName', 'birthDate', 'role']));
       expect(poolInterfaceFields('InviteListing'),
-          containsAll(<String>['id', 'role', 'label', 'invitedEmail', 'status', 'expiresAt', 'claimantName']));
+          containsAll(<String>['id', 'role', 'label', 'invitedEmail', 'status', 'expiresAt', 'claimantName', 'accessEndsAt', 'canRenew']));
       expect(poolInterfaceFields('GuardianInvite'),
           containsAll(<String>['id', 'role', 'label', 'invitedEmail', 'expiresAt', 'acceptedAt', 'revokedAt']));
     });

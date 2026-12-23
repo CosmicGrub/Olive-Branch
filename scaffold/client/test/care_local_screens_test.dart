@@ -14,7 +14,10 @@ import 'package:olive_client/court_export.dart' show LogEntry;
 import 'package:olive_client/emergency_card_editor_screen.dart';
 import 'package:olive_client/emergency_card_local.dart';
 import 'package:olive_client/family_structure_logic.dart' show FamilyPrincipal;
+import 'package:olive_client/contact_labels.dart' show GrownupKind;
 import 'package:olive_client/growing_care_store.dart';
+import 'package:olive_client/guardian_local_scope.dart';
+import 'package:olive_client/local_family.dart' show LocalFamily;
 
 const FamilyPrincipal mom = FamilyPrincipal(roleName: 'guardian', userId: 'mom');
 const FamilyPrincipal dad = FamilyPrincipal(roleName: 'guardian', userId: 'dad');
@@ -223,6 +226,32 @@ void main() {
       await show(t, LocalMedsScreen(service: s, principal: mom, clock: c.call));
       expect(find.text('RETIRED'), findsOneWidget);
       expect(find.text('Retired. 1 dose kept'), findsOneWidget);
+    });
+  });
+
+  group('what the hub passes on', () {
+    testWidgets('a family in another zone is not told her clock is this phone\'s', (t) async {
+      final GuardianLocalController local = GuardianLocalController(GuardianLocalServices.memory(),
+          family: const LocalFamily(guardianName: 'Sam', guardianLabel: 'Mama', guardianKind: GrownupKind.mom,
+              childName: 'Ivy', age: 6, homeZone: 'Europe/London'));
+      await show(t, GuardianLocalScope(controller: local,
+          child: CareHubScreen(service: svc(Clock(DateTime(2026, 11, 13, 9))), principal: mom, childName: 'Ivy')));
+      await tap(t, 'careRowOverlap');
+      expect(t.widget<OverlapScreen>(find.byType(OverlapScreen)).sameZone, isFalse);
+      expect(find.textContaining('different zone'), findsOneWidget);
+    });
+
+    testWidgets('two quick taps on Propose record one expense', (t) async {
+      final CareService s = svc(Clock(DateTime(2026, 11, 13, 9)));
+      await show(t, LocalExpensesScreen(service: s, principal: mom));
+      await t.enterText(find.byKey(const Key('expenseTitle')), 'Shoes');
+      await t.enterText(find.byKey(const Key('expenseAmount')), '30');
+      await t.ensureVisible(find.byKey(const Key('proposeExpense')));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('proposeExpense')));
+      await t.tap(find.byKey(const Key('proposeExpense')));
+      await t.pumpAndSettle();
+      expect((await s.read(mom)).expenses, hasLength(1));
     });
   });
 

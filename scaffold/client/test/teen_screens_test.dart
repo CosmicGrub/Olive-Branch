@@ -18,6 +18,7 @@ import 'package:olive_client/grownup_labels.dart';
 import 'package:olive_client/handover18_screens.dart';
 import 'package:olive_client/local_services.dart';
 import 'package:olive_client/local_store.dart';
+import 'package:olive_client/maturation_ladder.dart';
 import 'package:olive_client/store_cipher.dart';
 import 'package:olive_client/teen_logic.dart';
 import 'package:olive_client/teen_screens.dart';
@@ -106,6 +107,15 @@ LocalServices get services => svc ??= LocalServices(
     store: LocalStore(backend: MemoryStoreBackend(), cipher: _PlainCipher()),
     childId: 'c1', guardianId: 'g1', isLive: true, demoSeeds: false);
 TeenRepository get repo => rep ??= TeenRepository(services.area('teen'));
+class _FixedLadder implements LadderRepository {
+  _FixedLadder(this.s);
+  final LadderState s;
+  @override
+  Future<LadderState?> load() async => s;
+  @override
+  Future<void> save(LadderState state) async {}
+}
+
 void main() {
   setUp(() {
     svc = null;
@@ -230,6 +240,37 @@ void main() {
       await t.pumpWidget(app(TeenCalendarScreen(age: 14, repository: repo, clock: () => now), 1.0, 14));
       await t.pumpAndSettle();
       expect(find.byKey(const Key('teenCalendarAdd')), findsOneWidget);
+    });
+
+    testWidgets('a calendar step moved later is honoured on the calendar itself', (WidgetTester t) async {
+      final LadderRepository ladder = _FixedLadder(const LadderState(agesLater: <Grant, int>{Grant.ownCalendar: 16}));
+      await t.pumpWidget(app(TeenCalendarScreen(age: 15, repository: repo, ladder: ladder, clock: () => now), 1.0, 15));
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('teenCalendarAdd')), findsNothing);
+      expect(find.textContaining('from 16'), findsOneWidget);
+      await t.pumpWidget(app(TeenCalendarScreen(key: UniqueKey(), age: 16, repository: repo, ladder: ladder, clock: () => now), 1.0, 16));
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('teenCalendarAdd')), findsOneWidget);
+    });
+
+    testWidgets('the Today card shows what changed on the screen she comes back from', (WidgetTester t) async {
+      await t.pumpWidget(app(Scaffold(body: Column(children: <Widget>[
+        TeenToday(age: 15, now: now, repository: repo),
+        Builder(builder: (BuildContext c) => TextButton(
+            onPressed: () => Navigator.of(c).push(MaterialPageRoute<void>(builder: (_) => const Scaffold(body: Text('elsewhere')))),
+            child: const Text('go'))),
+      ])), 1.0, 15));
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('teenTodayEmpty')), findsOneWidget);
+      await t.tap(find.text('go'));
+      await t.pumpAndSettle();
+      await viaPump(t, () async {
+        await repo.addEvent(TeenEvent(id: 'e1', year: now.year, month: now.month, day: now.day, title: 'Dentist', share: EventShare.onlyMe));
+        return true;
+      });
+      t.state<NavigatorState>(find.byType(Navigator)).pop();
+      await t.pumpAndSettle();
+      expect(find.text('Dentist'), findsOneWidget);
     });
 
     testWidgets('free times wait until 15', (WidgetTester t) async {

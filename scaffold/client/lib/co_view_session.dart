@@ -116,9 +116,10 @@ class CoViewLeader extends ChangeNotifier {
   void _listen() {
     _sub?.cancel();
     _sub = _transport.incoming.listen((e) {
-      if (!acceptSeq(_inSeq, e.msg.seq)) return; // C3
-      // The leader only ever accepts a follower's own two words.
+      // The leader only ever accepts a follower's own two words. Asked before the seq is taken, so a refused message
+      // cannot push the watermark past the child's next real one.
       if (!principalMayEmit(e.sender, e.msg) || canLead(e.sender)) return;
+      if (!acceptSeq(_inSeq, e.msg.seq)) return; // C3
       final m = e.msg;
       if (m is JoinMsg && phase == CoViewPhase.waiting) {
         phase = CoViewPhase.live;
@@ -176,10 +177,13 @@ class CoViewLeader extends ChangeNotifier {
   /// leader ends it, with `by: budget`, so the child's goodbye is the right one.
   void spend(int seconds) {
     if (phase != CoViewPhase.live) return;
+    final BudgetState before = budget;
     _usedS += seconds;
     if (budget == BudgetState.exhausted) {
       _end(CoViewEnding.budget, send: true);
     } else {
+      // Her device reads the same totals but has no clock of its own on them: say where we are, so it looks again.
+      if (budget != before) _send(TickMsg(seq: _next(), pos: page.toDouble(), rate: 1, paused: false, sentAt: _now()));
       notifyListeners();
     }
   }
@@ -189,8 +193,8 @@ class CoViewLeader extends ChangeNotifier {
     final r = changeAllowance(Principal(kind: me.kind, role: me.role), _limitMin, requestedMin);
     if (r.ok) {
       _limitMin = r.limitMin;
-      // Switching it off, or lowering below what is already used, ends a live session.
-      if (phase == CoViewPhase.live && (budget == BudgetState.off || budget == BudgetState.exhausted)) {
+      // Switching it off, or lowering below what is already used, ends a live session and takes back an invitation.
+      if ((phase == CoViewPhase.live || phase == CoViewPhase.waiting) && (budget == BudgetState.off || budget == BudgetState.exhausted)) {
         _end(CoViewEnding.budget, send: true);
       } else {
         notifyListeners();
@@ -230,8 +234,16 @@ class CoViewFollower extends ChangeNotifier {
     _sub = _transport.incoming.listen(_onMessage);
   }
 
-  final CoViewTransport _transport;
-  late final StreamSubscription<InboundCoView> _sub;
+  /// The channel changed mid-session: listen on [next] with everything kept (phase, page and both seq watermarks), so
+  /// the leader's re-announcement is applied and a late message from the old channel is not.
+  void migrateTo(CoViewTransport next) {
+    unawaited(_sub.cancel());
+    _transport = next;
+    _sub = next.incoming.listen(_onMessage);
+  }
+
+  CoViewTransport _transport;
+  late StreamSubscription<InboundCoView> _sub;
   final Principal me;
   final CoViewStory story;
   final BudgetState Function() _budget;

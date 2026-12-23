@@ -80,7 +80,8 @@ function ensurePartner(){var s=sx();if(!s.family||!s.family.created||!s.family.g
 function signedOutScreen(){return L.hasScreen('ob.signedout','g')?'ob.signedout':'g-session';}
 /* ------------------------------------------------------------------ default state */
 var EMERG_FIELDS=[['allergies','Allergies'],['conditions','Conditions'],['meds','Medicines she takes'],['doctor','Doctor'],['insurance','Insurance'],['contacts','Who to call'],['notes','Notes for a stranger']];
-function mkAnchor(){var today=ymd(T(),TZ.mom),dow=new Date(ymdMs(today)).getUTCDay();return addDays(today,-((dow-exch().dow+7)%7));}
+function mkAnchor(){var today=ymd(T(),TZ.mom),dow=new Date(ymdMs(today)).getUTCDay(),back=(dow-exch().dow+7)%7;if(!back&&hm(T(),TZ.mom)<exch().time)back=7;return addDays(today,-back);}
+function hm(t,tz){var p=parts(t,tz);return ('0'+p.h).slice(-2)+':'+('0'+p.mi).slice(-2);}
 function altPattern(first){return first==='d'?'dddddddmmmmmmm':'mmmmmmmddddddd';}
 function defFam(){var w=(sx().family&&sx().family.custody&&sx().family.custody.with)==='dad'?'d':'m';return {
  people:[
@@ -284,7 +285,7 @@ L.grd={playState:function(t){return L.safe('grd.playState',function(){return pla
 L.on('time:tick',function(){L.safe('grd tick',function(){
  if(!sx().grd||sx().grd.v!==VER)return;var k=kg();if(!k.seeded)return;
  var ps=playState().state;if(k.playNow!==ps){k.playNow=ps;L.emit('grd:play',{state:ps});L.queueRender();}
- applyDueChanges();});});
+ applyDueChanges();syncCustody();flushNotes();});});
 L.on('age:band',function(p){L.safe('grd age:band',function(){var g=G(),k=kg();
  var hold=g.band.holdAt?g.band.holdAt[p.to]!==false:g.band.hold;
  if(g.band.hold&&hold&&p.from&&p.to&&p.from!==p.to){k.bandHold={on:true,from:p.from,to:p.to};histAdd({kind:'band',by:'sys',text:cname()+' reached '+bandName(p.to)+'. Her home stays at '+bandName(p.from)+' until you release it.',status:'held',timing:{mode:'hold'}});notifyMe(cname()+' reached the '+bandName(p.to)+' band. Her home is held at '+bandName(p.from)+' until you have told her.','band','sys');}
@@ -432,6 +433,11 @@ L.on('net:change',function(){L.safe('grd outbox',function(){if(sx().grd)flushOut
 /* ================================================================================ FAMILY: schedule maths, builder, history */
 function houseOn(s){var g=G(),r=g.fam.rhythm,ex=g.exceptions.filter(function(x){return x.date===s;})[0];if(ex)return ex.house;
  var d=Math.round((ymdMs(s)-ymdMs(r.anchor))/DAY),i=((d%14)+14)%14;return r.pattern.charAt(i)==='d'?'b':'a';}
+/* who she is with at t: she changes home at the exchange time, so before it she is still where she slept last night */
+function holderAt(t){if(!sx().grd||sx().grd.v!==VER)return null;var d=ymd(t,herTz());if(hm(t,herTz())<exch().time)d=addDays(d,-1);return houseOn(d)==='b'?'dad':'mom';}
+L.hooks.holder=holderAt;
+function syncCustody(){var f=sx().family;if(!f||!f.created||f.guardians.length<2)return;var to=holderAt(T()),from=f.custody.with;
+ if(!to||to===from||!f.guardians.some(function(x){return x.id===to;}))return;f.custody={with:to,since:T()};L.emit('family:changed',{what:'custody',from:from,to:to});L.queueRender();}
 function patternFor(kind,first){if(kind==='alt')return first==='d'?'dddddddmmmmmmm':'mmmmmmmddddddd';if(kind==='2255')return first==='d'?'ddmmdddddmmmmm':'mmddmmmmmddddd';return null;}
 var DN=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
 function dayHeads(r){var d0=new Date(ymdMs(r.anchor)).getUTCDay();var h='<div class="gx-dl" aria-hidden="true">';for(var i=0;i<7;i++)h+='<span>'+DN[(d0+i)%7].toUpperCase()+'</span>';return h+'</div>';}
@@ -464,6 +470,7 @@ function hstat(e){var g=G();var rel=g.hist.filter(function(x){return x.releases=
 function latestEffect(){var g=G();for(var i=g.hist.length-1;i>=0;i--){var e=g.hist[i];if(e.applied&&hstat(e)!=='undone')return e;}return null;}
 function applyEntry(e,source){var g=G(),k=kg();g.fam=clone(e.after);g.famV=(g.famV||0)+1;
  k.people=clone(g.fam.people);k.homes=clone(g.fam.homes);k.rhythm=clone(g.fam.rhythm);k.rev=(k.rev||0)+1;k.updated=k.updated||{};k.updated.people=T();k.updated.rhythm=T();
+ syncCustody();
  if(e.note)k.changeNote={text:e.note,t:T()};
  L.emit('grd:published',{key:'people'});L.emit('family:changed',{what:'structure',by:e.by,source:'guardian',entry:e.id,via:source||'release'});}
 function applyDueChanges(){var g=sx().grd;if(!g||g.v!==VER)return;var today=ymd(T(),herTz());
@@ -722,10 +729,11 @@ def('gCtlPace',function(c,v){var t=c.arg2;call(c,'PUT','/v1/parental-controls',{
 
 /* ---- data on this device, wipe, download */
 function dlJson(name,obj){try{var b=new Blob([JSON.stringify(obj,null,2)],{type:'application/json'});var a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=name;document.body.appendChild(a);a.click();setTimeout(function(){URL.revokeObjectURL(a.href);a.remove();},500);return true;}catch(e){return false;}}
+function waiting(g){var m=sx().msg;return g.outbox.length+(g.noteQueue||[]).length+((m&&m.outbox)||[]).length;}
 scr('g-data','Data on this phone',function(c,g){
- var s=sx(),msgN=0;try{msgN=((s.msg&&s.msg.items)||(s.msg&&s.msg.messages)||[]).length;}catch(e){}
+ var s=sx(),wait=waiting(g),msgN=0;try{msgN=((s.msg&&s.msg.items)||(s.msg&&s.msg.messages)||[]).length;}catch(e){}
  return K.banner('pri','This is what lives on this phone, and what lives on the server. Be clear which is which before you wipe.','shield')+
-  sec('On this phone only')+card(K.kv([['Your PIN','Stored as a hash. Never sent.'],['Unsent drafts',(g.fdraft?1:0)+g.local.drafts+' item'+(g.fdraft||g.local.drafts!==1?'s':'')],['Waiting to send',g.outbox.length?g.outbox.length+' change'+(g.outbox.length===1?'':'s')+' (lost if you wipe)':'Nothing'],['Cached messages',msgN?msgN+' (re-downloaded after sign-in)':'A short cache'],['Session',s.dev.g.sessionOk?'Signed in':'Signed out'],['Times wiped',String(g.local.wiped)]],{ruled:true}))+
+  sec('On this phone only')+card(K.kv([['Your PIN','Stored as a hash. Never sent.'],['Unsent drafts',(g.fdraft?1:0)+g.local.drafts+' item'+(g.fdraft||g.local.drafts!==1?'s':'')],['Waiting to send',wait?wait+' change'+(wait===1?'':'s')+' (lost if you wipe)':'Nothing'],['Cached messages',msgN?msgN+' (re-downloaded after sign-in)':'A short cache'],['Session',s.dev.g.sessionOk?'Signed in':'Signed out'],['Times wiped',String(g.local.wiped)]],{ruled:true}))+
   sec('On the server (not affected by a wipe)')+card(K.kv([['Family record','Both guardians, '+cname()],['Shared log','Handover notes, family history'],['Emergency card','Version '+g.srv.emerg.v],['Medications','Names, doses and the dose log']],{ruled:true}))+
   card('<h4>Download</h4><p class="gx-sub">A copy of what you can see, as a file. It leaves out '+E(cname())+'’s private journal and worry box, which you never had.</p>'+btn('Download a copy','gDownload',null,{kind:'tonal',full:true,ic:'download'}))+
   card('<h4>Wipe this phone</h4><p class="gx-sub">Clears drafts and anything waiting to send, and signs this phone out. Nothing on the server is deleted. You can sign in again with your PIN.</p>'+btn('Wipe this phone','gWipe',null,{kind:'danger',full:true,ic:'trash'}))+
@@ -733,8 +741,8 @@ scr('g-data','Data on this phone',function(c,g){
 def('gDownload',function(c){var g=G();var ok0=dlJson('olive-branch-my-copy.json',{exportedAt:new Date(T()).toISOString(),by:myName(),family:g.fam,history:g.hist,emergencyCard:g.srv.emerg.data,medications:g.srv.meds.map(function(m){return {name:m.name,dose:m.dose,kind:m.kind};}),handoverNotes:g.srv.notes,note:'Simulation data. Contains nothing from the private journal or worry box.'});toast(c,ok0?'Copy saved as a file.':'Your browser blocked the download.');});
 def('gWipe',function(c){gate(c,'Wipe this phone','gWipeDo');});
 GATED.gWipeDo=function(c){openM('wipe',{});};
-MODALS.wipe=function(c,g,m){return K.modal({ic:'trash',tone:'bad',title:'Wipe this phone?',body:'Unsent drafts and anything waiting to send ('+g.outbox.length+') are lost. You will be signed out. Nothing on the server is deleted.',actions:btn('Keep things as they are','gClose',null,{kind:'ghost'})+btn('Wipe this phone','gWipeGo',null,{kind:'danger'}),stack:true}).replace('<div class="scrim">','<div class="scrim" data-act="gClose">');};
-def('gWipeGo',function(c){U(function(s,g){g.ui.modal=null;g.outbox=[];g.fdraft=null;g.f={};g.local.drafts=0;g.local.wiped++;});
+MODALS.wipe=function(c,g,m){return K.modal({ic:'trash',tone:'bad',title:'Wipe this phone?',body:'Unsent drafts and anything waiting to send ('+waiting(g)+') are lost. You will be signed out. Nothing on the server is deleted.',actions:btn('Keep things as they are','gClose',null,{kind:'ghost'})+btn('Wipe this phone','gWipeGo',null,{kind:'danger'}),stack:true}).replace('<div class="scrim">','<div class="scrim" data-act="gClose">');};
+def('gWipeGo',function(c){U(function(s,g){g.ui.modal=null;g.outbox=[];g.noteQueue=[];g.fdraft=null;g.f={};if(s.msg){s.msg.outbox=[];s.msg.draft=null;s.msg.rec=null;}g.local.drafts=0;g.local.wiped++;});
  call(c,'POST','/v1/auth/session/sign-out',{},function(){});L.reroot('g',signedOutScreen());toast(c,'Wiped. Sign in again with your PIN.');});
 
 /* ---- account deletion with the 6 to 12 month recovery window */
@@ -1065,7 +1073,16 @@ def('gNoteSend',function(c){var g=G(),text=g.f.note;U(function(s,gg){gg.ui.modal
   if(res.status===0||res.code==='offline'){U(function(s,gg){gg.noteQueue=(gg.noteQueue||[]).concat([{text:text,t:T()}]);delete gg.f.note;});toast(c,'Banked. It is added in order when you are back online.');return;}
   toast(c,res.code==='validation_failed'||res.code==='too_long'?(res.message||'Check the note'):friendly(res));});});
 def('gNoteFix',function(c,seq){U(function(s,g){g.f.note='Correction to note #'+seq+': ';});toast(c,'A correction is a new note. Finish it above.');});
-L.on('net:change',function(){L.safe('grd noteQueue',function(){var g=sx().grd;if(!g||!g.noteQueue||!g.noteQueue.length)return;var q=g.noteQueue.slice();g.noteQueue=[];q.forEach(function(x){srvNote(gid(),x.text);});L.queueRender();});});
+/* queued notes go through the same route as any other, one at a time, and each stays queued until it is accepted */
+var flushing=false,flushAfter=0;
+function flushNotes(){var g=sx().grd;if(flushing||!g||!g.noteQueue||!g.noteQueue.length||!L.online('g')||!sx().dev.g.sessionOk||Date.now()<flushAfter)return;
+ flushing=true;var x=g.noteQueue[0];
+ call({dev:'g'},'POST','/v1/handover-notes',{text:x.text},function(good,res){flushing=false;
+  if(!good&&res.status!==422){flushAfter=Date.now()+15000;return;}
+  U(function(s,gg){gg.noteQueue=(gg.noteQueue||[]).filter(function(y){return y!==x;});});
+  if(!good)toast({dev:'g'},'A banked note could not be added: '+friendly(res));
+  L.queueRender();flushNotes();});}
+L.on('net:change',function(p){if(p&&p.dev==='g')L.safe('grd noteQueue',function(){flushAfter=0;flushNotes();});});
 
 /* ================================================================================ CARE: schedule viewer/editor, swaps, overlap */
 function upcoming(n){var out=[],t=ymd(T(),herTz());for(var i=0;i<n;i++){var d=addDays(t,i);out.push({date:d,house:houseOn(d),prev:houseOn(addDays(d,-1))});}return out;}
@@ -1091,7 +1108,7 @@ function srvSwapRespond(by,id,b){var g=G(),sw=g.srv.swaps.filter(function(x){ret
  if(sw.by===by)return fail(403,'cannot_respond_own','You can\u2019t answer your own request');
  sw.answeredBy=by;sw.answerNote=String(b.note||'').slice(0,200);sw.state=b.accept?'accepted':'declined';sw.answeredAt=T();
  if(b.accept){var flip=function(d){return houseOn(d)==='a'?'b':'a';};g.exceptions.push({date:sw.date,house:flip(sw.date),why:'Swap agreed with '+gName(sw.by===gid()?pid():sw.by),swap:sw.id});if(sw.ret)g.exceptions.push({date:sw.ret,house:flip(sw.ret),why:'Returned swap',swap:sw.id});
-  var k=kg();k.rev=(k.rev||0)+1;k.exceptions=clone(g.exceptions);L.emit('grd:published',{key:'exceptions'});}
+  var k=kg();k.rev=(k.rev||0)+1;k.exceptions=clone(g.exceptions);syncCustody();L.emit('grd:published',{key:'exceptions'});}
  var txt=gName(by)+(b.accept?' accepted':' declined')+' the swap for '+fYmd(sw.date)+'.';if(by===gid())notifyPartner(txt,'swap');else notifyMe(txt,'swap',by);return ok({state:sw.state});}
 L.route('POST','/v1/swaps',function(req){return srvSwap(gid(),req.body);},{principals:['guardian']});
 L.route('POST','/v1/swaps/:id/respond',function(req){return srvSwapRespond(gid(),req.params.id,req.body||{});},{principals:['guardian']});
@@ -1292,6 +1309,14 @@ function swapsIn(){var g=G();return g.srv.swaps.filter(function(x){return x.stat
 function expIn(){var g=G();return g.srv.exp.filter(function(x){return x.state==='proposed'&&x.by!==gid();}).length;}
 
 function T2(o){o.dev='g';return L.tile(o);}
+/* Show & tell: only the pictures she chose to show THIS grown-up */
+function shown(){var s=sx().kid&&sx().kid.shared;return ((s&&s.showTell)||[]).filter(function(x){return x.to.indexOf(gid())>=0;});}
+function seenBy(x){return (x.seenBy||[]).indexOf(gid())>=0;}
+scr('g-showtell','Show & tell',function(){var l=shown().slice().reverse();
+ return l.length?l.map(function(x){return card((x.data?'<img src="'+E(x.data)+'" alt="'+E(x.name)+'" style="width:100%;border-radius:14px;display:block">':'<div style="border-radius:14px;overflow:hidden">'+K.scene(String(x.ref).split(':')[1],300,180)+'</div>')+'<b>'+E(x.name)+'</b><p class="gx-sub">'+E(cname())+' showed you this, '+fD(x.t,herTz())+' at '+fT(x.t,herTz())+' her time.</p>'+(seenBy(x)?'':btn('I have seen it','gShownSeen',x.id,{kind:'tonal',full:true,ic:'check'})));}).join(''):card(K.empty('camera','Nothing yet','Pictures she chooses to show you appear here.'));});
+def('gShownSeen',function(c,id){U(function(s){shown().forEach(function(x){if(x.id===id&&!seenBy(x)){x.seenBy=(x.seenBy||[]).concat([gid()]);x.seenAt=x.seenAt||T();}});});});
+L.on('kid:showtell',function(p){L.safe('grd showtell',function(){if(p&&p.to&&p.to.indexOf(gid())>=0)notifyMe(cname()+' showed you a picture.','camera','sys');L.queueRender();});});
+T2({area:'home',tier:'featured',id:'grd.showtell',title:'Show & tell',sub:function(){var n=shown().filter(function(x){return !seenBy(x);}).length;return n?n+' new from '+cname():'What she chose to show you';},icon:'camera',screen:'g-showtell',order:33,badge:function(){var n=shown().filter(function(x){return !seenBy(x);}).length;return n?n:null;}});
 /* Home: the four things a guardian reaches for most */
 T2({area:'home',tier:'featured',id:'grd.card',title:'Emergency card',sub:function(){return 'Version '+G().srv.emerg.v;},icon:'shield',screen:'g-emergency',order:30});
 T2({area:'home',tier:'featured',id:'grd.meds',title:'Medications',sub:function(){var n=medsDue();return n?n+' due now':'Dose log';},icon:'pill',screen:'g-meds',order:31,badge:function(){var n=medsDue();return n?n:null;}});

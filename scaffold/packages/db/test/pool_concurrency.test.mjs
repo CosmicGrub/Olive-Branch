@@ -142,6 +142,7 @@ const GUARDIAN_GETS = [
     ['PUT', `${C}/emergency-card`, dadTok, { allergies: ['peanuts'] }],
     ['POST', `${C}/exchange/arrival`, dadTok, {}],
     ['PUT', `${C}/game-favorites`, tok(null, 'child', CHILD), {}],
+    ['POST', `${C}/messages`, dadTok, { storageKey: `children/${CHILD}/messages/00000000-0000-4000-8000-0000000000c9`, durationMs: 1000 }],
     ['GET', `${C}/letters`, childTok],
     ['GET', `${C}/game-favorites`, childTok],
     ['GET', `${C}/now`, childTok],

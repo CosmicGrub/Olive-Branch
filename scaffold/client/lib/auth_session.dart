@@ -195,6 +195,9 @@ class AuthSession {
         )
         .timeout(const Duration(seconds: 10));
     final body = _decodeBody(res);
+    // The session ended while this was in flight: the answer belongs to an identity that was cleared, and by now
+    // the store may hold a newer one.
+    if (_ended) throw DeviceRevokedException();
     if (res.statusCode == 200) {
       final t = body['sessionToken'] as String;
       _token = t;

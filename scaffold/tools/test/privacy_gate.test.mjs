@@ -87,6 +87,8 @@ const URLCRED = j('postgres://', 'admin', ':', 'Zq8vK2mP9xLw', '@', 'db.internal
   check(g, 'PEM private key block', has(PEM, 'secret'), true);
   check(g, 'JWT', has(JWT, 'secret'), true);
   check(g, 'quoted high-entropy api key assignment', has(ASSIGN, 'secret'), true);
+  check(g, 'a real key after a placeholder on the same line',
+    has(j('{"password":"${DB_', 'PASSWORD}","apiKey":"', 'k3j9X7q2LmV8nB4tR6zP1wY5', '"}'), 'secret'), true);
   check(g, 'credentials inside a URL', has(URLCRED, 'secret'), true);
   check(g, 'private Claude artifact link', has(ARTIFACT, 'private-link'), true);
   check(g, 'private Google doc link', has(GDOC, 'private-link'), true);
@@ -221,6 +223,18 @@ const URLCRED = j('postgres://', 'admin', ':', 'Zq8vK2mP9xLw', '@', 'db.internal
   const bin = scanDiff(['diff --git a/k.jks b/k.jks', 'new file mode 100644', 'Binary files /dev/null and b/k.jks differ'].join('\n'), { identities: [] });
   check(g, 'a binary keystore added is caught by name even without text lines',
     bin.findings.map((f) => f.rule).join(','), 'sensitive-file');
+  const named = (...l) => scanDiff(l.join('\n'), { identities: [] }).findings.map((f) => `${f.file}:${f.rule}`).join(',');
+  check(g, 'an empty added file is caught by name (its only path is in the diff header)',
+    named('diff --git a/.env b/.env', 'new file mode 100644', 'index 0000000..e69de29', 'diff --git a/x.txt b/x.txt', 'new file mode 100644'), '.env:sensitive-file');
+  check(g, 'a raw binary patch (a piped diff) is caught by name',
+    named('diff --git a/my b/k.jks b/my b/k.jks', 'new file mode 100644', 'GIT binary patch', 'literal 3', 'Kabcd', '', 'literal 0', 'HcmV?d00001', ''), 'my b/k.jks:sensitive-file');
+  check(g, 'a pure rename to a sensitive name is caught',
+    named('diff --git a/x.txt b/.env', 'similarity index 100%', 'rename from x.txt', 'rename to .env'), '.env:sensitive-file');
+  check(g, 'deleting an empty sensitive file is not a hit',
+    named('diff --git a/.env b/.env', 'deleted file mode 100644', 'index e69de29..0000000'), '');
+  check(g, 'an added line that looks like a diff header is content, and what follows it is still scanned',
+    named('diff --git a/a.txt b/a.txt', '--- a/a.txt', '+++ b/a.txt', '@@ -1 +1,2 @@', '--- old text', '+++ /dev/null', `+${MAIL}`,
+      'diff --git a/b.txt b/b.txt', '--- /dev/null', '+++ b/b.txt', '@@ -0,0 +1 @@', `+${MAIL}`), 'a.txt:email,b.txt:email');
   const names = (...lines) => [...new Set(parseAddedLines(lines.join('\n')).paths)].join('|');
   check(g, 'an empty new file is named', names('diff --git a/a b/.env b/a b/.env', 'new file mode 100644', 'index 0000000..e69de29'), 'a b/.env');
   check(g, 'a quoted header is named', names('diff --git "a/q\\"x.jks" "b/q\\"x.jks"', 'new file mode 100644'), 'q"x.jks');
@@ -360,6 +374,30 @@ const URLCRED = j('postgres://', 'admin', ':', 'Zq8vK2mP9xLw', '@', 'db.internal
     check(g, 'PLANTED google-services.json staged -> exit 1', r.status, 1);
     check(g, 'and it is reported as a sensitive file', /\[sensitive-file\]/.test(r.stderr), true);
     git('reset', '-q', 'app/google-services.json'); rmSync(join(repo, 'app'), { recursive: true });
+
+    // A real binary: git emits "GIT binary patch" with no +++ and no "Binary files" line.
+    for (const name of ['release.jks', 'my b/ key.p12']) {
+      mkdirSync(join(repo, 'my b'), { recursive: true });
+      writeFileSync(join(repo, name), Buffer.from([0xfe, 0xed, 0, 1, 2, 3, 0, 255]));
+      git('add', name);
+      r = run([]);
+      check(g, `PLANTED binary ${name} staged -> exit 1`, `${r.status}/${/\[sensitive-file\]/.test(r.stderr)}`, '1/true');
+      git('reset', '-q', name); rmSync(join(repo, name));
+    }
+    writeFileSync(join(repo, 'pic.png'), Buffer.from([0x89, 0x50, 0, 1, 2, 3, 0, 255]));
+    git('add', 'pic.png');
+    check(g, 'an ordinary staged binary -> exit 0', run([]).status, 0);
+    writeFileSync(join(repo, 'z.p12'), Buffer.from([0x30, 0, 1, 2, 3, 0, 255]));
+    git('add', 'z.p12');
+    check(g, 'a keystore AFTER another binary in the same diff -> exit 1', run([]).status, 1);
+    git('reset', '-q', 'pic.png', 'z.p12'); rmSync(join(repo, 'pic.png')); rmSync(join(repo, 'z.p12'));
+
+    // An empty file: git prints the header and nothing else.
+    writeFileSync(join(repo, '.env'), '');
+    git('add', '-f', '.env');
+    r = run([]);
+    check(g, 'PLANTED empty .env staged -> exit 1', `${r.status}/${/\[sensitive-file\]/.test(r.stderr)}`, '1/true');
+    git('reset', '-q', '.env'); rmSync(join(repo, '.env'));
 
     writeFileSync(join(repo, 'id.txt'), `by ${WHO}\n`);
     git('add', 'id.txt');

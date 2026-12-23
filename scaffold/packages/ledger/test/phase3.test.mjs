@@ -150,6 +150,9 @@ const chainOf=(n)=>{let c=[];for(let i=0;i<n;i++)
   check('O export','attestation reports verification', att.chainVerified, 'true');
   check('O export','head hash matches the last entry', att.headHash, c[4].hash);
   check('O export','independent re-verification passes', verifyExport(c,att).ok, 'true');
+  const {createHash}=await import('node:crypto');
+  const old={...att,bundleHash:createHash('sha256').update(JSON.stringify(c)).digest('hex')};
+  check('O export','an export certified before the canonical form still verifies', verifyExport(c,old).ok, 'true');
   // A judge must be able to detect tampering from the FILE alone.
   const tampered=c.map((e,i)=>i===2?{...e,body:'changed'}:e);
   check('O export','re-verification from the file alone catches tampering',
@@ -387,7 +390,7 @@ const chainOf=(n)=>{let c=[];for(let i=0;i<n;i++)
     return {v:2,childId:CH,generatedAt:'2026-02-01T00:00:00.000Z',requestedBy:U1,
       roster:[{id:U1,name:'Dad',role:'guardian'},{id:U2,name:'Mom',role:'guardian'}],
       chain:ch,attestation:att,faultReport:{chainVerified:v.ok,faults:v.ok?[]:v.faults},
-      callLog:[],custodyOrders:[],expenses:[],expenseEvents:[],exchangeArrivals:[],exchangeRunningLate:[],doses:[],careNotes:[]};};
+      callLog:[],custodyOrders:[],expenses:[],expenseEvents:[],exchangeArrivals:[],exchangeRunningLate:[],doses:[]};};
   const good=mk(chain); const goodHash=bundleHashOf(good);
   check('S bundle','a consistent bundle verifies against its own hash', verifyCertifiedBundle(good,goodHash).ok, true);
   check('S bundle','and reports the chain intact', verifyCertifiedBundle(good,goodHash).chainIntact, true);
@@ -396,6 +399,8 @@ const chainOf=(n)=>{let c=[];for(let i=0;i<n;i++)
     verifyCertifiedBundle({...good,expenses:[{amount_cents:1}]},goodHash).ok, false);
   check('S bundle','a missing roster entry for a chain author is refused',
     verifyCertifiedBundle({...good,roster:good.roster.slice(0,1)}).ok, false);
+  const wrong={...good,childId:U2};
+  check('S bundle','a bundle labelled with another child is refused, even with its own hash', verifyCertifiedBundle(wrong,bundleHashOf(wrong)).ok, false);
   check('S bundle','duplicate roster ids are refused', verifyCertifiedBundle({...good,roster:[...good.roster,good.roster[0]]}).ok, false);
   check('S bundle','a malformed roster id is refused', verifyCertifiedBundle({...good,roster:[{id:'not-a-uuid',name:'x',role:'y'},...good.roster]}).ok, false);
   const tam=chain.map((e,i)=>i===0?{...e,body:'edited'}:e);

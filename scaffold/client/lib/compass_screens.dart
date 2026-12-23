@@ -214,10 +214,11 @@ class _QuestionState extends State<CompassQuestionScreen> with _Say<CompassQuest
             ),
           ],
           const SizedBox(height: 16),
-          FilledButton(key: const Key('compassSave'), onPressed: _save, child: const Text('Save')),
+          FilledButton(key: const Key('compassSave'), onPressed: _loaded ? _save : null, child: const Text('Save')),
           TextButton(
               key: const Key('compassNotSure'),
-              onPressed: () async {
+              // Until the saved answers are read, saving would put an empty set over both questions.
+              onPressed: !_loaded ? null : () async {
                 // "Not sure" is a complete answer: nothing is ticked, nothing is saved for this step.
                 final CompassAnswers cleared = _who
                     ? CompassAnswers(needs: _a.needs, needsWords: _a.needsWords)

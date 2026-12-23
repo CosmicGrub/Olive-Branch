@@ -144,6 +144,23 @@ void main() {
     expect(free.handoffs, 0);
   });
 
+  test('a call that never opens gives the pin back to the kiosk', () async {
+    platform.joinOk = false;
+    final refused = _FakeKiosk('pinned');
+    await expectLater(JitsiCallProvider(sdk: JitsiMeet(), kiosk: refused, release: true).join(_grant, _opts),
+        throwsA(isA<CallUnavailableException>()));
+    expect(refused.log, ['handoff', 'stop', 'start']);
+    platform.joinThrows = true;
+    final threw = _FakeKiosk('pinned');
+    await expectLater(JitsiCallProvider(sdk: JitsiMeet(), kiosk: threw, release: true).join(_grant, _opts),
+        throwsA(isA<CallUnavailableException>()));
+    expect(threw.log, ['handoff', 'stop', 'start']);
+    final free = _FakeKiosk('none');
+    await expectLater(JitsiCallProvider(sdk: JitsiMeet(), kiosk: free, release: true).join(_grant, _opts),
+        throwsA(isA<CallUnavailableException>()));
+    expect(free.log, isEmpty, reason: 'a device that was not pinned is not pinned by a failed call');
+  });
+
   test('events: joined connects; terminated is NOT an end; readyToClose ends', () async {
     final p = make();
     await p.join(_grant, _opts);

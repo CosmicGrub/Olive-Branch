@@ -2,6 +2,7 @@
 // reduce rule, the requests a parent sees, yes / not this time / ask me later / yes to something smaller, and the
 // hostile cases (a phone that cannot ask, a double answer, a flood of requests, a forged device, a wrong clock).
 // UNVERIFIED until CI runs it. Spec: docs/planning/VILLAGE-WELCOME-DESIGN.md sections 3, 5, 7.3 and 7.9.
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -185,6 +186,58 @@ void main() {
       final WelcomeService es = w.svc(eve);
       expect((await es.overview()).forMe, isEmpty);
       await expectRefused(es.answer(e.hashHex, WelcomeAnswer.yes), 'not-asked');
+    });
+  });
+
+  group('only the answers the ledger counts', () {
+    Future<P> newPhoneFor(World w, P owner, int n) async {
+      final P phone = await P.make(n, person: owner.person);
+      final LedgerEntry add = await w.fam.add(owner, EntryType.deviceAdd, <String, Object?>{
+        'kind': 'guardian', 'gid': owner.gid, 'childId': null, 'name': 'New phone', 'dev': phone.recValue, 'legacy': false, 'orig': null,
+      }, at: w.now + 10);
+      await w.fam.vote(phone, add, 'yes', at: w.now + 20);
+      return phone;
+    }
+
+    test('a phone connected after the request is told to use the other one, and cannot take the request off the list', () async {
+      final World w = await World.make();
+      final LedgerEntry e = await w.svc(w.mom).propose(w.draft(trusted()));
+      final P later = await newPhoneFor(w, w.dad!, 12);
+      w.now += 3 * day;
+      final WelcomeOverview o = await w.svc(later).overview();
+      expect(o.forMe, isEmpty);
+      expect(o.others.single.otherPhone, isTrue);
+      await expectRefused(w.svc(later).answer(e.hashHex, WelcomeAnswer.yes), 'other-phone');
+      // Even a yes signed there by other software does not make the request look answered.
+      await w.fam.vote(later, e, 'yes', at: w.now);
+      expect((await w.svc(w.mom).overview()).jo.electors.last.answer, 'waiting');
+      expect((await w.svc(w.dad!).overview()).forMe.single.hashHex, e.hashHex);
+      await w.svc(w.dad!).answer(e.hashHex, WelcomeAnswer.yes);
+      await w.candidateAccepts(e);
+      expect((await w.svc(w.mom).overview()).jo.status, 'welcomed');
+    });
+
+    test('a no that the ledger ignores starts no wait; one that counted does', () async {
+      final P stranger = await P.make(9);
+      for (final String kind in <String>['stranger', 'late', 'bad signature', 'counted']) {
+        final World w = await World.make();
+        final LedgerEntry e = await w.svc(w.mom).propose(w.draft(trusted()));
+        final int exp = (e.body['proposal']! as Map<String, Object?>)['exp']! as int;
+        if (kind == 'stranger') await w.fam.vote(stranger, e, 'no', at: w.now);
+        if (kind == 'late') await w.fam.vote(w.dad!, e, 'no', at: exp + 1);
+        if (kind == 'counted') await w.fam.vote(w.dad!, e, 'no', at: w.now);
+        if (kind == 'bad signature') {
+          final LedgerVote real = await LedgerVote.sign(w.dad!.key, target: e.hash, answer: 'no', atMs: w.now);
+          w.fam.votes.add(LedgerVote.fromJson(<String, Object?>{...real.toJson(), 's': base64.encode(Uint8List(64))})!);
+        }
+        if (kind != 'counted') await w.svc(w.mom).cancel((await w.svc(w.mom).overview()).jo);
+        w.now += kind == 'late' ? exp - w.now + hour : hour;
+        if (kind == 'counted') {
+          await expectRefused(w.svc(w.mom).propose(w.draft(trusted())), 'wait-a-week');
+        } else {
+          await w.svc(w.mom).propose(w.draft(trusted()));
+        }
+      }
     });
   });
 
@@ -372,6 +425,13 @@ void main() {
       await w.candidateAccepts(small);
       final LedgerMember jo = (await w.state()).members.singleWhere((LedgerMember m) => m.name == 'Jo');
       expect(jo.profile!.preset, Preset.viewOnly, reason: 'they are in at the smaller level only');
+      // The big request keeps its own answer: a no, not "welcomed".
+      final WelcomeOverview after = await w.svc(w.mom).overview();
+      final Map<String, String> status = <String, String>{
+        for (final WelcomeRequest r in <WelcomeRequest>[...after.sent, ...after.others]) r.hashHex: r.status,
+      };
+      expect(status[e.hashHex], 'declined');
+      expect(after.history.where((String l) => l.startsWith('Jo was welcomed by')), hasLength(1));
     });
 
     test('the same or a wider choice is refused; so is answering something not asked of you', () async {

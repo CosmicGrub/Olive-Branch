@@ -8,7 +8,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:olive_client/age_lock_screens.dart';
 import 'package:olive_client/connect_child_screen.dart';
-import 'package:olive_client/contact_labels.dart';
+import 'package:olive_client/contact_labels.dart';
+
 import 'package:olive_client/family_structure_screens.dart' show AgeBandsScreen;
 import 'package:olive_client/guardian_boot.dart';
 import 'package:olive_client/guardian_home.dart';
@@ -77,6 +78,19 @@ void main() {
   }
 
   group('offline guardian launch reaches the home without a server', () {
+    testWidgets('the home and everything under More are about the same child', (t) async {
+      await t.binding.setSurfaceSize(const Size(800, 3000));
+      addTearDown(() => t.binding.setSurfaceSize(null));
+      await t.pumpWidget(OliveLocalGuardian(controller: controller));
+      await t.pumpAndSettle();
+      final String? homeChild = t.widget<GuardianHome>(find.byType(GuardianHome)).childId;
+      expect(homeChild, isNull, reason: "the tiles ask this phone's own storage");
+      await t.ensureVisible(find.text('More'));
+      await t.tap(find.text('More'));
+      await t.pumpAndSettle();
+      expect(t.widget<GuardianMoreScreen>(find.byType(GuardianMoreScreen)).childId, LocalServices.current.childId);
+    });
+
     testWidgets('OliveLocalGuardian shows the local family\'s home: her name, this phone\'s clock, no server error',
         (t) async {
       await t.binding.setSurfaceSize(const Size(800, 2000));
@@ -91,6 +105,17 @@ void main() {
       expect(find.text("Couldn't reach the server"), findsNothing);
       expect(find.byKey(const Key('localHomeBand')), findsOneWidget);
       expect(find.text('On this device only.'), findsOneWidget, reason: 'nothing to connect to in this controller');
+    });
+
+    testWidgets('a paired phone that could not reach the server offers to try again', (t) async {
+      int tries = 0;
+      final GuardianLocalController ctl =
+          GuardianLocalController(services, family: family(), onRetry: () => tries++);
+      await t.pumpWidget(MaterialApp(
+          home: GuardianLocalScope(controller: ctl, child: LocalGuardianHome(family: family()))));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('localHomeRetry')));
+      expect(tries, 1);
     });
 
     testWidgets('the band says how to connect when this build can', (t) async {
@@ -385,7 +410,8 @@ void main() {
       await services.pin.setPin('1234');
       await t.binding.setSurfaceSize(const Size(500, 5200));
       addTearDown(() => t.binding.setSurfaceSize(null));
-      await openWipe(t, ctl: controller);
+      int cleared = 0;
+      await openWipe(t, ctl: GuardianLocalController(services, family: family(), onCleared: () => cleared++));
       expect(find.byKey(const Key('clearDataUnavailable')), findsNothing);
 
       Future<void> tryPin(String pin) async {
@@ -406,6 +432,7 @@ void main() {
       await t.tap(find.byKey(const Key('clearDataConfirm')));
       await t.pumpAndSettle();
       expect(find.byKey(const Key('clearDataDone')), findsOneWidget);
+      expect(cleared, 1, reason: 'the shell starts again: its storage key went with the data');
       expect(await ls.area('lists').get('wants'), isNull);
     });
   });

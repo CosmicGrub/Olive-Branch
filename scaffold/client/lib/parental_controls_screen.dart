@@ -153,6 +153,14 @@ const Map<String, String> _hubGameTitles = {
   'scavengerHunt': 'Scavenger hunt',
 };
 
+/// Display titles for the games she plays on her own, as games_hub.dart names them. The word game shares its name with
+/// the one for two, so the row says which it is.
+const Map<String, String> _soloGameTitles = {
+  'memoryPairs': 'Memory pairs',
+  'warSolo': 'War against the game',
+  'wordGame': 'Guess the word, on her own',
+};
+
 /// Label mapping for the Jokes sub-group split — a straightforward
 /// presentation label per `joke_logic.dart`'s own `JokeCategory` enum
 /// value, in the order the design spec itself lists them.
@@ -201,6 +209,10 @@ List<_ControlItem> _buildCatalogue() => [
             defaultMinAge: g.minAge, subGroup: 'Games'),
       for (final entry in game_catalogue.hubGameMinAge.entries)
         _ControlItem('game:${entry.key}', _hubGameTitles[entry.key] ?? entry.key, 'Games',
+            defaultMinAge: entry.value, subGroup: 'More games'),
+      // The games she plays on her own (game_logic.dart's `soloGameMinAge`), under the keys games_hub.dart reads.
+      for (final entry in game_catalogue.soloGameMinAge.entries)
+        _ControlItem('game:${entry.key}', _soloGameTitles[entry.key] ?? entry.key, 'Games',
             defaultMinAge: entry.value, subGroup: 'More games'),
       // No existing minAge (games_hub.dart's own "On her own" section) —
       // visibility-only, same reasoning as the two activities below.

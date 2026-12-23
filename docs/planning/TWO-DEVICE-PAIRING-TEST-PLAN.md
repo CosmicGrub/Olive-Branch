@@ -269,7 +269,7 @@ Needs a second adult device and a second child device (a second family on the sa
 
 Steps: both adults open windows; both children list both adult names; each child picks its own adult and types the same PIN.
 
-Expected: each child pairs only with its chosen adult. Then repeat with each child picking the **other** family's adult name and the shared PIN: expected failure (the family id, adult key and name are bound into the exchange), gentle card, nothing paired, adult screens show no new request.
+Expected: each child pairs only with its chosen adult. Then repeat with one child picking the **other** family's adult name and the shared PIN: expected (from the code) the PIN matches, because the child is talking to that adult's real window, so THAT adult gets an approval request naming a device they do not know. The safeguard here is the grown-up: they tap No, the child gets a gentle card and nothing is paired. The child's own family's adult sees no request. (What the protocol does refuse is a message for one window sent to another device; the scripted test covers that.)
 
 Child-safety: each child sees only grown-up names in its list. Record whether a neighbour's adult name is visible to your child (it is, by design of the name list); this is a privacy finding to carry to the owner together with D1.
 
@@ -281,7 +281,7 @@ Cases (each from a fresh window):
 - c) Turn Wi-Fi off on the Tab after the adult tapped Yes but before the Tab received the credential.
 - d) Move the Tab out of range for 30 seconds and back during the poll.
 
-Expected: a) gentle card on the Tab after the transport times out (each request times out at 6 seconds), nothing paired. b) The Fold5 approval screen waits; if the Tab cannot poll, the window expires or the Tab gives up (it polls every 2 seconds for up to 10 minutes); no half-paired state. c) After the adult tapped Yes the credential is sealed and kept until the next poll; the window is closed only after it is handed over once. Record carefully whether turning Wi-Fi back on lets the Tab collect the credential or ends with "tryAgain" and a closed window with the Fold5 showing the tablet as connected. This is the most likely place for an inconsistent state (adult believes paired, child does not); report exactly what happened. d) Short loss: pairing continues if polling resumes in time.
+Expected: a) gentle card on the Tab after the transport times out (each request times out at 6 seconds), nothing paired. b) The Tab's next poll fails and it ends at once with the gentle card; it does not wait or resume when Wi-Fi returns (the 10 minute budget only covers polls that are answered). The Fold5 approval screen stays until it is answered or the window expires. Record what the Fold5 shows if Yes is tapped then. c) After the adult tapped Yes the credential is sealed and kept until the next poll; the window is closed only after it is handed over once. Record carefully whether turning Wi-Fi back on lets the Tab collect the credential or ends with "tryAgain" and a closed window with the Fold5 showing the tablet as connected. This is the most likely place for an inconsistent state (adult believes paired, child does not); report exactly what happened. d) The same as b): one lost poll (6 second timeout) ends the attempt with the gentle card; start again from a new window. Only a gap that no request falls into goes unnoticed.
 
 After each, check both: the Fold5's "Connected child devices" list and the Tab's state must agree. Any disagreement is a FINDING.
 
@@ -307,10 +307,10 @@ Source: `connected_devices_screen.dart` and `adult_gate.dart` ("Disconnect this 
 
 Steps:
 1. After P1, Fold5: More, "Connected child devices", Forget the tablet; read the dialog text and confirm.
-2. Tab: observe what changes. Then on the Tab use the grown-up route's "Disconnect this tablet" (with the adult), if exposed in this build.
-3. Re-pair as in P1.
+2. Tab: observe what changes. Then on the Tab use the grown-up route's "Disconnect this tablet" and scan its picture with the Fold5.
+3. Re-pair as in P1, then use "Disconnect this tablet" with the Fold5 while the tablet is still on its list.
 
-Expected (from the code): Forget removes the tablet from the phone's list and the phone will no longer answer that tablet's "use my phone" picture; the dialog states that the tablet **keeps** its connection until it is disconnected from the tablet itself or its data is cleared. So after step 1 the Tab is still paired. After step 2 the Tab is back at the gate/connect state.
+Expected (from the code): Forget removes the tablet from the phone's list and the phone will no longer unlock that tablet: it answers any picture from it with a signed "disconnected" notice (`unlock_challenge.dart`, `UnlockVerdict.revoked`), and the tablet drops its connection when it reads that; the dialog states that the tablet **keeps** its connection until it is disconnected from the tablet itself or its data is cleared. So after step 1 the Tab is still paired, and after steps 2 and 3 it is back at the gate/connect state (by the notice in step 2, by the ordinary grant in step 3).
 Record: whether the Tab's behaviour changes after step 1 (expected: no), and whether this matches what a grown-up would assume "Forget" means. Report a mismatch of expectation as a FINDING (the owner's brainstorm calls for "Stop this connection" to be effective at once; the current code does not do that on the child side).
 Child-safety: the child never sees the Forget or Disconnect controls without the grown-up gate.
 
@@ -398,7 +398,7 @@ Run: ______  Date: ______  Tester: ______  App version and commit: ______  Fold5
 | N1a | Wi-Fi off, Tab, before SAS | Gentle card | | | | | | | | | | | |
 | N1b | Wi-Fi off, Fold5, before Yes | No half state | | | | | | | | | | | |
 | N1c | Wi-Fi off after Yes | Report consistency of the two lists | | | | | | | | | | | |
-| N1d | Short loss during poll | Continues | | | | | | | | | | | |
+| N1d | Short loss during poll | Gentle card, start again | | | | | | | | | | | |
 | N2 | Wi-Fi off after pairing | Child home works | | | | | | | | | | | |
 | K1 | Key change | New entry; old entry listed | | | | | | | | | | | |
 | S1 | Forget/stop | Forget leaves tablet connected (documented); disconnect on tablet works | | | | | | | | | | | |

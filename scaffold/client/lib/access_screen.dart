@@ -25,7 +25,10 @@ import 'access_settings.dart';
 import 'ui/olive_ui.dart';
 
 class AccessScreen extends StatefulWidget {
-  const AccessScreen({super.key, required this.childName, this.controller, this.childAge});
+  const AccessScreen({super.key, required this.childName, this.controller, this.childAge, this.onBack});
+
+  /// Shown as the app bar's back button when this screen is drawn in place rather than pushed (Guardian mode).
+  final VoidCallback? onBack;
   final String childName;
 
   /// Null means the app's shared controller.
@@ -61,7 +64,9 @@ class _AccessScreenState extends State<AccessScreen> {
   Widget build(BuildContext context) {
     final String name = widget.childName;
     return Scaffold(
-      appBar: AppBar(title: const Text('Accessibility for her device')),
+      appBar: AppBar(
+        leading: widget.onBack == null ? null : BackButton(key: const Key('accessBack'), onPressed: widget.onBack),
+        title: const Text('Accessibility for her device')),
       body: SafeArea(
         child: ListenableBuilder(
           listenable: _c,
@@ -69,6 +74,12 @@ class _AccessScreenState extends State<AccessScreen> {
             final AccessSettings s = _c.value;
             final int? age = _c.ageYears ?? widget.childAge;
             final bool readOn = s.readAloudFor(age);
+            // What her screens will draw at: the phone's own size with the choice on top. Under a host that already
+            // applies this same choice (her own device) the inherited scaler is that already.
+            final TextScaler inherited = MediaQuery.textScalerOf(context);
+            final TextScaler previewScaler = identical(AccessScope.controllerOf(context), _c)
+                ? inherited
+                : AddedTextScaler(inherited, s.textSize.scale);
             return SingleChildScrollView(
               padding: const EdgeInsets.all(16),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: <Widget>[
@@ -86,7 +97,7 @@ class _AccessScreenState extends State<AccessScreen> {
                     Text('Preview', style: Theme.of(context).textTheme.labelMedium),
                     const SizedBox(height: 6),
                     Text('$name’s story is ready at bedtime.',
-                        textScaler: TextScaler.linear(s.textSize.scale),
+                        textScaler: previewScaler,
                         style: s.roomierReading
                             ? roomierStyle(Theme.of(context).textTheme.titleMedium)
                             : Theme.of(context).textTheme.titleMedium),

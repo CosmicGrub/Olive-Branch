@@ -46,6 +46,55 @@ void main() {
   });
 
   group('medicines', () {
+    test('today\'s dose can be logged half an hour early after yesterday\'s was given, and only once', () async {
+      final Clock c = Clock(DateTime(2026, 11, 13, 8, 5));
+      final CareService s = svc(c);
+      final String id = (await s.addMedication(mom, sched('Vitamin D', <String>['08:00']))).value!;
+      expect((await s.logDose(mom, id)).ok, isTrue);
+      c.t = DateTime(2026, 11, 14, 7, 29);
+      expect((await s.logDose(mom, id)).reason, 'already_given', reason: 'before the early window it is still yesterday\'s');
+      c.t = DateTime(2026, 11, 14, 7, 40);
+      final CareMedication m = (await s.read(mom)).meds.single;
+      expect(medState(m, c.t).due, isFalse, reason: 'allowed early is not overdue');
+      expect(medState(m, c.t).next, DateTime(2026, 11, 14, 8));
+      expect((await s.logDose(mom, id)).ok, isTrue);
+      final MedState st = medState((await s.read(mom)).meds.single, c.t);
+      expect(st.given, isTrue);
+      expect(st.next, DateTime(2026, 11, 15, 8));
+      c.t = DateTime(2026, 11, 14, 8, 10);
+      expect((await s.logDose(mom, id)).reason, 'already_given');
+    });
+
+    test('a late dose just given holds the next one back until its own time, as if the first slot were still open', () async {
+      final Clock c = Clock(DateTime(2026, 11, 13, 11, 29));
+      final CareService s = svc(c);
+      final String id = (await s.addMedication(mom, sched('Amoxicillin', <String>['08:00', '12:00']))).value!;
+      final CareResult<DateTime> late = await s.logDose(mom, id, byName: 'Mom');
+      expect(late.ok, isTrue);
+      c.t = DateTime(2026, 11, 13, 11, 31);
+      final MedState st = medState((await s.read(mom)).meds.single, c.t);
+      expect(st.given, isTrue, reason: 'the screen must not say it can be given');
+      expect(st.next, DateTime(2026, 11, 13, 12));
+      final CareResult<DateTime> r = await s.logDose(dad, id, byName: 'Dad');
+      expect(r.reason, 'already_given');
+      expect(r.detail!['byName'], 'Mom');
+      expect((r.detail!['at'] as DateTime).toLocal(), late.value!.toLocal());
+      expect((await s.read(mom)).meds.single.doses, hasLength(1));
+      c.t = DateTime(2026, 11, 13, 12);
+      expect((await s.logDose(dad, id)).ok, isTrue, reason: 'at its own time the slot is open, as it always was');
+    });
+
+    test('half the time between the slots is enough to log the next one early', () async {
+      for (final (int minute, bool ok) in <(int, bool)>[(39, true), (41, false)]) {
+        final Clock c = Clock(DateTime(2026, 11, 13, 9, minute));
+        final CareService s = svc(c);
+        final String id = (await s.addMedication(mom, sched('Amoxicillin', <String>['08:00', '12:00']))).value!;
+        expect((await s.logDose(mom, id)).ok, isTrue);
+        c.t = DateTime(2026, 11, 13, 11, 40);
+        expect((await s.logDose(mom, id)).ok, ok, reason: 'first dose at 9:$minute');
+      }
+    });
+
     test('add, edit and retire; the dose log survives; a retired medicine takes no dose', () async {
       final Clock c = Clock(DateTime(2026, 11, 13, 9, 5));
       final CareService s = svc(c);
@@ -126,6 +175,18 @@ void main() {
         CareDose(at: DateTime(2026, 11, 13, 7, 40).toUtc(), byId: 'mom', byName: 'Mom'),
       ]);
       expect(medState(early, DateTime(2026, 11, 13, 8, 5)).given, isTrue);
+    });
+
+    test('medState: a missed slot stays due inside the next one\'s early half hour, and one late dose settles both', () {
+      const CareMedication missed = CareMedication(id: 'a', name: 'A', slots: <String>['08:00', '12:00']);
+      final MedState st = medState(missed, DateTime(2026, 11, 13, 11, 40));
+      expect(st.slot, DateTime(2026, 11, 13, 8));
+      expect(st.due, isTrue);
+      final CareMedication late = CareMedication(id: 'a', name: 'A', slots: missed.slots, doses: <CareDose>[
+        CareDose(at: DateTime(2026, 11, 13, 11, 40).toUtc(), byId: 'mom', byName: 'Mom'),
+      ]);
+      expect(medState(late, DateTime(2026, 11, 13, 11, 45)).given, isTrue);
+      expect(medState(late, DateTime(2026, 11, 13, 12, 5)).given, isTrue, reason: 'never two doses minutes apart');
     });
 
     test('round trip through JSON keeps the dose log and the remembered names', () async {

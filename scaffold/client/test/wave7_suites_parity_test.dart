@@ -77,6 +77,17 @@ void main() {
       expect(opened, herSuites.map((HerSuite s) => s.key).toList());
     });
 
+    testWidgets('a switch changed on a suite\'s own page is shown on the way back', (WidgetTester t) async {
+      await big(t);
+      final RhythmVoiceService rv = freshService();
+      await show(t, HerSuitesScreen(
+          childName: 'Ivy', service: _compass(rv), principal: guardian, open: (_) => rv.setVoiceSuite(guardian, true)));
+      await t.ensureVisible(find.byKey(const Key('suiteOpen_voice')));
+      await t.tap(find.byKey(const Key('suiteOpen_voice')));
+      await t.pumpAndSettle();
+      expect(find.descendant(of: find.byKey(const Key('suiteChip_voice')), matching: find.text('On her shelf')), findsOneWidget);
+    });
+
     testWidgets('a child principal is refused and sees only the quiet note', (WidgetTester t) async {
       await big(t);
       await show(t, HerSuitesScreen(
@@ -207,6 +218,7 @@ void main() {
     test('cleaned, capped, round-tripped, and never read by the suggestions', () {
       expect(cleanCompassWords('  two   spaces\nand a\u0001 break  '), 'two spaces and a break');
       expect(cleanCompassWords('x' * 400).length, maxCompassWords);
+      expect(cleanCompassWords('\u{1F33F}' * 200), '\u{1F33F}' * 200, reason: 'counted as the field counts');
       const CompassAnswers a = CompassAnswers(who: <String>{'siblings'}, whoWords: 'Nana lives next door', needsWords: 'a night-light');
       final CompassAnswers back = CompassAnswers.fromJson(jsonDecode(jsonEncode(a.toJson())));
       expect(back, a);

@@ -289,6 +289,57 @@ void main() {
       expect(svc.isUnlocked, isFalse, reason: 'leaving the part closes it');
     });
 
+    testWidgets('an open part closes by itself when the PIN window ends, and the PIN opens it again', (t) async {
+      await svc.unlock(mom, _pinOk, '2580');
+      await svc.addEntry(mom, CareProfilePart.health, 'Asthma since 2024');
+      await _showPushed(t, () => part(CareProfilePart.health));
+      expect(find.text('Asthma since 2024'), findsOneWidget);
+      clock.t = clock.t.add(cpUnlockWindow);
+      await t.pump(cpUnlockWindow);
+      await t.pump();
+      expect(find.text('Asthma since 2024'), findsNothing);
+      expect(find.byKey(const Key('partClosed')), findsOneWidget);
+      await t.tap(find.byKey(const Key('partReopen')));
+      await t.pumpAndSettle();
+      await t.enterText(find.byKey(const Key('profilePinField')), '2580');
+      await t.tap(find.byKey(const Key('profilePinOk')));
+      await t.pumpAndSettle();
+      expect(find.text('Asthma since 2024'), findsOneWidget);
+    });
+
+    testWidgets('a box open over a locked part goes with it; typing in it keeps the window open', (t) async {
+      await svc.unlock(mom, _pinOk, '2580');
+      await svc.addEntry(mom, CareProfilePart.health, 'Asthma since 2024');
+      await _showPushed(t, () => part(CareProfilePart.health));
+      await t.tap(find.text('Change'));
+      await t.pumpAndSettle();
+      const Duration most = Duration(minutes: 4);
+      clock.t = clock.t.add(most);
+      await t.enterText(find.byKey(const Key('entryText')), 'Asthma since 2024, better now');
+      clock.t = clock.t.add(most);
+      await t.pump(most + most);
+      await t.pump();
+      expect(find.byKey(const Key('entryText')), findsOneWidget, reason: 'still writing');
+      clock.t = clock.t.add(cpUnlockWindow);
+      await t.pump(cpUnlockWindow);
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('entryText')), findsNothing);
+      expect(find.textContaining('Asthma'), findsNothing);
+      expect(find.byKey(const Key('partClosed')), findsOneWidget);
+    });
+
+    testWidgets('a phone that slept past the PIN window shows nothing locked when it wakes', (t) async {
+      await svc.unlock(mom, _pinOk, '2580');
+      await svc.addEntry(mom, CareProfilePart.health, 'Asthma since 2024');
+      await _showPushed(t, () => part(CareProfilePart.health));
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      clock.t = clock.t.add(cpUnlockWindow); // the clock moved on, no timer ran
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await t.pump();
+      expect(find.text('Asthma since 2024'), findsNothing);
+      expect(find.byKey(const Key('partClosed')), findsOneWidget);
+    });
+
     testWidgets('cancelling leaves the part closed and the screen goes back', (t) async {
       await _showPushed(t, () => part(CareProfilePart.moods));
       expect(find.byKey(const Key('profilePinField')), findsOneWidget);
@@ -355,6 +406,46 @@ void main() {
       await _show(t, CareProfileViewAsScreen(service: svc, plans: plans, principal: mom, personId: id, childName: 'Mia', meds: meds, clock: clock.call));
       expect(find.byKey(const Key('viewAsEmpty')), findsOneWidget);
       expect(find.text('Peanut allergy'), findsNothing);
+    });
+
+    testWidgets('a view left open empties itself when the time box ends, and after a sleep past it', (t) async {
+      await svc.addEntry(mom, CareProfilePart.safe, 'Peanut allergy');
+      final String id = (await svc.addPerson(mom, 'Sitter', CpPersonKind.visit)).value!;
+      Widget viewAs() => CareProfileViewAsScreen(key: UniqueKey(), service: svc, plans: plans, principal: mom, personId: id, childName: 'Mia', meds: meds, clock: clock.call);
+      final DateTime start = clock.t;
+      await _show(t, viewAs());
+      expect(find.text('Peanut allergy'), findsOneWidget);
+      // Midnight comes first and changes nothing here; six in the morning ends the visit.
+      for (final DateTime at in <DateTime>[DateTime(2026, 11, 15), DateTime(2026, 11, 15, 6)]) {
+        final Duration step = at.difference(clock.t);
+        clock.t = at;
+        await t.pump(step);
+        await t.pump();
+        expect(find.text('Peanut allergy'), at.hour == 0 ? findsOneWidget : findsNothing);
+      }
+      expect(find.byKey(const Key('viewAsEmpty')), findsOneWidget);
+
+      clock.t = start;
+      await _show(t, viewAs());
+      expect(find.text('Peanut allergy'), findsOneWidget);
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      clock.t = DateTime(2026, 11, 15, 7);
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await t.pump();
+      expect(find.text('Peanut allergy'), findsNothing);
+    });
+
+    testWidgets("today's heads-up leaves an open view at midnight", (t) async {
+      await svc.setHeads(mom, 'Slept badly', byName: 'Sam');
+      final String id = (await svc.addPerson(mom, 'Nan', CpPersonKind.carer)).value!;
+      await svc.setGrant(mom, id, CareProfilePart.heads);
+      await _show(t, CareProfileViewAsScreen(service: svc, plans: plans, principal: mom, personId: id, childName: 'Mia', meds: meds, clock: clock.call));
+      expect(find.byKey(const Key('viewAsHeads')), findsOneWidget);
+      final Duration step = DateTime(2026, 11, 15).difference(clock.t);
+      clock.t = DateTime(2026, 11, 15);
+      await t.pump(step);
+      await t.pump();
+      expect(find.byKey(const Key('viewAsHeads')), findsNothing);
     });
 
     testWidgets('a view-only person\'s switches for everyday, heads-up and medicines are disabled', (t) async {
@@ -480,6 +571,21 @@ void main() {
       await t.tap(find.byKey(const Key('optHelps')));
       await t.pumpAndSettle();
       expect(t.widget<FilterChip>(find.byKey(const Key('optHealth'))).selected, isFalse);
+      expect(sheetText(t), isNot(contains('Asthma since')));
+      expect(find.byKey(const Key('sheetRelocked')), findsOneWidget);
+    });
+
+    testWidgets('the sheet drops the locked text by itself when the PIN window ends', (t) async {
+      await svc.unlock(mom, _pinOk, '2580');
+      await svc.addEntry(mom, CareProfilePart.health, 'Asthma since 2024');
+      await _show(t, sheet());
+      await t.ensureVisible(find.byKey(const Key('optHealth')));
+      await t.tap(find.byKey(const Key('optHealth')));
+      await t.pumpAndSettle();
+      expect(sheetText(t), contains('Asthma since 2024'));
+      clock.t = clock.t.add(cpUnlockWindow);
+      await t.pump(cpUnlockWindow);
+      await t.pumpAndSettle();
       expect(sheetText(t), isNot(contains('Asthma since')));
       expect(find.byKey(const Key('sheetRelocked')), findsOneWidget);
     });

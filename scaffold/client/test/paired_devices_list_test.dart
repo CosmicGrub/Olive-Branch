@@ -55,6 +55,44 @@ void main() {
     return http.Response('{}', 404);
   });
 
+  testWidgets('a tablet another parent connected: the notice is explained, shown to both, and only the one who '
+      'connected it can keep it', (tester) async {
+    final String ends = DateTime.now().add(const Duration(hours: 72)).toUtc().toIso8601String();
+    Map<String, dynamic> tablet({required bool mine, String? until}) =>
+        {...device(id: 'd1', role: 'child', label: 'Kitchen tablet'), 'connectedByMe': mine, 'disconnectsAt': until};
+    final paths = <String>[];
+    Map<String, dynamic> now = tablet(mine: false);
+    final client = MockClient((req) async {
+      paths.add('${req.method} ${req.url.path}');
+      if (req.url.path == '/v1/auth/dev-login') return http.Response(jsonEncode({'token': 'dev-token'}), 200);
+      if (req.url.path.endsWith('/revoke')) now = tablet(mine: false, until: ends);
+      if (req.url.path.endsWith('/revoke/cancel')) now = tablet(mine: true);
+      return http.Response(jsonEncode({'ok': true, 'devices': [now]}), 200);
+    });
+    await pump(tester, client: client);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('revokeDeviceButton_d1')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('72 hours and they can say no'), findsOneWidget);
+    await tester.tap(find.widgetWithText(FilledButton, 'Revoke'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('unless the parent who connected it says no'), findsOneWidget);
+    expect(find.text('Revoked'), findsNothing, reason: 'it is still connected');
+    expect(find.byKey(const Key('keepDeviceButton_d1')), findsNothing);
+
+    // The same moment on the other parent's phone.
+    now = tablet(mine: true, until: ends);
+    await tester.pumpWidget(const SizedBox());
+    await pump(tester, client: client);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Another parent asked to disconnect this'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('keepDeviceButton_d1')));
+    await tester.pumpAndSettle();
+    expect(paths, contains('POST /v1/children/child-1/paired-devices/d1/revoke/cancel'));
+    expect(find.textContaining('asked to disconnect'), findsNothing);
+    expect(find.byKey(const Key('revokeDeviceButton_d1')), findsOneWidget);
+  });
+
   testWidgets('renders every real device the server returns', (tester) async {
     await pump(tester, client: stubClient([
       device(id: 'd1', role: 'child', label: 'Kitchen tablet'),

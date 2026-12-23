@@ -208,13 +208,21 @@ class PlayEnvelopeSession {
   List<PlayEnvelope> unacked = <PlayEnvelope>[];
   bool overflowed = false;
 
+  /// The authority has heard its guest in this session. Until then a guest's hello sets the baseline to count from.
+  bool heardPeer = false;
+
+  /// Everything up to here the peer has seen, or will never be sent.
+  int get _helloN => unacked.isEmpty ? sendN : unacked.first.n - 1;
+
   /// Build the next outgoing envelope and keep it if it must be kept.
   ///
   /// A control message (`hello`, `req_state`) carries the highest `n` used so far WITHOUT using a new one, so asking for
-  /// the state in the middle of a game never makes the next move look like it skipped one.
+  /// the state in the middle of a game never makes the next move look like it skipped one. A `hello` is where a peer that
+  /// has not heard us starts counting, so while messages are waiting to be resent it carries the `n` just before the
+  /// oldest of them: otherwise a move lost before our first hello got through would look like a duplicate when resent.
   PlayEnvelope stamp(PlayKind t, String g, {Map<String, dynamic>? p, String? d}) {
     if (t != PlayKind.hello && t != PlayKind.reqState) sendN += 1;
-    final PlayEnvelope env = PlayEnvelope(sid: sid, n: sendN, ack: lastPeerN, t: t, g: g, p: p, d: d);
+    final PlayEnvelope env = PlayEnvelope(sid: sid, n: t == PlayKind.hello ? _helloN : sendN, ack: lastPeerN, t: t, g: g, p: p, d: d);
     if (t.retained) {
       unacked.add(env);
       while (unacked.length > maxUnacked) {
@@ -247,7 +255,9 @@ class PlayEnvelopeSession {
         if (senderSeat != authoritySeat) return const PlayVerdict.no('wrong_sender');
         if (!sameSession) {
           // A new authority session (first contact, or the dealer was restarted from its save): adopt it and count from
-          // where it says it is. What we sent to the old session is not carried over: the state is the truth.
+          // where it says it is. What we sent to the old session is not carried over: the state is the truth. Those
+          // numbers are given back, so our next message follows the count our hello gave the dealer.
+          sendN = _helloN;
           sid = env.sid;
           lastPeerN = env.n;
           peerAck = 0;
@@ -258,12 +268,11 @@ class PlayEnvelopeSession {
         }
         return const PlayVerdict.control();
       }
-      // The authority hears a guest. A guest with no memory of this session starts counting again.
-      if (!sameSession) {
-        lastPeerN = env.n;
-      } else {
-        _takeAck(env.ack);
-      }
+      // The authority hears a guest. A guest with no memory of this session starts counting again. The first hello we
+      // hear is never a resume, even with our id on it: a guest that adopted a restarted dealer keeps its own counter.
+      if (!sameSession || !heardPeer) lastPeerN = env.n;
+      if (sameSession) _takeAck(env.ack);
+      heardPeer = true;
       return const PlayVerdict.control();
     }
 
@@ -279,6 +288,7 @@ class PlayEnvelopeSession {
 
     if (env.n == lastPeerN + 1) {
       lastPeerN = env.n;
+      heardPeer = true;
       return const PlayVerdict.applied();
     }
     if (env.n <= lastPeerN) return PlayVerdict.no(env.n == lastPeerN ? 'duplicate' : 'stale');

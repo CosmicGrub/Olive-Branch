@@ -368,6 +368,7 @@ class AppUpdater extends ChangeNotifier {
         await _staging.sweep();
         return;
       }
+      _docBytes = v.document; // a download sweeps the folder and writes this copy again
       _verdict = d;
       // Cheap look only (the start of the app never waits on hashing a big file): the finished name only ever exists
       // after a full check, and install() checks the whole file again before anything is handed to Android.
@@ -473,6 +474,7 @@ class AppUpdater extends ChangeNotifier {
         await _checkManifests(before);
       }
     } finally {
+      await _dropStaleOffer();
       _busy = false;
     }
   }
@@ -623,7 +625,12 @@ class AppUpdater extends ChangeNotifier {
           _playBelowMinimum = _verdict!.belowMinimum;
         }
       }
-      _set(info.available ? UpdatePhase.available : UpdatePhase.upToDate);
+      // Already fetched before a restart: Play reports no further event for it, only this.
+      _set(info.downloaded
+          ? UpdatePhase.ready
+          : info.available
+              ? UpdatePhase.available
+              : UpdatePhase.upToDate);
     } catch (_) {
       await _save(_state.copyWith(lastAttemptMs: now, lastResult: 'offline'));
       _set(UpdatePhase.idle, failure: UpdateRefusalCode.offline);
@@ -710,6 +717,7 @@ class AppUpdater extends ChangeNotifier {
     } on UpdateRefusal catch (r) {
       await _onDownloadRefusal(r, enforceWifi);
     } finally {
+      await _dropStaleOffer();
       _busy = false;
     }
   }
@@ -804,6 +812,7 @@ class AppUpdater extends ChangeNotifier {
         _set(UpdatePhase.needsPermission, failure: UpdateRefusalCode.needsPermission);
         return;
       }
+      if (_offerStale) return; // the channel was changed meanwhile
       // 4. Pre-update safety: pending writes flushed, a note kept for the other side of the restart.
       int? areas;
       try {
@@ -839,6 +848,7 @@ class AppUpdater extends ChangeNotifier {
           _set(UpdatePhase.failed, failure: UpdateRefusalCode.apkMismatch);
       }
     } finally {
+      await _dropStaleOffer();
       _busy = false;
     }
   }
@@ -863,9 +873,11 @@ class AppUpdater extends ChangeNotifier {
       case InstallOutcome.declined:
         unawaited(_save(_state.copyWith(pending: null)));
         _set(UpdatePhase.ready, failure: UpdateRefusalCode.installNotFinished);
+        unawaited(_dropStaleOffer());
       default:
         unawaited(_save(_state.copyWith(pending: null)));
         _set(UpdatePhase.failed, failure: UpdateRefusalCode.installRefused);
+        unawaited(_dropStaleOffer());
     }
   }
 
@@ -955,8 +967,31 @@ class AppUpdater extends ChangeNotifier {
 
   Future<void> setChannel(String? c) async {
     final String? v = (c == null || c.isEmpty || c == _config.channel) ? null : c;
+    final String before = channel;
     await _save(_state.copyWith(channel: v));
+    if (channel != before && _flavor == UpdateFlavor.direct && enabled) {
+      _offerStale = true;
+      _cancel?.cancel();
+      if (!_busy) await _dropStaleOffer();
+    }
     notifyListeners();
+  }
+
+  /// The channel changed since the update on offer was found: it was judged for the other channel, so it is neither
+  /// downloaded nor installed any more. A check, download or install that is running drops it when it ends.
+  bool _offerStale = false;
+
+  Future<void> _dropStaleOffer() async {
+    if (!_offerStale || _phase == UpdatePhase.installing) return;
+    _offerStale = false;
+    _verdict = null;
+    _offer = null;
+    _between = const <GithubRelease>[];
+    _docBytes = null;
+    _progress = null;
+    await _save(_state.copyWith(queuedVersionCode: null));
+    await _staging?.sweep();
+    _set(UpdatePhase.idle);
   }
 
   Future<void> dismissWhatsNew() async {
@@ -1000,6 +1035,7 @@ class AppUpdater extends ChangeNotifier {
         lastSeenVersionName: d.manifest.versionName,
       ));
       _verdict = d;
+      _docBytes = v.document;
       _set(UpdatePhase.ready);
       return null;
     } on UpdateRefusal catch (r) {

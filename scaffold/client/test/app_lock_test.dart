@@ -167,6 +167,20 @@ void main() {
       expect(find.textContaining('Ivy'), findsNothing);
     });
 
+    testWidgets('a new controller for the same guard is started, never a blank cover', (tester) async {
+      final AppLockController first = await _controller(tester, withPin: false);
+      await tester.pumpWidget(_host(first));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('inside')), findsOneWidget);
+      // PIN set-up finished: the shell boots again with a fresh controller, which now has a PIN to lock with.
+      final AppLockController second = await _controller(tester);
+      await tester.pumpWidget(_host(second));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('appLockScreen')), findsOneWidget);
+      await _type(tester, '4829');
+      expect(find.byKey(const Key('inside')), findsOneWidget);
+    });
+
     testWidgets('no PIN set means no lock (never a lock that cannot open)', (tester) async {
       final AppLockController c = await _controller(tester, withPin: false);
       await tester.pumpWidget(_host(c));

@@ -65,11 +65,13 @@ class SyncSummary {
   static SyncSummary? fromValue(Object? v) {
     if (v is! List || v.length > kSyncMaxStreams) return null;
     final Map<String, Map<String, int>> out = <String, Map<String, int>>{};
+    int count = 0;
     for (final Object? s in v) {
       if (s is! List || s.length != 2 || s[0] is! Uint8List || (s[0] as Uint8List).length != 16 || s[1] is! List) return null;
       final Map<String, int> authors = <String, int>{};
       final List<Object?> al = s[1] as List<Object?>;
-      if (al.length > 16) return null;
+      count += al.length;
+      if (count > kSyncMaxEvents) return null; // every writer named has at least one event
       for (final Object? a in al) {
         if (a is! List || a.length != 2 || a[0] is! Uint8List || (a[0] as Uint8List).length != 32 || a[1] is! int) return null;
         authors[hexOf(a[0] as Uint8List)] = a[1] as int;
@@ -86,8 +88,11 @@ class SyncSummary {
   static SyncSummary? fromJson(Object? j) {
     if (j is! Map || j.length > kSyncMaxStreams) return null;
     final Map<String, Map<String, int>> out = <String, Map<String, int>>{};
+    int count = 0;
     for (final MapEntry<dynamic, dynamic> s in j.entries) {
-      if (s.key is! String || s.value is! Map || (s.value as Map).length > 16) return null;
+      if (s.key is! String || s.value is! Map) return null;
+      count += (s.value as Map).length;
+      if (count > kSyncMaxEvents) return null;
       final Map<String, int> a = <String, int>{};
       for (final MapEntry<dynamic, dynamic> e in (s.value as Map).entries) {
         if (e.key is! String || e.value is! int || (e.value as int) < 0) return null;
@@ -399,8 +404,10 @@ class SyncEngine {
   }
 
   // ------------------------------------------------------------------------------------------------ writing ---
-  /// Writes one event as THIS phone, following the stream's current ends. Refused (never thrown) when this phone is
-  /// not a listed grown-up's, has no guardian key, the closed table does not list the kind, or the box is full.
+  /// Writes one event as THIS phone, following ALL of the stream's current ends. One event can name at most
+  /// [kSyncMaxPrev] ends; when there are more, the same payload is written again on top until a single end is left, and
+  /// either all of it is kept or none. Refused (never thrown) when this phone is not a listed grown-up's, has no guardian
+  /// key, the closed table does not list the kind, or the box is full.
   Future<SyncAppend> append({
     required String kind,
     required Uint8List streamId,
@@ -415,32 +422,36 @@ class SyncEngine {
         final _Data next = _d.clone();
         final _Stream s = next.streams.putIfAbsent(sid, _Stream.new);
         if (next.streams.length > kSyncMaxStreams) return const SyncAppend.no('full');
-        if (next.count >= kSyncMaxEvents) return const SyncAppend.no('full');
-        // Never write on top of events that are still waiting for what they follow.
-        final List<SyncEvent> ends = _headsOf(s);
-        int seq = 1;
-        for (final SyncEvent e in s.events.values) {
-          if (e.authorHex == selfHex && e.seq >= seq) seq = e.seq + 1;
-        }
-        final int wall = nowMs();
-        int ms = next.hlcMs, c = next.hlcC + 1;
-        if (wall > next.hlcMs) {
-          ms = wall;
-          c = 0;
-        }
-        final List<Uint8List> links = <Uint8List>[for (final SyncEvent e in ends.take(kSyncMaxPrev)) e.id]
-          ..sort(_cmpBytes);
-        final SyncEvent ev;
-        try {
-          ev = await SyncEvent.create(
-            device: device, ring: ring, epoch: ring.gkEpochs.last, fid: fid, streamId: streamId, seq: seq, hlcMs: ms,
-            hlcC: c, prev: links, kind: kind, payload: payload, kinds: kinds,
-          );
-        } on ArgumentError {
-          return const SyncAppend.no('too_large');
-        }
-        final String? why = _insert(next, ev, SyncIngest());
-        if (why != null) return SyncAppend.no(why);
+        SyncEvent ev;
+        bool tooMany;
+        do {
+          if (next.count >= kSyncMaxEvents) return const SyncAppend.no('full');
+          // Never write on top of events that are still waiting for what they follow.
+          final List<SyncEvent> ends = _headsOf(s);
+          tooMany = ends.length > kSyncMaxPrev;
+          int seq = 1;
+          for (final SyncEvent e in s.events.values) {
+            if (e.authorHex == selfHex && e.seq >= seq) seq = e.seq + 1;
+          }
+          final int wall = nowMs();
+          int ms = next.hlcMs, c = next.hlcC + 1;
+          if (wall > next.hlcMs) {
+            ms = wall;
+            c = 0;
+          }
+          final List<Uint8List> links = <Uint8List>[for (final SyncEvent e in ends.take(kSyncMaxPrev)) e.id]
+            ..sort(_cmpBytes);
+          try {
+            ev = await SyncEvent.create(
+              device: device, ring: ring, epoch: ring.gkEpochs.last, fid: fid, streamId: streamId, seq: seq, hlcMs: ms,
+              hlcC: c, prev: links, kind: kind, payload: payload, kinds: kinds,
+            );
+          } on ArgumentError {
+            return const SyncAppend.no('too_large');
+          }
+          final String? why = _insert(next, ev, SyncIngest());
+          if (why != null) return SyncAppend.no(why);
+        } while (tooMany && s.applied.contains(ev.idHex));
         final String? saved = await _commit(next);
         return saved == null ? SyncAppend.ok(ev) : SyncAppend.no(saved);
       });

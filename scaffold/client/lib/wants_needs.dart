@@ -102,7 +102,19 @@ class _WantsNeedsScreenState extends State<WantsNeedsScreen> {
       // An unreadable file was quarantined by the store; start from the
       // starting state rather than failing a child's list screen.
     }
+    _hydrated = true;
+    if (!mounted) return;
+    for (final VoidCallback edit in _early) {
+      edit();
+    }
+    _early.clear();
   }
+
+  /// Something added before her saved lists were read waits for them: saving it
+  /// alone would replace everything she had.
+  bool _hydrated = false;
+  final List<VoidCallback> _early = <VoidCallback>[];
+  void _whenRead(VoidCallback edit) => _hydrated ? edit() : _early.add(edit);
 
   /// Fire-and-forget: her tap never waits on the disk. A failed write leaves
   /// the list on screen for this visit and says so gently.
@@ -122,15 +134,21 @@ class _WantsNeedsScreenState extends State<WantsNeedsScreen> {
   void _addWant() {
     final text = _wantController.text.trim();
     if (text.isEmpty) return;
-    setState(() { _wants.add(_Item(text)); _wantController.clear(); });
-    _persist('wants', _wants);
+    _wantController.clear();
+    _whenRead(() {
+      setState(() => _wants.add(_Item(text)));
+      _persist('wants', _wants);
+    });
   }
 
   void _addNeed() {
     final text = _needController.text.trim();
     if (text.isEmpty) return;
-    setState(() { _needs.add(_Item(text)); _needController.clear(); });
-    _persist('needs', _needs);
+    _needController.clear();
+    _whenRead(() {
+      setState(() => _needs.add(_Item(text)));
+      _persist('needs', _needs);
+    });
   }
 
   /// A picture is a second way to say the same thing: it adds the picture's plain
@@ -138,24 +156,30 @@ class _WantsNeedsScreenState extends State<WantsNeedsScreen> {
   /// count, no message).
   void _pickWant(PictureChoice c) {
     final String text = wordsFor(c);
-    if (_wants.any((_Item i) => i.text.toLowerCase() == text.toLowerCase())) return;
-    setState(() => _wants.add(_Item(text)));
-    _persist('wants', _wants);
+    _whenRead(() {
+      if (_wants.any((_Item i) => i.text.toLowerCase() == text.toLowerCase())) return;
+      setState(() => _wants.add(_Item(text)));
+      _persist('wants', _wants);
+    });
   }
 
   void _pickNeed(PictureChoice c) {
     final String text = wordsFor(c);
-    if (_needs.any((_Item i) => i.text.toLowerCase() == text.toLowerCase())) return;
-    setState(() => _needs.add(_Item(text)));
-    _persist('needs', _needs);
+    _whenRead(() {
+      if (_needs.any((_Item i) => i.text.toLowerCase() == text.toLowerCase())) return;
+      setState(() => _needs.add(_Item(text)));
+      _persist('needs', _needs);
+    });
   }
 
   void _toggleWant(int i) {
+    if (!_hydrated) return;
     setState(() => _wants[i].done = !_wants[i].done);
     _persist('wants', _wants);
   }
 
   void _toggleNeed(int i) {
+    if (!_hydrated) return;
     setState(() => _needs[i].done = !_needs[i].done);
     _persist('needs', _needs);
   }

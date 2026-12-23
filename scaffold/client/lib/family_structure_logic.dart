@@ -879,11 +879,32 @@ FamilyStructure foldIntended(FamilyStructure base, List<HistoryEntry> entries) {
   return s;
 }
 
+/// [op] as it may reach her. It was written against what the guardian intends, so a person or home it edits can still
+/// carry a detail she has not been told. Only the fields the edit itself changed go through; the rest stay as she knows
+/// them. Null when she does not know the person or home yet: the edit arrives with them.
+Map<String, Object?>? opForReleased(FamilyStructure released, Map<String, Object?> op) {
+  final String? key = _opName(op) == 'put_person' ? 'person' : _opName(op) == 'put_home' ? 'home' : null;
+  if (key == null || op['before'] == null) return op;
+  final Map<String, Object?> before = op['before']! as Map<String, Object?>;
+  final Map<String, Object?> next = op[key]! as Map<String, Object?>;
+  final String id = next['id']! as String;
+  final Map<String, Object?>? known = key == 'person' ? _personJson(released, id) : _homeJson(released, id);
+  if (known == null) return null;
+  return <String, Object?>{
+    ...op,
+    key: <String, Object?>{
+      for (final String f in next.keys) f: _jsonEq(before[f], next[f]) ? known[f] : next[f],
+    },
+  };
+}
+
 FamilyStructure foldReleased(FamilyStructure base, List<HistoryEntry> entries, String today) {
   final Set<String> ids = releasedIds(entries, today);
   FamilyStructure s = base;
   for (final HistoryEntry e in _bySeq(entries)) {
-    if (e.entry == 'change' && ids.contains(e.id)) s = applyOp(s, e.op!);
+    if (e.entry != 'change' || !ids.contains(e.id)) continue;
+    final Map<String, Object?>? op = opForReleased(s, e.op!);
+    if (op != null) s = applyOp(s, op);
   }
   return s;
 }
@@ -897,7 +918,8 @@ Map<String, Object?> previewChange(FamilyStructure released, Map<String, Object?
     Map<String, bool>? suites, List<String> rungs, String today) {
   final ChildView before = deriveChildView(released, band, suites, rungs, today: today);
   final Map<String, Object?> full = withBefore(released, op);
-  final ChildView after = deriveChildView(applyOp(released, full), band, suites, rungs, today: today);
+  final Map<String, Object?>? reaches = opForReleased(released, op);
+  final ChildView after = deriveChildView(reaches == null ? released : applyOp(released, reaches), band, suites, rungs, today: today);
   return <String, Object?>{
     'before': before.toJson(),
     'after': after.toJson(),

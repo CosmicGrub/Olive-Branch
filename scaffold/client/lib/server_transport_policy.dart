@@ -243,6 +243,20 @@ class RefusingClient extends http.BaseClient {
       Future.error(TransportPolicyViolation(reason));
 }
 
+/// Never follows a redirect: the policy and the pins were checked for the base
+/// URL only, and a followed redirect would carry the bearer token to wherever
+/// the answer points (https to http included). The 3xx reaches the caller as a
+/// failed request.
+class _NoRedirectClient extends http.BaseClient {
+  _NoRedirectClient(this._inner);
+  final http.Client _inner;
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) =>
+      _inner.send(request..followRedirects = false);
+  @override
+  void close() => _inner.close();
+}
+
 /// The one place the app obtains an HTTP client for the Olive server.
 class OliveTransport {
   OliveTransport._();
@@ -280,6 +294,6 @@ class OliveTransport {
     final why = refusalFor(baseUrl);
     if (why != null) return RefusingClient(why);
     final u = Uri.parse(baseUrl);
-    return _shouldPin(u) ? createPinnedClient(pins) : http.Client();
+    return _NoRedirectClient(_shouldPin(u) ? createPinnedClient(pins) : http.Client());
   }
 }

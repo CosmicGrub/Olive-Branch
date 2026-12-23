@@ -37,6 +37,10 @@ class AccessScope extends InheritedNotifier<AccessController> {
       context.dependOnInheritedWidgetOfExactType<AccessScope>()?.notifier?.value ??
       AccessSettings.defaults;
 
+  /// The controller in force above [context], or null.
+  static AccessController? controllerOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<AccessScope>()?.notifier;
+
   /// Her age as the host knows it, for the read-aloud default. Null if unknown.
   static int? ageOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<AccessScope>()?.notifier?.ageYears;
@@ -73,14 +77,14 @@ class _AccessHostState extends State<AccessHost> {
           builder: (BuildContext context, Widget? _) {
             final AccessSettings s = widget.controller.value;
             Widget out = widget.child;
+            // Both theme changes go into ONE theme: nested, the inner one would hide the outer one's changes.
+            ThemeData theme = Theme.of(context);
             if (s.roomierReading) {
-              final ThemeData t = Theme.of(context);
-              out = Theme(data: t.copyWith(textTheme: roomierTextTheme(t.textTheme),
-                  primaryTextTheme: roomierTextTheme(t.primaryTextTheme)), child: out);
+              theme = theme.copyWith(textTheme: roomierTextTheme(theme.textTheme),
+                  primaryTextTheme: roomierTextTheme(theme.primaryTextTheme));
             }
-            if (s.largerTargets) {
-              out = Theme(data: largerTargetsTheme(Theme.of(context), childTargetFor(s)), child: out);
-            }
+            if (s.largerTargets) theme = largerTargetsTheme(theme, childTargetFor(s));
+            if (s.roomierReading || s.largerTargets) out = Theme(data: theme, child: out);
             if (s.reduceMotion) {
               final MediaQueryData mq = MediaQuery.of(context);
               out = MediaQuery(data: mq.copyWith(disableAnimations: true), child: out);
@@ -89,13 +93,35 @@ class _AccessHostState extends State<AccessHost> {
               // On top of her phone's own text size, never instead of it.
               final MediaQueryData mq = MediaQuery.of(context);
               out = MediaQuery(
-                  data: mq.copyWith(textScaler: TextScaler.linear(mq.textScaler.scale(1) * s.textSize.scale)),
+                  data: mq.copyWith(textScaler: AddedTextScaler(mq.textScaler, s.textSize.scale)),
                   child: out);
             }
             return out;
           },
         ),
       );
+}
+
+/// Her phone's own text scaling with the chosen size on top. The phone's curve is asked for EVERY font size (Android's is
+/// not a straight line: it grows small text more than headings), so nothing but the added factor changes.
+@immutable
+class AddedTextScaler extends TextScaler {
+  const AddedTextScaler(this.device, this.factor);
+  final TextScaler device;
+  final double factor;
+
+  @override
+  double scale(double fontSize) => device.scale(fontSize) * factor;
+
+  @override
+  // ignore: deprecated_member_use
+  double get textScaleFactor => device.textScaleFactor * factor;
+
+  @override
+  bool operator ==(Object other) => other is AddedTextScaler && other.device == device && other.factor == factor;
+
+  @override
+  int get hashCode => Object.hash(device, factor);
 }
 
 // ============================================================== reduce motion ==

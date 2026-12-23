@@ -144,6 +144,22 @@ void main() {
       expect(find.byType(PictureTile), findsNothing);
     });
 
+    testWidgets('a new window on the same screen starts without the last window\'s picture', (t) async {
+      final _Adult a = await _pumpAdult(t);
+      await _act(t, () => t.tap(find.byKey(const Key('connectShowPicture'))));
+      expect(find.byKey(const Key('connectPictureQr')), findsOneWidget);
+      final AdultWindow first = a.opened!;
+      first.close();
+      await t.pump();
+      await t.enterText(find.byKey(const Key('connectPinField')), '4829');
+      await _act(t, () => t.tap(find.byKey(const Key('connectOpen'))));
+      expect(a.opened, isNot(same(first)));
+      expect(find.byKey(const Key('connectWaiting')), findsOneWidget);
+      expect(find.byKey(const Key('connectPictureQr')), findsNothing);
+      await _act(t, () => t.tap(find.byKey(const Key('connectShowPicture'))));
+      expect(a.opened!.hasPicture, isTrue);
+    });
+
     testWidgets('Make a new code: the picture changes (next epoch, new salt), old copies stop matching, history says so', (t) async {
       final _Adult a = await _pumpAdult(t);
       await _act(t, () => t.tap(find.byKey(const Key('connectShowPicture'))));
@@ -376,6 +392,20 @@ void main() {
       final Uint8List tag = (await t.runAsync(() => rendezvousTag(p.salt, w.discoveryHandle)))!;
       rig.finder.emit(NearbyWindow(handle: w.discoveryHandle, host: 'x', port: 1, tag: tag));
       await _settle(t);
+      expect(find.byKey(const Key('pinGateConfirm')), findsOneWidget);
+    });
+
+    testWidgets('once a window is chosen, the picture time limit no longer clears the screen', (t) async {
+      final _ChildRig rig = await pumpChild(t, helloFor: const Duration(seconds: 2));
+      await _act(t, () => t.tap(find.byKey(const Key('childConnectShowPicture'))));
+      final PairingPicture p = _shownPayload(t, const Key('childHelloCard'))!;
+      final AdultWindow w = await window(t);
+      final Uint8List tag = (await t.runAsync(() => rendezvousTag(p.salt, w.discoveryHandle)))!;
+      rig.finder.emit(NearbyWindow(handle: w.discoveryHandle, host: 'x', port: 1, tag: tag));
+      await _settle(t);
+      expect(find.byKey(const Key('pinGateConfirm')), findsOneWidget);
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 2100)));
+      await t.pump(const Duration(seconds: 3));
       expect(find.byKey(const Key('pinGateConfirm')), findsOneWidget);
     });
 

@@ -43,7 +43,7 @@ void main() {
   });
 
   Future<void> carry(SyncEngine from, SyncEngine to) async {
-    final SyncBundleOut out = await exportBundle(from, force: true);
+    final SyncBundleOut out = await exportBundle(from);
     await importBundle(to, out.text, state: rig.state);
   }
 

@@ -12,6 +12,15 @@ Future<void> _size(WidgetTester t, double w) async {
   addTearDown(() => t.binding.setSurfaceSize(null));
 }
 
+/// Like Android 14's: 10 becomes 20, 40 becomes 44.
+class _Curve extends TextScaler {
+  const _Curve();
+  @override
+  double scale(double fontSize) => fontSize < 20 ? fontSize * 2 : fontSize * 1.1;
+  @override
+  double get textScaleFactor => 2;
+}
+
 void main() {
   group('the setting', () {
     test('three sizes, standard by default, scaling her phone\'s own size (the prototype\'s 17, 20 and 24 px)', () {
@@ -82,6 +91,44 @@ void main() {
         expect(t.takeException(), isNull);
       });
     }
+  });
+
+  group('with the phone\'s own text size', () {
+    testWidgets('the preview adds the choice to the phone\'s size', (t) async {
+      await _size(t, 600);
+      final AccessController c = AccessController(repository: MemoryAccessRepository(const AccessSettings(textSize: AccessTextSize.largest)));
+      await t.pumpWidget(MaterialApp(
+          builder: (BuildContext ctx, Widget? child) =>
+              MediaQuery(data: MediaQuery.of(ctx).copyWith(textScaler: const TextScaler.linear(2.0)), child: child!),
+          home: AccessScreen(childName: 'Ivy', controller: c, childAge: 9)));
+      await t.pumpAndSettle();
+      final Finder line = find.text('Ivy’s story is ready at bedtime.');
+      expect(t.widget<Text>(line).textScaler!.scale(10), closeTo(20 * AccessTextSize.largest.scale, 0.01));
+      // On her own device the host has applied it already: not twice.
+      await t.pumpWidget(MaterialApp(
+          key: UniqueKey(),
+          builder: (BuildContext ctx, Widget? child) => MediaQuery(
+              data: MediaQuery.of(ctx).copyWith(textScaler: const TextScaler.linear(2.0)),
+              child: AccessHost(controller: c, child: child!)),
+          home: AccessScreen(childName: 'Ivy', controller: c, childAge: 9)));
+      await t.pumpAndSettle();
+      expect(t.widget<Text>(line).textScaler!.scale(10), closeTo(20 * AccessTextSize.largest.scale, 0.01));
+    });
+
+    testWidgets('a phone that scales headings less than small text keeps that curve', (t) async {
+      final AccessController c = AccessController(repository: MemoryAccessRepository(const AccessSettings(textSize: AccessTextSize.large)));
+      await c.load();
+      late TextScaler seen;
+      await t.pumpWidget(MaterialApp(
+          builder: (BuildContext ctx, Widget? child) => MediaQuery(
+              data: MediaQuery.of(ctx).copyWith(textScaler: const _Curve()), child: AccessHost(controller: c, child: child!)),
+          home: Builder(builder: (BuildContext ctx) {
+            seen = MediaQuery.textScalerOf(ctx);
+            return const SizedBox();
+          })));
+      expect(seen.scale(10), closeTo(20 * AccessTextSize.large.scale, 0.001));
+      expect(seen.scale(40), closeTo(44 * AccessTextSize.large.scale, 0.001));
+    });
   });
 
   group('on her device (AccessHost)', () {

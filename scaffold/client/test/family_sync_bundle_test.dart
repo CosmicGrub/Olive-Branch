@@ -48,6 +48,22 @@ void main() {
       expect(d.heads(hexOf(sid)).single.payload['t'], 'two');
     });
 
+    test('a phone with nothing of its own to send can still answer, so a long history gets past the first part', () async {
+      for (int i = 0; i < kBundleMaxEvents + 5; i++) {
+        await write(m, 'n$i');
+      }
+      final SyncBundleOut first = await exportBundle(m);
+      expect(first.more, isTrue);
+      await importBundle(d, first.text, state: rig.state);
+      final SyncBundleOut answer = await exportBundle(d);
+      expect(answer.count, 0);
+      expect((await importBundle(m, answer.text, state: rig.state)).reason, isNull);
+      final SyncBundleOut rest = await exportBundle(m);
+      expect(rest.count, 5);
+      expect(rest.more, isFalse);
+      expect((await importBundle(d, rest.text, state: rig.state)).ingest!.added, 5);
+    });
+
     test('line breaks and spaces added by a messenger do not matter', () async {
       await write(m, 'one');
       final String text = (await exportBundle(m)).text;
@@ -55,7 +71,7 @@ void main() {
       expect((await importBundle(d, '  $wrapped \n', state: rig.state)).ingest!.added, 1);
     });
 
-    test('after hearing from the other phone, the next update carries only what it lacks, and says nothing when there is nothing', () async {
+    test('after hearing from the other phone, the next update carries only what it lacks', () async {
       await write(m, 'one');
       await importBundle(d, (await exportBundle(m)).text, state: rig.state);
       await write(d, 'two');
@@ -63,8 +79,8 @@ void main() {
       expect(back.ingest!.added, 1);
       // Mom now knows what dad holds: nothing new for him.
       final SyncBundleOut none = await exportBundle(m);
-      expect(none.text, isEmpty);
       expect(none.count, 0);
+      expect(none.text, isNotEmpty, reason: 'it still tells the other phone what arrived here');
       await write(m, 'three');
       final SyncBundleOut one = await exportBundle(m);
       expect(one.count, 1, reason: 'only the new event, not the whole history');
@@ -143,9 +159,9 @@ void main() {
 
     test('a replayed genuine update shows an older summary: it adds nothing and invents no holdings', () async {
       await write(d, 'one');
-      final String old = (await exportBundle(d, force: true)).text;
+      final String old = (await exportBundle(d)).text;
       await write(d, 'two');
-      await importBundle(m, (await exportBundle(d, force: true)).text, state: rig.state);
+      await importBundle(m, (await exportBundle(d)).text, state: rig.state);
       expect(m.eventCount, 2);
       final SyncBundleIn r = await importBundle(m, old, state: rig.state);
       expect(r.ingest!.added, 0);
@@ -227,7 +243,7 @@ void main() {
       final SyncEngine feeder = SyncEngine(fid: rig.fid, device: stranger.key, ring: guardianRing(), nowMs: () => clock.ms, repo: repo);
       await feeder.restore();
       expect(feeder.eventCount, 1);
-      final SyncBundleIn r = await importBundle(d, (await exportBundle(feeder, force: true)).text, state: rig.state);
+      final SyncBundleIn r = await importBundle(d, (await exportBundle(feeder)).text, state: rig.state);
       expect(r.ingest!.added, 0);
       expect(r.ingest!.reasons['not_member'], 1);
       expect(r.fromHex, isNull);

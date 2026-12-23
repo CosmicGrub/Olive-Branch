@@ -237,6 +237,17 @@ services:
       FCM_SERVICE_ACCOUNT_FILE: ${FCM_SERVICE_ACCOUNT_FILE:-}
       # Longest a call session stays joinable (minutes).
       CALL_MAX_AGE_MINUTES: "${CALL_MAX_AGE_MINUTES:-240}"
+      # The optional limits .env.prod.example documents. Compose hands a container only
+      # what is listed here, so a value set in the env file and missing from this list
+      # does nothing. The defaults are the server's own.
+      DB_POOL_MAX: "${DB_POOL_MAX:-10}"
+      SHUTDOWN_DEADLINE_MS: "${SHUTDOWN_DEADLINE_MS:-8000}"
+      MAX_UNAUTH_BODY_BYTES: "${MAX_UNAUTH_BODY_BYTES:-16384}"
+      AUTH_RATE_IP_CAPACITY: "${AUTH_RATE_IP_CAPACITY:-30}"
+      AUTH_RATE_ID_CAPACITY: "${AUTH_RATE_ID_CAPACITY:-10}"
+      READYZ_DRAIN_MS: "${READYZ_DRAIN_MS:-2000}"
+      READYZ_CACHE_MS: "${READYZ_CACHE_MS:-2000}"
+      DELIVERY_TICK_MS: "${DELIVERY_TICK_MS:-30000}"
       # Server-snoop hardening (docs/superpowers/specs/2026-11-08-server-snoop-
       # hardening-design.md section 4.1). The server never terminates TLS; a
       # reverse proxy does (docs/operators/proxy-and-tls.md). With NODE_ENV=
@@ -424,6 +435,9 @@ services:
       # Optional, empty = off. Never defaulted to a credential.
       BACKUP_ENCRYPTION_PASSPHRASE: ${BACKUP_ENCRYPTION_PASSPHRASE:-}
       BACKUP_SYNC_COMMAND: ${BACKUP_SYNC_COMMAND:-}
+      BACKUP_MAX_AGE_HOURS: "${BACKUP_MAX_AGE_HOURS:-36}"
+      BACKUP_DAILY_KEEP: "${BACKUP_DAILY_KEEP:-7}"
+      BACKUP_WEEKLY_KEEP: "${BACKUP_WEEKLY_KEEP:-4}"
     volumes:
       # Same host directory the ops-profile `backup` service writes, so one
       # retention policy and one alarm cover both. The container runs as uid

@@ -126,6 +126,11 @@ void main() {
     final String direct = stripComments(read('android/app/src/direct/kotlin/com/olivebranch/olive_client/UpdateBridge.kt'));
     final String receiver = read('android/app/src/direct/kotlin/com/olivebranch/olive_client/UpdateStatusReceiver.kt');
 
+    test('a phone that refuses a session answers "refused"; it does not crash the app', () {
+      final String fn = direct.substring(direct.indexOf('private fun install('));
+      expect(fn.indexOf('try {'), lessThan(fn.indexOf('installer.createSession(')));
+    });
+
     test('a PackageInstaller session, the system confirmation required, never silent', () {
       expect(direct, contains('PackageInstaller.SessionParams.MODE_FULL_INSTALL'));
       expect(direct, contains('USER_ACTION_REQUIRED'));

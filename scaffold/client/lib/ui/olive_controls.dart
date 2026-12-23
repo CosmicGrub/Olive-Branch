@@ -602,8 +602,11 @@ class OliveFormField extends StatefulWidget {
 }
 
 class _OliveFormFieldState extends State<OliveFormField> {
-  late final FocusNode _node = widget.focusNode ?? FocusNode();
-  late final TextEditingController _ctl = widget.controller ?? TextEditingController(text: widget.initialValue);
+  // Made only when the caller gives none, and the only ones disposed here.
+  FocusNode? _ownNode;
+  TextEditingController? _ownCtl;
+  FocusNode get _node => widget.focusNode ?? (_ownNode ??= FocusNode());
+  TextEditingController get _ctl => widget.controller ?? (_ownCtl ??= TextEditingController(text: widget.initialValue));
   bool _focus = false;
 
   @override
@@ -612,13 +615,25 @@ class _OliveFormFieldState extends State<OliveFormField> {
     _node.addListener(_onFocus);
   }
 
+  @override
+  void didUpdateWidget(OliveFormField old) {
+    super.didUpdateWidget(old);
+    if (old.focusNode != widget.focusNode) {
+      (old.focusNode ?? _ownNode)?.removeListener(_onFocus);
+      _node.addListener(_onFocus);
+      _focus = _node.hasFocus;
+    }
+    // Taking over from the caller's controller keeps what is typed.
+    if (old.controller != null && widget.controller == null) _ctl.value = old.controller!.value;
+  }
+
   void _onFocus() => setState(() => _focus = _node.hasFocus);
 
   @override
   void dispose() {
     _node.removeListener(_onFocus);
-    if (widget.focusNode == null) _node.dispose();
-    if (widget.controller == null) _ctl.dispose();
+    _ownNode?.dispose();
+    _ownCtl?.dispose();
     super.dispose();
   }
 

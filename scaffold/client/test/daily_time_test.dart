@@ -11,6 +11,7 @@ import 'package:olive_client/daily_time_gate.dart';
 import 'package:olive_client/daily_time_logic.dart';
 import 'package:olive_client/daily_time_store.dart';
 import 'package:olive_client/home_plan_store.dart';
+import 'package:olive_client/kiosk_shell.dart';
 import 'package:olive_client/local_services.dart';
 import 'package:olive_client/storyteller_screen.dart';
 
@@ -166,6 +167,29 @@ void main() {
       expect(find.byKey(const Key('dailyGrownUp')), findsNothing, reason: 'no way to prove it = no button, no fake');
     });
 
+    testWidgets('the part of a tick before she leaves counts, both on closing and on going to the background', (t) async {
+      for (int visit = 0; visit < 3; visit++) {
+        await t.pumpWidget(app());
+        await t.pump();
+        now = now.add(const Duration(seconds: 9)); // under one tick
+        await t.pumpWidget(const SizedBox());
+        await t.pump();
+      }
+      expect((await usage.load('2026-11-14')).seconds, 27);
+
+      await t.pumpWidget(app());
+      await t.pump();
+      now = now.add(const Duration(seconds: 7));
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await t.pump();
+      expect((await usage.load('2026-11-14')).seconds, 34);
+      now = now.add(const Duration(minutes: 20));
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await t.pumpWidget(const SizedBox());
+      await t.pump();
+      expect((await usage.load('2026-11-14')).seconds, 34);
+    });
+
     testWidgets('while the app is in the background nothing counts', (t) async {
       await t.pumpWidget(app());
       await t.pump();
@@ -230,6 +254,29 @@ void main() {
       await t.pumpAndSettle();
       expect(find.text('the story'), findsOneWidget);
       expect((await usage.load('2026-11-14')).bonusMinutes, kDailyBonusStepMinutes);
+    });
+
+    testWidgets('a reading screen opened on top of the kiosk shell still has the grown-up way out', (t) async {
+      usage = MemoryDayUseRepository(const DayUse(day: '2026-11-14', seconds: 3600));
+      await t.pumpWidget(MaterialApp(
+        home: KioskShell(
+          verifyPin: (String _) async => true,
+          verifyBiometric: () async => true,
+          child: Builder(builder: (BuildContext c) => TextButton(
+            onPressed: () => Navigator.of(c).push(MaterialPageRoute<void>(builder: (_) => DailyTimeGate(
+                childName: 'Ivy', plan: plan, usage: usage, clock: () => now, tick: const Duration(seconds: 10),
+                child: const Scaffold(body: Text('the story'))))),
+            child: const Text('read'),
+          )),
+        ),
+      ));
+      await t.pump();
+      await t.tap(find.text('read'));
+      await t.pump();
+      await t.pump(const Duration(seconds: 1));
+      expect(find.byKey(const Key('dailyGrownUp')), findsOneWidget);
+      await t.pumpWidget(const SizedBox());
+      expect(GrownUpProofScope.shell, isNull);
     });
 
     testWidgets('a failed proof changes nothing', (t) async {

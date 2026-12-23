@@ -49,6 +49,13 @@ DateTime birthdayOnYear(int year, int month, int day) {
   return DateTime(year, month, day);
 }
 
+/// The age her home is drawn for (the prototype's dispAge): her own, but never past the last age of the band her
+/// released home is held at, so nothing is announced before a grown-up lets the new home through.
+int displayedAge(int age, String? band) {
+  final int? last = switch (band) { 't34' => 4, 't57' => 7, 't812' => 12, _ => null };
+  return last != null && age > last ? last : age;
+}
+
 /// The time from [now] to the next local midnight.
 Duration untilLocalMidnight(DateTime now) => DateTime(now.year, now.month, now.day + 1).difference(now);
 
@@ -161,6 +168,7 @@ class ChildGrowth extends ChangeNotifier {
   /// Tells it which age her home shows now. The first time it only remembers the age (no page for an age she
   /// started at); after that, a rise across a key readies a page and a fall (a guardian's correction) clears it.
   Future<void> observe(int age) async {
+    final bool first = !_loaded;
     await _ensureLoaded();
     if (!_loaded) return;
     final int? was = _shownAge;
@@ -173,6 +181,8 @@ class ChildGrowth extends ChangeNotifier {
       _mark = null;
       _shownAge = age;
     } else {
+      // Nothing moved, but the first read may have brought back a page or a Later row the home has not drawn yet.
+      if (first && _mark != null) notifyListeners();
       return;
     }
     await _repo.save(shownAge: _shownAge, mark: _mark);

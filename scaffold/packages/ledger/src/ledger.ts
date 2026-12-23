@@ -253,7 +253,8 @@ export function verifyExport(
   if (chain.length !== att.entryCount) reasons.push('entry count differs');
   const head = chain.length ? chain[chain.length - 1].hash : GENESIS;
   if (head !== att.headHash) reasons.push('head hash differs');
-  if (sha256Hex(canonicalJson(chain)) !== att.bundleHash) {
+  // Exports certified before the canonical form (S-D13) hashed plain JSON.stringify; those files are still good.
+  if (sha256Hex(canonicalJson(chain)) !== att.bundleHash && sha256Hex(JSON.stringify(chain)) !== att.bundleHash) {
     reasons.push('bundle hash differs');
   }
   return reasons.length ? { ok: false, reasons } : { ok: true };
@@ -345,7 +346,8 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
  *
  *   ok:false  the file is not what it claims: the hash does not reproduce, the
  *             fault report does not match a recomputation (it hides a fault or
- *             invents one), the attestation disagrees with the chain, or a
+ *             invents one), the attestation disagrees with the chain, the parts
+ *             name different children, or a
  *             chain author is missing from the roster.
  *   ok:true   the file is internally consistent. `chainIntact` says whether the
  *             message chain itself verifies; a bundle that truthfully reports a
@@ -360,6 +362,10 @@ export function verifyCertifiedBundle(
     let actual = '';
     try { actual = bundleHashOf(b); } catch { reasons.push('bundle is not canonically serialisable'); }
     if (actual && actual !== claimedHash) reasons.push('bundle hash differs');
+  }
+
+  if (b.attestation.childId !== b.childId || b.chain.some(e => e.childId !== b.childId)) {
+    reasons.push('bundle, attestation and chain do not name the same child');
   }
 
   const v = verifyChain(b.chain);

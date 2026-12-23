@@ -381,10 +381,12 @@ class BandMoreExtra {
 /// 'Draw & colour' (Studio at 13-17): a choice of a doodle or a colouring page, and the pictures she kept
 /// (prototype k.draw: Colour a picture, Doodle, My saved pictures).
 class DrawChoiceScreen extends StatelessWidget {
-  const DrawChoiceScreen({super.key, required this.title, required this.doodle, required this.colouring, this.pictures});
+  const DrawChoiceScreen({super.key, required this.title, this.doodle, this.colouring, this.pictures});
   final String title;
-  final Widget doodle;
-  final Widget colouring;
+
+  /// Null: a grown-up hid that activity, so its row is not drawn.
+  final Widget? doodle;
+  final Widget? colouring;
 
   /// Her saved pictures (the third row). Null: the row is not drawn.
   final Widget? pictures;
@@ -393,13 +395,13 @@ class DrawChoiceScreen extends StatelessWidget {
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(title: Text(title)),
         body: SafeArea(child: SingleChildScrollView(padding: const EdgeInsets.all(16), child: Column(children: <Widget>[
-          SizedBox(width: double.infinity, child: TieredTile(
+          if (doodle != null) SizedBox(width: double.infinity, child: TieredTile(
             key: const Key('drawDoodle'), icon: Icons.brush_outlined, label: 'Doodle desk', featured: true, height: 120,
-            onTap: (BuildContext c) => _push(c, doodle))),
-          const SizedBox(height: 10),
-          SizedBox(width: double.infinity, child: TieredTile(
+            onTap: (BuildContext c) => _push(c, doodle!))),
+          if (doodle != null && colouring != null) const SizedBox(height: 10),
+          if (colouring != null) SizedBox(width: double.infinity, child: TieredTile(
             key: const Key('drawColouring'), icon: Icons.palette_outlined, label: 'Colouring', featured: true, height: 120,
-            onTap: (BuildContext c) => _push(c, colouring))),
+            onTap: (BuildContext c) => _push(c, colouring!))),
           if (pictures != null) ...<Widget>[
             const SizedBox(height: 10),
             SizedBox(width: double.infinity, child: TieredTile(

@@ -23,7 +23,7 @@ import fs from 'node:fs/promises';
 import { randomUUID, randomBytes, createHash } from 'node:crypto';
 import { Api } from '../../packages/api/src/api.mjs';
 import { createPool, dbPort, withSession, issueSignupAllowance, setSignupPolicy,
-  recoveryTokenDigest, issueRecoveryCode, PIN_MAX_ATTEMPTS } from '../../packages/db/src/pool.mjs';
+  recoveryTokenDigest, issueRecoveryCode, recoverAccount, PIN_MAX_ATTEMPTS } from '../../packages/db/src/pool.mjs';
 import { registerRoutes } from '../routes.mjs';
 import { MissBudget } from '../rate_limit.mjs';
 import { FilesystemStorage } from '../../packages/storage/src/storage.mjs';
@@ -369,6 +369,7 @@ budget.windowStart -= 61_000; budget.misses = 0;
   {
     const u = await fresh();
     const code = await issue(u.userId);
+    budget.misses = 0; // each in-flight attempt holds one of the six until it is answered
     const results = await Promise.all(Array.from({ length: 6 }, () => recover(code, '1357')));
     const won = results.filter((r) => r.status === 201).length;
     check('C race', 'six simultaneous redemptions of one code: exactly ONE wins', won, 1);
@@ -397,6 +398,21 @@ budget.windowStart -= 61_000; budget.misses = 0;
 // ===========================================================================
 // E · STORAGE and RLS
 // ===========================================================================
+// Issuing a replacement while the old code is being redeemed takes the same two rows. Both must
+// lock them in the same order, or Postgres kills one of them (40P01).
+{
+  const D = await signup(`${LABEL}-dl`, { displayName: `Lock-${RUN}` });
+  const bad = [];
+  for (let i = 0; i < 15; i++) {
+    const code = await issue(D.userId);
+    await Promise.all([
+      recoverAccount(pool, { token: code, pin: '4821', deviceLabel: 'x', now: new Date() }).catch((e) => bad.push(e.code)),
+      issueRecoveryCode(pool, { userId: D.userId }).catch((e) => bad.push(e.code)),
+    ]);
+  }
+  check('D race', 'issuing during a redemption never deadlocks', bad.join(',') || 'none', 'none');
+}
+
 {
   const u = await signup(`${LABEL}-e`, { displayName: `E-${RUN}`, pin: '1122' });
   const code = await issue(u.userId);

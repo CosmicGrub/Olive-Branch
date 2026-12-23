@@ -196,6 +196,13 @@ void main() {
       r.ct.send(const StopMsg(seq: 5, by: StopBy.budget));
       expect(r.leader.phase, CoViewPhase.live);
     });
+    test('a refused message does not make the leader deaf to the child\'s next real one', () {
+      final r = Rig()..live();
+      r.ct.send(const StopMsg(seq: 500, by: StopBy.budget));
+      r.follower.allDone();
+      expect(r.leader.phase, CoViewPhase.ended);
+      expect(r.leader.ending, CoViewEnding.child);
+    });
     test('the leader refuses a child seek or tick', () {
       final r = Rig()..live();
       r.ct.send(const SeekMsg(seq: 6, pos: 2, sentAt: 1));
@@ -267,6 +274,23 @@ void main() {
       expect(res.notifyCoGuardian, isFalse);
       expect(r.leader.limitMin, 90);
     });
+    test('switching it off takes back an invitation she has not answered', () {
+      final r = Rig()..leader.start();
+      r.leader.setAllowance(0);
+      expect(r.leader.phase, CoViewPhase.ended);
+      expect(r.follower.phase, CoViewPhase.ended);
+      expect(r.follower.ending, CoViewEnding.budget);
+    });
+    test('her screen is told when the last minutes begin, without a page turn', () {
+      final r = Rig(limitMin: 60)..live();
+      int told = 0;
+      r.follower.addListener(() => told++);
+      r.leader.spend(60);
+      expect(told, 0);
+      r.leader.spend(50 * 60);
+      expect(told, 1);
+      expect(r.follower.lastOne, isTrue);
+    });
     test('raising it tells the other guardian', () {
       final r = Rig();
       final res = r.leader.setAllowance(180);
@@ -314,6 +338,20 @@ void main() {
       r.leader.nextPage();
       expect(r.gt.sent.length, oldCount);
       expect(g2.sent.whereType<SeekMsg>().length, 1);
+    });
+    test('the child moves channel with her place kept, and still hears pages and the ending', () {
+      final r = Rig()..live();
+      r.leader.nextPage();
+      final (g2, c2) = LoopbackTransport.pair(guardian, child, kind: TransportKind.livekit);
+      r.follower.migrateTo(c2);
+      r.leader.migrateTo(g2);
+      expect((r.follower.phase, r.follower.page), (CoViewPhase.live, 1));
+      r.leader.nextPage();
+      expect(r.follower.page, 2);
+      r.gt.send(const SeekMsg(seq: 900, pos: 0, sentAt: 1)); // the old channel is no longer heard
+      expect(r.follower.page, 2);
+      r.follower.allDone();
+      expect(r.leader.ending, CoViewEnding.child);
     });
     test('migrating while not live announces nothing', () {
       final r = Rig();

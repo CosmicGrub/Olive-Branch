@@ -157,6 +157,13 @@ class _EmergencyCardScreenState extends State<EmergencyCardScreen> {
   String get _contactsTitle => _src == _Src.local ? 'Contacts' : 'Guardians';
   String get _doctorTitle => _src == _Src.local ? 'Doctor' : 'Pediatrician';
 
+  // Any one of the three is worth showing: a card may hold only the practice, or only a number to ring.
+  List<String> get _doctorNames => <String>[
+    ?_pediatricianName,
+    ?_pediatricianPractice,
+  ];
+  bool get _hasDoctor => _doctorNames.isNotEmpty || _pediatricianPhone != null;
+
   bool get _canEditLocal => widget.localService != null && canEditStructure(widget.principal);
 
   @override
@@ -241,9 +248,20 @@ class _EmergencyCardScreenState extends State<EmergencyCardScreen> {
     final bool? saved = await Navigator.of(context).push<bool>(MaterialPageRoute<bool>(
         builder: (_) => EmergencyCardEditorScreen(
             service: widget.localService!, principal: widget.principal, childName: widget.childName)));
-    // Also when a connected phone is showing its own copy because the server could not be reached: otherwise the
-    // card on screen keeps the allergy or medicine that was just changed.
-    if (saved == true && (!widget._isLive || _localAsFallback)) await _loadLocal();
+    if (saved != true) return;
+    if (!widget._isLive) {
+      await _loadLocal();
+    } else if (_localAsFallback) {
+      // The server was out of reach and the saved card is on screen: show what was just written, still labelled as this
+      // device's card. A card emptied by the edit has nothing to show, so ask the server again.
+      final EmergencyCardDoc? d = await _readLocal();
+      if (!mounted) return;
+      if (d == null) {
+        await _load();
+      } else {
+        setState(() => _applyLocal(d));
+      }
+    }
   }
 
   /// The ONLY place this screen calls the network — mirrors meds_care.dart's
@@ -283,6 +301,9 @@ class _EmergencyCardScreenState extends State<EmergencyCardScreen> {
         final Map<String, dynamic>? change = result['lastChange'] as Map<String, dynamic>?;
         _lastChangedBy = change?['byName'] as String?;
         _lastChangedAt = change?['at'] as String?;
+        _conditions = <String>[];
+        _src = _Src.server;
+        _localAsFallback = false;
         _loadState = _LoadState.ready;
       });
     } catch (e) {
@@ -324,9 +345,9 @@ class _EmergencyCardScreenState extends State<EmergencyCardScreen> {
         g.phone == null ? g.name : '${g.name}, ${g.phone}').join('. '));
       b.write('. ');
     }
-    if (_pediatricianName != null) {
-      b.write('$_doctorTitle: $_pediatricianName');
-      if (_pediatricianPractice != null) b.write(', $_pediatricianPractice');
+    if (_hasDoctor) {
+      b.write(_doctorTitle);
+      if (_doctorNames.isNotEmpty) b.write(': ${_doctorNames.join(', ')}');
       if (_pediatricianPhone != null) b.write('. Phone: $_pediatricianPhone');
       b.write('. ');
     }
@@ -468,10 +489,9 @@ class _EmergencyCardScreenState extends State<EmergencyCardScreen> {
                   ])),
                 const SizedBox(height: 20),
               ],
-              if (_pediatricianName != null) ...[
+              if (_hasDoctor) ...[
                 _Section(title: _doctorTitle, child: _ContactLine(
-                  name: _pediatricianPractice == null
-                    ? _pediatricianName! : '$_pediatricianName — $_pediatricianPractice',
+                  name: _doctorNames.isEmpty ? _doctorTitle : _doctorNames.join(' — '),
                   phone: _pediatricianPhone ?? 'No phone on file')),
                 const SizedBox(height: 20),
               ],

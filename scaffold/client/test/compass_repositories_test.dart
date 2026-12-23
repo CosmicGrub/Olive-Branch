@@ -22,6 +22,13 @@ import 'village_support.dart';
 
 const FamilyPrincipal stranger = FamilyPrincipal(roleName: 'sitter', userId: 'x');
 
+class _FullPort implements SuitePort {
+  @override
+  Future<bool> isOn() async => false;
+  @override
+  Future<void> setOn(bool on) async => throw const CareRefused('full');
+}
+
 class SuiteRig {
   SuiteRig() {
     rhythm = RhythmVoiceService.memory(childId: 'ivy');
@@ -262,6 +269,11 @@ void main() {
       expect(rows.length, 5);
     });
 
+    test('a full disk under the Growing and Care switches is an answer, not a crash', () async {
+      final CompassService svc = CompassService.memory(childId: 'ivy', ports: <String, SuitePort>{'growing': _FullPort()});
+      expect((await svc.setSuite(guardian, 'growing', true)).reason, 'full');
+    });
+
     test('a suite switch that cannot be saved is reported, not hidden', () async {
       final FamilyPrincipal wrong = ivy; // a port built for a child principal is refused by the suite itself
       final Map<String, SuitePort> ports = suitePortsFor(
@@ -273,6 +285,20 @@ void main() {
   });
 
   group('the profiles', () {
+    test('a profile switched on is felt by the running app at once, and a later switch keeps it', () async {
+      LocalServices.install(LocalServices.memory(childId: 'ivy'));
+      addTearDown(LocalServices.resetForTest);
+      await sharedAccess.load();
+      addTearDown(sharedAccess.load);
+      expect(sharedAccess.value.visualAlerts, isFalse);
+      final CompassService svc = CompassService.local(LocalServices.current, childId: 'ivy');
+      expect((await svc.setProfile(guardian, profileDeaf, true)).ok, isTrue);
+      expect(sharedAccess.value.visualAlerts, isTrue);
+      await sharedAccess.update((AccessSettings s) => s.copyWith(largerTargets: true));
+      expect((await svc.access.load()).visualAlerts, isTrue);
+      expect(CompassService.local(LocalServices.current, childId: 'other').live, isNull, reason: "another child's settings are not this app's");
+    });
+
     test('on writes the profile\'s defaults over the accessibility settings and records the flag', () async {
       final MemoryAccessRepository access = MemoryAccessRepository(const AccessSettings(largerTargets: true));
       final CompassService svc = service(access: access);

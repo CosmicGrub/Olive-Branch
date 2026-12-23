@@ -91,6 +91,14 @@ void main() {
       expect(out.first.daysLeft, 3);
     });
 
+    test('something in its final hour is still listed, as one day; at its moment it is gone', () {
+      final List<DigestEntry> out = readExpiryDigests(<String, Object?>{'digests': <Object?>[
+        d(<Map<String, Object?>>[it('soon', 'call_clip', now.add(const Duration(minutes: 20))), it('now', 'call_clip', now),
+          it('later', 'call_clip', now.add(const Duration(days: 1, minutes: 20)))]),
+      ]}, now);
+      expect(out.map((DigestEntry e) => (e.artifactId, e.daysLeft)), <(String, int)>[('soon', 1), ('later', 2)]);
+    });
+
     test('tolerates junk: a malformed row is skipped, never thrown', () {
       expect(readExpiryDigests(null, now), isEmpty);
       expect(readExpiryDigests(<String, Object?>{'digests': 'x'}, now), isEmpty);

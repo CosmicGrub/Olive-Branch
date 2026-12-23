@@ -194,6 +194,21 @@ const verdict = (s, e, from) => { const v = receive(s, e, from); return v.accept
   receive(a, env({ t: 'hello', sid: '', n: 1, p: {} }), 'a'); receive(a, env({ n: 2 }), 'a'); receive(a, env({ n: 3 }), 'a');
   receive(a, env({ t: 'hello', sid: '', n: 1, p: {} }), 'a');
   check(g, 'a guest that restarted (no session) is counted afresh', verdict(a, env({ n: 2 }), 'a'), 'accept');
+  const fresh = authority();
+  receive(fresh, env({ t: 'hello', n: 5, p: {} }), 'a');
+  check(g, 'a restarted dealer counts a guest that already adopted it from where that guest is', verdict(fresh, env({ n: 6 }), 'a'), 'accept');
+  receive(fresh, env({ t: 'hello', n: 8, p: {} }), 'a');
+  check(g, 'after that a hello is a resume again and hides no lost message', verdict(fresh, env({ n: 8 }), 'a'), 'gap');
+  const lost = guest(), dealer = authority();
+  receive(lost, stamp(dealer, 'hello', 'connect4', {}), 'b');
+  stamp(lost, 'hello', 'connect4', {}); const m1 = stamp(lost, 'move', 'connect4', { c: 1 }); // neither one arrives
+  receive(dealer, stamp(lost, 'hello', 'connect4', {}), 'a');
+  check(g, 'a first move lost together with the first hello still counts when it is sent again', verdict(dealer, m1, 'a'), 'accept');
+  const back = authority(); back.sid = '0123456789abcdef';
+  stamp(lost, 'move', 'connect4', { c: 2 });
+  receive(back, stamp(lost, 'hello', 'connect4', {}), 'a');
+  receive(lost, stamp(back, 'hello', 'connect4', {}), 'b'); receive(back, stamp(lost, 'hello', 'connect4', {}), 'a');
+  check(g, 'moves dropped with an old session leave no gap in the new one', verdict(back, stamp(lost, 'move', 'connect4', { c: 3 }), 'a'), 'accept');
 }
 {
   const g = 'rematch';

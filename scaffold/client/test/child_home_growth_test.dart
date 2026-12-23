@@ -129,6 +129,30 @@ void main() {
       expect(b.shownAge, 10);
     });
 
+    test('a saved page or Later row is announced once it is read back, though her age has not moved', () async {
+      final MemoryGrowthRepository repo = MemoryGrowthRepository();
+      final ChildGrowth a = ChildGrowth(repository: repo);
+      await a.observe(9);
+      await a.observe(10);
+      final ChildGrowth b = ChildGrowth(repository: repo);
+      int told = 0;
+      b.addListener(() => told++);
+      await b.observe(10);
+      expect(told, 1);
+      expect(b.pageReady, isNotNull);
+      await b.observe(10);
+      expect(told, 1);
+    });
+
+    test('a held band caps the age her home is drawn for, so no page comes before the new home does', () async {
+      expect(displayedAge(8, 't57'), 7);
+      expect(displayedAge(5, 't34'), 4);
+      expect(displayedAge(13, 't812'), 12);
+      expect(displayedAge(8, 't812'), 8);
+      expect(displayedAge(18, 't13'), 18);
+      expect(displayedAge(8, null), 8);
+    });
+
     test('showFor opens the page for her current age on demand (the prototype\'s kid.birthday force)', () async {
       final ChildGrowth g = ChildGrowth();
       await g.showFor(9);

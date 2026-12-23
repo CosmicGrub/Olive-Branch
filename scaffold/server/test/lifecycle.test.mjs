@@ -126,6 +126,13 @@ async function shutdownFixture() {
   check('A shutdown', 'a failing pool.end() is logged, not an unhandled rejection that wedges shutdown',
     out === undefined && ends === 1, 'true');
   f.keepAlive.destroy();
+  // A stuck request AND a stuck delivery pass share one budget, not one each.
+  let ended = 0;
+  const t0 = Date.now();
+  await withTimeout(createShutdown({ server: { close() {}, closeAllConnections() {} }, stopTimers: [() => new Promise(() => {})],
+    pool: { end: async () => { ended++; } }, deadlineMs: 1200, log: () => {} })('x'), 4000, 'shared');
+  const took = Date.now() - t0;
+  check('A shutdown', 'requests and timer stoppers share ONE deadline', ended === 1 && took >= 1100 && took < 2000, 'true');
   check('A shutdown', 'default deadline is 8 s (< docker\'s 10 s stop timeout)', DEFAULT_SHUTDOWN_DEADLINE_MS, 8000);
 }
 

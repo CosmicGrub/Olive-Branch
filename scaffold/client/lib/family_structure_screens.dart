@@ -129,7 +129,7 @@ class _GuardiansOnly extends StatelessWidget {
 class FamilyContext {
   const FamilyContext({
     required this.service, required this.principal, this.actorName = 'A guardian',
-    this.childName = 'Ivy', this.yearsOld = 7, this.order,
+    this.childName = 'Ivy', this.yearsOld = 7, this.ageKnown = true, this.order,
   });
   final FamilyService service;
   final FamilyPrincipal principal;
@@ -139,7 +139,10 @@ class FamilyContext {
   /// A court-ordered rhythm, when one is known on this device (shown locked).
   final Rhythm? order;
 
-  Future<FamilyOverview> overview() => service.overview(principal, yearsOld: yearsOld, order: order);
+  /// False when [yearsOld] is only a stand-in: looking at the builder must then not fix the band her home started at.
+  final bool ageKnown;
+
+  Future<FamilyOverview> overview() => service.overview(principal, yearsOld: yearsOld, order: order, ageKnown: ageKnown);
 }
 
 void _push(BuildContext context, Widget w, VoidCallback reload) =>
@@ -666,10 +669,11 @@ class _ChangePreviewState extends State<ChangePreviewScreen> {
               Text(describeOp(widget.op, 'You'), key: const Key('previewSummary'), style: Theme.of(context).textTheme.titleMedium),
               _gap(),
               Builder(builder: (BuildContext context) {
-                final Map<String, Object?> pv = previewChange(o.released, widget.op, _timing(), o.effectiveBand, null, o.rungs, widget.ctx.service.today());
+                final Map<String, Object?> pv = previewChange(o.released, full, _timing(), o.effectiveBand, null, o.rungs, widget.ctx.service.today());
                 final bool differs = pv['differs']! as bool;
                 final ChildView before = deriveChildView(o.released, o.effectiveBand, null, o.rungs);
-                final ChildView after = deriveChildView(applyOp(o.released, full), o.effectiveBand, null, o.rungs);
+                final Map<String, Object?>? reaches = opForReleased(o.released, full);
+                final ChildView after = deriveChildView(reaches == null ? o.released : applyOp(o.released, reaches), o.effectiveBand, null, o.rungs);
                 return Card(child: Padding(padding: const EdgeInsets.all(AppSpacing.lg), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: <Widget>[
                   Row(crossAxisAlignment: CrossAxisAlignment.start, children: <Widget>[
                     _miniHome(context, 'Now', before, key: const Key('previewBefore')),
@@ -1057,7 +1061,8 @@ class _MyPeopleState extends State<MyPeopleScreen> {
       GrownupContact(id: p.id, guardianLabel: p.name, kind: _kindOf(p.name)), age: widget.age, nicknames: _nicks);
 
   Future<void> _openSheet(ChildPerson p) async {
-    final bool canCall = widget.onCall != null && (p.buttons.contains('call') || p.buttons.contains('visit'));
+    // A supervised visit is not a call she can place: 'visit' gets no button until visits have a place of their own.
+    final bool canCall = widget.onCall != null && p.buttons.contains('call');
     final bool canMsg = widget.onMessage != null && p.buttons.contains('chat');
     final bool canRename = widget.nicknames != null;
     if (!canCall && !canMsg && !canRename) return;
@@ -1216,9 +1221,13 @@ class BirthdayScreen extends StatelessWidget {
 class AgeHome34 extends StatelessWidget {
   const AgeHome34({
     super.key, required this.snapshot, required this.childName, this.onCall, this.onStories, this.onColour, this.speak,
+    this.showStories = true, this.showColour = true,
   });
   final FamilyChildSnapshot snapshot;
   final String childName;
+
+  /// False = a grown-up hid it, or her derived home does not carry it: the picture is not drawn.
+  final bool showStories, showColour;
   final void Function(BuildContext context, String personName)? onCall;
   final void Function(BuildContext context)? onStories;
   final void Function(BuildContext context)? onColour;
@@ -1270,9 +1279,9 @@ class AgeHome34 extends StatelessWidget {
           _gap(),
         ],
         Row(children: <Widget>[
-          Expanded(child: tile(const Key('age34Stories'), Icons.menu_book_outlined, 'Stories', () => onStories?.call(context))),
-          const SizedBox(width: AppSpacing.md),
-          Expanded(child: tile(const Key('age34Colour'), Icons.palette_outlined, 'Colour', () => onColour?.call(context))),
+          if (showStories) Expanded(child: tile(const Key('age34Stories'), Icons.menu_book_outlined, 'Stories', () => onStories?.call(context))),
+          if (showStories && showColour) const SizedBox(width: AppSpacing.md),
+          if (showColour) Expanded(child: tile(const Key('age34Colour'), Icons.palette_outlined, 'Colour', () => onColour?.call(context))),
         ]),
         if (snapshot.birthday?.lineShown ?? false) ...<Widget>[
           _gap(),

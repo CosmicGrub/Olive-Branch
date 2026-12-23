@@ -3,11 +3,13 @@
 // temp directory and read back.
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:olive_client/journal_screen.dart';
 import 'package:olive_client/local_services.dart';
-import 'package:olive_client/local_store.dart' show LocalNamespace, MemoryStoreBackend;
+import 'package:olive_client/local_store.dart' show LocalNamespace, LocalStore, MemoryStoreBackend;
+import 'package:olive_client/store_cipher.dart' show AesGcmStoreCipher;
 import 'package:olive_client/own_copy.dart';
 import 'package:olive_client/teen_logic.dart';
 import 'package:olive_client/teen_store.dart';
@@ -144,6 +146,23 @@ void main() {
       final Map<String, Object?> back = jsonDecode(File(r.path).readAsStringSync()) as Map<String, Object?>;
       expect(back['child'], <String, Object?>{'name': 'Ivy'});
       expect(File(r.path).readAsStringSync(), contains('Dentist'));
+    });
+
+    test('a copy that could not read everything says so, and is not a complete copy', () async {
+      final MemoryStoreBackend disk = MemoryStoreBackend();
+      final AesGcmStoreCipher cipher = AesGcmStoreCipher(AesGcmStoreCipher.newKey());
+      final LocalServices first = LocalServices(store: LocalStore(backend: disk, cipher: cipher), childId: 'ivy');
+      await first.area('journal').put('e.1', <String, Object?>{'id': '1'});
+      final OwnCopyResult whole = await saveOwnCopy(first, childName: 'Ivy', now: t0, documentsDirectory: () async => dir);
+      expect(whole.complete, isTrue);
+      for (final String n in await disk.names()) {
+        if (n.endsWith('.journal')) disk.plant(n, Uint8List.fromList(<int>[1, 2, 3]));
+      }
+      final LocalServices again = LocalServices(store: LocalStore(backend: disk, cipher: cipher), childId: 'ivy');
+      final OwnCopyResult part = await saveOwnCopy(again, childName: 'Ivy', now: t0, documentsDirectory: () async => dir);
+      expect(part.verified, isTrue);
+      expect(part.complete, isFalse, reason: 'this must never authorise removing her data');
+      expect((jsonDecode(File(part.path).readAsStringSync()) as Map<String, Object?>)['couldNotRead'], <String>['journal']);
     });
 
     test('readable areas are not reported as unread', () async {

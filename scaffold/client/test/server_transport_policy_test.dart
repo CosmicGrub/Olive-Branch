@@ -289,6 +289,31 @@ void main() {
       c.close();
     });
 
+    test('a redirect is never followed: https to http cannot carry the bearer token away', () async {
+      if (!haveOpenssl) return;
+      addTearDown(OliveTransport.resetForTesting);
+      OliveTransport.policy = const OliveTransportPolicy(release: true, allowDevCleartext: false);
+      var plainHits = 0;
+      final plain = await HttpServer.bind('127.0.0.1', 0);
+      plain.listen((req) {
+        plainHits++;
+        req.response.close();
+      });
+      final srvCtx = SecurityContext()
+        ..useCertificateChain('${tmp.path}/c.pem')
+        ..usePrivateKey('${tmp.path}/k.pem');
+      final bouncer = await HttpServer.bindSecure('127.0.0.1', 0, srvCtx);
+      bouncer.listen((req) => req.response.redirect(Uri.parse('http://localhost:${plain.port}/v1/me')));
+      final base = 'https://localhost:${bouncer.port}';
+      final c = HttpOverrides.runWithHttpOverrides(() => OliveTransport.clientFor(base), _Trusting(clientCtx));
+      final r = await c.get(Uri.parse('$base/v1/me'), headers: {'authorization': 'Bearer SECRET'});
+      expect(r.statusCode, 302);
+      expect(plainHits, 0, reason: 'the token must not follow the redirect');
+      c.close();
+      await bouncer.close(force: true);
+      await plain.close(force: true);
+    });
+
     test('a context that does not trust the certificate fails even with a matching pin', () async {
       if (!haveOpenssl) return;
       final c = createPinnedClient(PinSet([goodPin, _otherPin]),
@@ -298,4 +323,11 @@ void main() {
       c.close();
     });
   });
+}
+
+class _Trusting extends HttpOverrides {
+  _Trusting(this.ctx);
+  final SecurityContext ctx;
+  @override
+  HttpClient createHttpClient(SecurityContext? _) => super.createHttpClient(ctx);
 }

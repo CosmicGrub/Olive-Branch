@@ -676,6 +676,13 @@ await clearFixture();
   check('F expiry digest', 'a NEW expiring artifact makes a new digest', r3.recorded, 1);
   check('F expiry digest', 'now two rows (history of what was warned about)', Number((await admin.query(`SELECT count(*) AS n FROM expiry_digest WHERE child_id = $1`, [FC])).rows[0].n), 2);
 
+  // Pages smaller than one child's set: later children are still reached, and hers is still ONE digest of all of it.
+  await mk(FC2, 'photo', false, day(4), 'f/later-child');
+  const paged = await runExpiryDigestJob(pool, { now: NOWD, batchLimit: 2 });
+  check('F expiry digest', 'a small page still reaches the later child, and does not split the first one\'s set',
+    `${paged.scanned}|${paged.children}|${paged.recorded}|${paged.unchanged}`, '4|2|1|1');
+  await admin.query(`DELETE FROM expiry_digest WHERE child_id = $1`, [FC2]);
+
   let childVisible = null;
   const sess = await pool.connect();
   try {

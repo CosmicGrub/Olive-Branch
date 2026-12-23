@@ -215,7 +215,9 @@ class _JournalScreenState extends State<JournalScreen> {
     try {
       on = await widget.lock!.isOn();
     } catch (_) {
-      // An unreadable lock record behaves as no lock (the store quarantined it); the pages are sealed regardless.
+      // Could not be read just now, which is not "no lock" (a damaged record does not throw: the store sets it aside).
+      // Stay closed; the next code she tries asks again, and opens at once if there was no lock after all.
+      on = true;
     }
     if (!mounted) return;
     setState(() {

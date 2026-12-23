@@ -325,10 +325,41 @@ let NANA;
   await call('POST', `/v1/guardian-invites/${si}/confirm`, A.tok, { pin: '4821' });
   const sEdge = await admin.query(`SELECT role FROM guardianship WHERE child_id = $1 AND user_id = $2`, [CHILD_A, sitterBoot.body.userId]);
   check('C invite', 'a sitter invite yields a SITTER edge, not a guardian one', sEdge.rows[0]?.role, 'sitter');
+  // A sitter's access ends by itself, and only the parent who let them in can change the end.
+  const SAM = sitterBoot.body;
+  const hoursLeft = async () => Number((await admin.query(
+    `SELECT round(extract(epoch FROM expires_at - now()) / 3600) AS h FROM guardianship WHERE child_id = $1 AND user_id = $2`,
+    [CHILD_A, SAM.userId])).rows[0].h);
+  const samSees = async () => (await call('GET', '/v1/me/children', SAM.token)).body.children.length;
+  const renew = (tok, body, id = si) => call('POST', `/v1/guardian-invites/${id}/renew`, tok, body);
+  check('C sitter', 'with nothing chosen, access lasts 14 days', await hoursLeft(), 336);
+  check('C sitter', 'and works now', await samSees(), 1);
+  const listed = await statusOf(si);
+  check('C sitter', 'the parent sees when it ends', `${typeof listed.accessEndsAt}|${listed.canRenew}`, 'string|true');
+  check('C sitter', 'a co-parent\'s own access has no end', (await statusOf(inv1)).accessEndsAt, 'null');
+  await admin.query(`UPDATE guardianship SET expires_at = now() - interval '1 minute' WHERE child_id = $1 AND user_id = $2`, [CHILD_A, SAM.userId]);
+  check('C sitter', 'when the time is up the child is gone from their list', await samSees(), 0);
+  check('C sitter', 'and they are refused', (await call('GET', `/v1/children/${CHILD_A}/now`, SAM.token)).status, 403);
+  check('C sitter', 'the sitter cannot renew themself', (await renew(SAM.token, { pin: '1234', accessHours: 24 })).status === 200, 'false');
+  check('C sitter', 'another family cannot (404)', (await renew(B.tok, { pin: '7315', accessHours: 24 })).status, 404);
+  check('C sitter', 'renewing needs the PIN', (await renew(A.tok, { accessHours: 24 })).body?.error, 'pin_required');
+  for (const bad of [0, -1, 1.5, 337, '24', null, undefined]) {
+    check('C sitter', `a length of ${bad} is refused`, (await renew(A.tok, { pin: '4821', accessHours: bad })).body?.error, 'invalid_access_hours');
+  }
+  check('C sitter', 'none of those gave any access back', await samSees(), 0);
+  const renewed = await renew(A.tok, { pin: '4821', accessHours: 48 });
+  check('C sitter', 'the parent renews it for two days', `${renewed.status}|${await hoursLeft()}|${await samSees()}`, '200|48|1');
+  await renew(A.tok, { pin: '4821', accessHours: 2 });
+  check('C sitter', 'or makes it shorter', await hoursLeft(), 2);
+  check('C sitter', 'only a sitter\'s access is timed', (await renew(A.tok, { pin: '4821', accessHours: 2 }, inv1)).body?.error, 'not_a_sitter');
+  await admin.query(`UPDATE guardianship SET closed_at = now(), closed_reason = 'revoked' WHERE child_id = $1 AND user_id = $2`, [CHILD_A, SAM.userId]);
+  check('C sitter', 'access that was closed is not brought back by renewing', (await renew(A.tok, { pin: '4821', accessHours: 2 })).body?.error, 'access_closed');
+  await admin.query(`UPDATE guardianship SET closed_at = NULL, closed_reason = NULL WHERE child_id = $1 AND user_id = $2`, [CHILD_A, SAM.userId]);
   const sitterDays = async () => (await admin.query(
     `SELECT round(extract(epoch FROM expires_at - now()) / 86400)::int AS d FROM guardianship WHERE child_id = $1 AND user_id = $2`,
     [CHILD_A, sitterBoot.body.userId])).rows[0].d;
-  check('C sitter', 'a sitter\'s access ends by itself', await sitterDays(), 14);
+  await renew(A.tok, { pin: '4821', accessHours: 336 });
+  check('C sitter', 'the longest a parent can choose is 14 days', await sitterDays(), 14);
   check('C sitter', 'a guardian\'s does not', (await admin.query(
     `SELECT expires_at FROM guardianship WHERE child_id = $1 AND user_id = $2`, [CHILD_A, NANA.userId])).rows[0].expires_at, null);
   const reinvite = async () => {
@@ -459,6 +490,24 @@ let NANA;
   check('C closed', 'an inviter whose own edge was closed can no longer confirm -> 403', `${cc.status} ${cc.body?.error}`, '403 inviter_not_guardian');
   check('C closed', '...and no edge was created', (await admin.query(`SELECT count(*)::int n FROM guardianship WHERE user_id = $1`, [cBoot.body.userId])).rows[0].n, 0);
   await admin.query(`UPDATE guardianship SET closed_at = NULL, closed_reason = NULL WHERE child_id = $1 AND user_id = $2`, [CHILD_A2, A.userId]);
+
+  // an observer (§17.3) is read-only: no inviting, no confirming
+  const watched = (await call('POST', `/v1/children/${CHILD_A2}/guardianships`, A.tok, inviteBody(emailFor('observed')))).body.invite.id;
+  await call('POST', `/v1/guardian-invites/${watched}/accept`, null);
+  const watchedBoot = await call('POST', `/v1/guardian-invites/${watched}/bootstrap`, null, { displayName: 'Observed' });
+  track(watchedBoot.body.userId);
+  const setObserver = (v) => admin.query(`UPDATE guardianship SET observer_only = $3 WHERE child_id = $1 AND user_id = $2`, [CHILD_A2, A.userId, v]);
+  await setObserver(true);
+  const watchedInvite = await call('POST', `/v1/children/${CHILD_A2}/guardianships`, A.tok, inviteBody(emailFor('observer2')));
+  check('C observer', 'an observer-only guardian cannot invite -> 403', `${watchedInvite.status} ${watchedInvite.body?.error}`, '403 not_a_guardian_of_child');
+  const watchedConf = await call('POST', `/v1/guardian-invites/${watched}/confirm`, A.tok, { pin: '4821' });
+  check('C observer', 'an inviter who is observer-only cannot confirm -> 403', `${watchedConf.status} ${watchedConf.body?.error}`, '403 inviter_not_guardian');
+  check('C observer', '...and no edge was created', (await admin.query(`SELECT count(*)::int n FROM guardianship WHERE user_id = $1`, [watchedBoot.body.userId])).rows[0].n, 0);
+  const watchedPair = await call('POST', `/v1/children/${CHILD_A2}/device-pairing-codes`, A.tok, { pin: '4821' });
+  check('C observer', 'an observer-only guardian cannot pair a child device -> 403', `${watchedPair.status} ${watchedPair.body?.error}`, '403 not_a_guardian_of_child');
+  await setObserver(false);
+  check('C observer', 'the same invite confirms once the inviter is a full guardian again',
+    (await call('POST', `/v1/guardian-invites/${watched}/confirm`, A.tok, { pin: '4821' })).status, 200);
 
   // database-level: the new invariants hold even for a direct writer
   let dbRefused = 'accepted';

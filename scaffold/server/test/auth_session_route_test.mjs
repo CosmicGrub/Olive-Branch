@@ -132,7 +132,7 @@ function fakeQuery(sql, params = []) {
   if (/UPDATE paired_device SET last_seen_at = \$2 WHERE id = \$1/i.test(sql)) {
     const d = devices.get(params[0]); if (d) d.last_seen_at = new Date(params[1]); return [];
   }
-  if (/UPDATE paired_device SET revoked_at = COALESCE\(revoked_at, \$2\)\s+WHERE id = \$1 RETURNING id/i.test(sql)) {
+  if (/UPDATE paired_device SET revoked_at = LEAST\(revoked_at, \$2::timestamptz\)\s+WHERE id = \$1 RETURNING id/i.test(sql)) {
     const d = devices.get(params[0]);
     if (!d) return [];
     d.revoked_at = d.revoked_at ?? new Date(params[1]);

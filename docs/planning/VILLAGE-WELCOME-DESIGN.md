@@ -177,13 +177,13 @@ Never available to anyone at any preset (permanent, from the spec): the child's 
 | C13 Pause a carer | Yes | Yes (fixed) | No (fixed) | No (fixed) | No (fixed) | No |
 | P Which children | All (fixed) | Set | Set | Set | Set | n/a |
 | T Time box | Ongoing | Ongoing or set | Ongoing or set | Required, up to 14 days | Ongoing or set | Whenever the page is on screen |
-| Reach level (used by section 5) | Parent | Parent | Act | Act (C9 or C10 on) or Look (both off) | Look | None |
+| Reach level (used by section 5) | Parent | Parent | Act | Act (C4, C9 or C10 on) or Look (all three off) | Look | None |
 | Settle-in default | 72 h | 72 h | 24 h | none | none | none |
 
 Notes:
 
 - "Reach" has three values: **Look** (can only read), **Act** (can write, unlock a tablet, or reach the child), **Parent** (equal say). It is computed from the capabilities, not chosen: any of C4, C6, C8, C9, C10 on makes the reach Act; C11 or C12 on, or tier Parent, makes it Parent.
-- A "Visit" with C9 or C10 on is an Act-reach carer, so it needs the Act-level approvals, with a shorter request lifetime (section 5).
+- A "Visit" with C4, C9 or C10 on is an Act-reach carer, so it needs the Act-level approvals, with a shorter request lifetime (section 5).
 - The Helper page has no key. Its "capabilities" are simply the words the parent typed on the page. Nothing here changes how those pages work today.
 - Nobody except a Parent ever has C5, C6 or C11, by design: the rule that only parents shape the family's settings and money stays true however many people are welcomed.
 
@@ -251,7 +251,7 @@ The honest limit of an agreement: it holds because both parents' devices honour 
 | **Parent with limits** (new person) | Any parent | ALL existing parents | ALL of them, and the new person accepts the exact limits (4.5a) | No (floor) | Lapses | 14 days | Accept the limits | 72 h |
 | **Limits agreement** (existing parent) | Any parent | The limited parent (plus any other parents) | The limited parent's signature, and a 24 hour think-it-over | No | Lapses | 14 days | n/a | n/a |
 | **Trusted carer** (Act reach) | Any parent | ALL parents | ALL parents by default. Family may set it to ONE parent (the proposer) | Yes, by a switch with a plain warning, and only by the current rule's approvals | Lapses | 7 days | Accept | 24 h |
-| **Visit** carer with C9 or C10 (Act reach, time-boxed up to 14 days) | Any parent | ALL parents by default | As above | Yes, as above | Lapses. If the weekend arrives, no access | 3 days | Accept | none |
+| **Visit** carer with C4, C9 or C10 (Act reach, time-boxed up to 14 days) | Any parent | ALL parents by default | As above | Yes, as above | Lapses. If the weekend arrives, no access | 3 days | Accept | none |
 | **View only** carer (Look reach) | Any parent | ONE parent (the proposer) | The proposer's yes | Yes: may be raised to ALL | n/a | 7 days | Accept | none |
 | **Visit** carer, Look only | Any parent | ONE parent | The proposer's yes | Yes: may be raised to ALL | n/a | 3 days | Accept | none |
 | **Helper page** (no account) | Any parent | None | None. It grants nothing; it is a page held up on a screen | n/a | n/a | n/a | n/a | n/a |
@@ -480,9 +480,9 @@ This section is precise because the mockups and the build PRs will cite it.
 - An activation is valid only if its approval set covers the proposal's fixed electorate under the proposal's own rule. A later change in the policy does not change an older proposal.
 - A `welcome.vote(no)` from a required voter ends the proposal at once and deterministically on every device.
 - A `pause` always wins over a concurrent `resume` or `add` (same direction as the identity design's "removals win over adds").
-- A time box and an expiry are evaluated by the verifying device's own clock; a device whose clock is wrong can only make things look later-pending, never active-when-it-should-not-be (7.4).
+- A time box and an expiry are evaluated by the verifying device's own clock; this is not fail-safe. Changing the carer's own clock gains nothing, but a verifying tablet whose clock is behind accepts an expired carer until its own clock reaches the end time, and a slow parent phone can activate a proposal after its real expiry. This is a residual risk. To shrink it, a device never treats now as earlier than the latest signed time it has seen in the ledger, and an ending that matters at once uses `access.end` or a pause, not the time box.
 - A limit on a parent is effective only if the ledger contains the limited parent's own signature on exactly those limits.
-- A child device's key is never a valid signer for any of these. A carer's key is a valid signer only for its own `welcome.accept`.
+- A child device's key is never a valid signer for any of these. A carer's key is a valid signer only for entries about itself that add nothing: its own `welcome.accept`, its own `access.end` (6.2) and a `limits.tighten` on its own profile (4.3). Anything about another person, or that widens access, is refused.
 
 ### 10.3 What a pending person holds
 

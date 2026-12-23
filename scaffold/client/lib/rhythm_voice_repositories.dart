@@ -25,6 +25,7 @@
 //  - the child principal (and only her own id) ticks, picks a weather, and
 //    manages her own worries; a guardian cannot read her weather (`child_only`)
 //    and sees ONLY the worries she chose to show.
+import 'dart:async';
 import 'dart:convert';
 
 import 'family_structure_logic.dart' show FamilyPrincipal, canEditStructure;
@@ -270,9 +271,25 @@ class RhythmVoiceService {
     return _run(body);
   }
 
+  /// Each load-change-save is one whole step: two quick taps never both start
+  /// from the same saved copy, which would lose one of them.
+  Future<void>? _tail;
+  Future<T> _oneAtATime<T>(Future<T> Function() body) async {
+    final Future<void>? before = _tail;
+    final Completer<void> mine = Completer<void>();
+    _tail = mine.future;
+    try {
+      if (before != null) await before;
+      return await body();
+    } finally {
+      if (identical(_tail, mine.future)) _tail = null;
+      mine.complete();
+    }
+  }
+
   Future<RvResult> _run(Future<void> Function() body) async {
     try {
-      await body();
+      await _oneAtATime(body);
       return const RvResult.ok();
     } on RvRefused catch (e) {
       return RvResult.no(e.reason);
@@ -427,6 +444,10 @@ class RhythmVoiceService {
   /// refused here too: this is the grown-up's window, nothing else.
   Future<List<Worry>> worriesShownToGrownUp(FamilyPrincipal? p) async {
     if (!_isGuardian(p)) throw const RvRefused('guardian_only');
+    return _oneAtATime(_openGrownUpWindow);
+  }
+
+  Future<List<Worry>> _openGrownUpWindow() async {
     final List<Worry> box = await worries.load();
     final List<Worry> shown = shownToGrownUp(box);
     // Remember (privately, for her) that a grown-up's window opened on these, so

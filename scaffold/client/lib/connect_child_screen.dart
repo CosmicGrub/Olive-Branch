@@ -178,7 +178,8 @@ class _ConnectChildScreenState extends State<ConnectChildScreen> {
       return;
     }
     setState(() { _working = true; _message = null; });
-    final PinCheck c = await widget.pin.verify(_pin.text);
+    final String pin = _pin.text; // the one that is checked is the one that is used, whatever the box says by then
+    final PinCheck c = await widget.pin.verify(pin);
     if (!mounted) return;
     if (!c.ok) {
       _pin.clear();
@@ -192,7 +193,6 @@ class _ConnectChildScreenState extends State<ConnectChildScreen> {
       });
       return;
     }
-    final String pin = _pin.text;
     _pin.clear();
     final DeviceKey key = await DeviceKey.loadOrCreate(widget.deviceKeys);
     final PairingPictureRepository? picRepo = widget.pictures;
@@ -245,6 +245,7 @@ class _ConnectChildScreenState extends State<ConnectChildScreen> {
       _window = w;
       _host = host;
       _qr = qr;
+      _myPicture = null; // a picture shown for the last window says nothing about this one
       _working = false;
       _stage = _Stage.waiting;
       if (host == null) _message = 'Could not open this on the network right now.';
@@ -283,8 +284,15 @@ class _ConnectChildScreenState extends State<ConnectChildScreen> {
         case WindowState.declined:
           _stage = _Stage.intro;
         case WindowState.closed:
-          // A window closes right after it hands the credential over: only THEN is it connected.
-          _stage = (_stage == _Stage.sending) ? _Stage.done : _Stage.intro;
+          // Connected only if the window really handed the credential over; it can also run out while sending.
+          if (w.handedOver) {
+            _stage = _Stage.done;
+          } else {
+            if (_stage == _Stage.sending) {
+              _message = "This window closed before ${widget.childName}'s device answered. It is not connected. You can try again.";
+            }
+            _stage = _Stage.intro;
+          }
         case WindowState.open:
           _stage = _Stage.waiting;
       }

@@ -1,11 +1,13 @@
 // OLIVE BRANCH — the optional family account, on screen. MASTERFILE section 8.5.13. Every screen is driven against the
 // in-memory server that checks each request against the real route table (test/support/).
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show MethodCall, SystemChannels;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:olive_client/auth_session.dart';
 import 'package:olive_client/device_identity.dart';
 import 'package:olive_client/family_account_store.dart' show JoinStage, PendingJoin;
@@ -251,6 +253,49 @@ void main() {
       expect(find.textContaining('Robin joined as parent or guardian'), findsOneWidget);
     });
 
+    testWidgets('a sitter: the parent picks how long, sees when it ends, and can change it with the PIN', (t) async {
+      await size(t);
+      final Phone sam = await signedUp('Sam');
+      final AccountChild kid = await sam.act((s) => s.addChild(
+          displayName: 'Ivy', birthDate: DateTime(2019, 3, 4), homeTz: 'America/Chicago', pin: '4821'));
+      final CreatedInvite inv = await sam.act((s) => s.createInvite(
+          childId: kid.id, role: 'sitter', label: 'Jo', email: 'jo@example.com', pin: '4821'));
+      final Phone jo = Phone(server);
+      await jo.act((s) => s.joinAsNew(inviteCode: inv.code, displayName: 'Jo'));
+      AuthSession.use(sam.session);
+      await pumpHub(t, sam);
+      await tapKey(t, 'waiting_${inv.code}');
+      Future<int> hoursLeft() async =>
+          (server.invites[inv.code]!.accessEndsAt!.difference(server.now()).inMinutes / 60).round();
+      Future<void> pick(String label) async {
+        await tapKey(t, 'sitterTime');
+        await t.pumpAndSettle();
+        await t.tap(find.text(label).last);
+        await t.pumpAndSettle();
+      }
+
+      expect(find.text('1 day'), findsOneWidget, reason: 'a day unless the parent says otherwise');
+      await pick('12 hours');
+      await type(t, 'confirmPin', '4821');
+      await tapKey(t, 'submitConfirm');
+      expect(await hoursLeft(), 12);
+      expect(find.textContaining('Their access ends'), findsOneWidget);
+      await tapKey(t, 'renew_${inv.code}');
+      await pick('3 days');
+      await type(t, 'confirmPin', '0000');
+      await tapKey(t, 'submitConfirm');
+      expect(problemText(t), "That PIN isn't right.");
+      expect(await hoursLeft(), 12);
+      await type(t, 'confirmPin', '4821');
+      await tapKey(t, 'submitConfirm');
+      expect(await hoursLeft(), 72);
+      server.invites[inv.code]!.accessEndsAt = server.now().subtract(const Duration(hours: 1));
+      await t.pumpWidget(const SizedBox());
+      await pumpHub(t, sam);
+      expect(find.textContaining('Their access ended'), findsOneWidget);
+      expect(find.byKey(Key('renew_${inv.code}')), findsOneWidget, reason: 'it can be given again');
+    });
+
     testWidgets('turning them away is one tap and needs no PIN; they can be told no without being shamed', (t) async {
       await size(t);
       final Phone sam = await signedUp('Sam');
@@ -399,6 +444,52 @@ void main() {
       await tapKey(t, 'lookUpInvite');
       expect(problemText(t), contains("wasn't found"));
       expect(find.byKey(const Key('lookUpInvite')), findsOneWidget);
+    });
+
+    testWidgets('a signed-in phone with no invite open can enter one, with the account it has', (t) async {
+      await size(t);
+      final (Phone _, AccountChild _, CreatedInvite inv) = await sent();
+      AuthSession.use(null);
+      final FakeUser robinUser = server.addUser('Robin', email: 'robin@example.com', pin: '5921');
+      final Phone robin = Phone(server);
+      final String dev = server.mintDevice(robinUser.id);
+      await robin.identities.save(DeviceIdentity(
+          sessionToken: server.sessionFor(robinUser.id), deviceId: dev, role: 'guardian', targetId: robinUser.id,
+          deviceCredential: server.devices[dev]!.credential));
+      await pumpHub(t, robin);
+      await tapKey(t, 'tileJoin');
+      await type(t, 'inviteCodeIn', inv.code);
+      await tapKey(t, 'lookUpInvite');
+      expect(find.byKey(const Key('useMyAccount')), findsOneWidget);
+    });
+
+    testWidgets('leaving a form while its request is out is quiet, whether it works or fails', (t) async {
+      await size(t);
+      for (final bool works in <bool>[true, false]) {
+        AuthSession.use(null);
+        final Completer<void> gate = Completer<void>();
+        final FamilyAccountService slow = FamilyAccountService(
+            baseUrl: kBase, identityStore: DeviceIdentityStore(storage: MemSecure()), now: server.now,
+            client: MockClient((http.Request r) async {
+              await gate.future;
+              if (!works) throw http.ClientException('no route');
+              return server.client.send(r).then(http.Response.fromStream);
+            }));
+        server.addAllowance(kCode);
+        await t.pumpWidget(const SizedBox());
+        await t.pumpWidget(MaterialApp(home: CreateAccountScreen(service: slow, suggestedName: 'Sam', suggestedZone: 'America/Chicago')));
+        await t.pumpAndSettle();
+        await type(t, 'allowanceCode', kCode);
+        await type(t, 'accountPin', '4821');
+        await type(t, 'accountPin2', '4821');
+        await t.ensureVisible(find.byKey(const Key('submitCreateAccount')));
+        await t.tap(find.byKey(const Key('submitCreateAccount')));
+        await t.pump();
+        await t.pumpWidget(const SizedBox());
+        gate.complete();
+        await t.pump(const Duration(seconds: 1));
+        expect(t.takeException(), isNull);
+      }
     });
 
     testWidgets('an invite opened and not finished is offered again on a signed-in phone too', (t) async {

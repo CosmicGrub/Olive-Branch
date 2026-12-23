@@ -162,8 +162,11 @@ LocalStoreLocalFamilyRepository _localFamilies() =>
 /// connected phone cannot find out who she is: earlier data may be another child's, so it is not given to anyone yet.
 @visibleForTesting
 Future<void> showLocalChild({bool adopt = true}) async {
-  final String? linked = await _safe(_localFamilies().loadChildScope, null);
-  await _showChild(linked ?? (adopt ? kLocalChildScope : kUnknownChildScope),
+  final LocalStoreLocalFamilyRepository families = _localFamilies();
+  final String? linked = await _safe(families.loadChildScope, null);
+  // A family made on this phone keeps its own card even then: that place never held anyone else's.
+  final bool own = adopt || await _safe(families.load, null) != null;
+  await _showChild(linked ?? (own ? kLocalChildScope : kUnknownChildScope),
       adopt ? const <String>[kPendingDeviceScope, kUnknownChildScope, kLiveChildId] : const <String>[]);
 }
 
@@ -233,18 +236,22 @@ Future<void> bootLiveGuardian({required String guardianId, required AuthSession 
   if (session.hasEnded) return;
   // No child to show: the family's own home on this phone keeps working, with the account page one tap away in
   // Settings. With no such home, finish setting up the account, or say plainly that the server could not be asked.
+  void again() => unawaited(bootLiveGuardian(guardianId: guardianId, session: AuthSession.current ?? session));
   if (childId == null && entry == GuardianEntry.home) {
     if (family != null) {
       runApp(OliveLocalGuardian(initialTheme: initialTheme,
-          controller: GuardianLocalController(local, family: family, onConnect: _openConnect, onAccount: _openAccount)));
+          controller: GuardianLocalController(local, family: family, onConnect: _openConnect, onAccount: _openAccount,
+              onRetry: child is LiveChildUnknown ? again : null, onCleared: again)));
     } else {
       runApp(GuardianNoChildApp(
           notAdded: child is LiveChildNotAdded,
-          onAgain: () => unawaited(bootLiveGuardian(guardianId: guardianId, session: AuthSession.current ?? session))));
+          onAgain: again));
     }
     return;
   }
-  final GuardianLocalController controller = GuardianLocalController(local, family: family);
+  // A server that could not be asked can be asked again from the local home; a connected home has its own retry.
+  final GuardianLocalController controller = GuardianLocalController(local,
+      family: family, onRetry: serverHasPin == null ? again : null, onCleared: again);
   // Offline (the server could not be asked) with a local family: its own home, not an error.
   if (serverHasPin == null && entry == GuardianEntry.home && family != null) {
     runApp(OliveLocalGuardian(initialTheme: initialTheme, controller: controller));
@@ -339,7 +346,9 @@ Future<void> bootGuardianFlow(DeviceRole role, {bool reuseStorage = false}) asyn
   if (family != null && pinSet) {
     unawaited(_startUpdater());
     final GuardianLocalController controller =
-        GuardianLocalController(local, family: family, onConnect: _openConnect, onAccount: _openAccount);
+        GuardianLocalController(local, family: family, onConnect: _openConnect, onAccount: _openAccount,
+            // Storage is opened again too: the key that sealed it was erased with it.
+            onCleared: () => unawaited(bootGuardianFlow(role)));
     runApp(OliveLocalGuardian(initialTheme: defaultAppTheme, controller: controller));
     return;
   }

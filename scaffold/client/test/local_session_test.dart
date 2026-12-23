@@ -73,6 +73,14 @@ void main() {
       client.close();
     });
 
+    test('a second address that cannot be opened closes the first one too and is an ordinary failure', () async {
+      final server = LocalSessionServer(onTurnReceived: (_) {}, allowLoopback: true,
+          bindAddresses: <InternetAddress>[InternetAddress.loopbackIPv4, InternetAddress('203.0.113.7')]);
+      await expectLater(server.start(), throwsA(isA<LocalSessionException>()));
+      expect(server.port, isNull);
+      expect(server.isListening, isFalse);
+    });
+
     test('sending to a real, closed port fails honestly, not silently', () async {
       // A server that was started and stopped -- the real "peer went
       // offline" case, using a genuinely closed real socket rather than a

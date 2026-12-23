@@ -19,6 +19,18 @@ import 'package:olive_client/family_account_store.dart';
 import 'support/account_rig.dart';
 import 'support/fake_identity_server.dart';
 
+/// A client that, like a real one, cannot be used once it is closed.
+class _Closing extends http.BaseClient {
+  _Closing(this._inner);
+  final http.Client _inner;
+  bool _closed = false;
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest r) =>
+      _closed ? Future<http.StreamedResponse>.error(http.ClientException('client is closed')) : _inner.send(r);
+  @override
+  void close() => _closed = true;
+}
+
 void main() {
   late FakeIdentityServer server;
   setUp(() {
@@ -201,6 +213,17 @@ void main() {
   });
 
   group('sign-up', () {
+    test('leaving the account page does not cut off the sign-in it made', () async {
+      server.addAllowance(kCode);
+      await http.runWithClient(() async {
+        final FamilyAccountService page = FamilyAccountService(
+            baseUrl: kBase, identityStore: DeviceIdentityStore(storage: MemSecure()), now: server.now);
+        await page.signUp(allowanceCode: kCode, displayName: 'Sam', homeTz: 'America/Chicago', pin: '4821');
+        page.dispose();
+        expect(await AuthSession.current!.refresh(), isNotEmpty);
+      }, () => _Closing(server.client));
+    });
+
     test('makes the account, keeps the sign-in key, and sends only what the real handler reads', () async {
       final Phone p = await signedUp('Sam');
       final RecordedRequest r = server.requests.single;
@@ -419,6 +442,18 @@ void main() {
       expect((await robin.record.load())!.childId, w.child.id);
       ss = await w.inviter.act((s) => s.snapshot());
       expect(ss.invites.single.state, InviteState.confirmed);
+    });
+
+    test('a grown-up who is not a guardian still gets the family page: only a guardian\'s invites are asked for', () async {
+      final ({Phone inviter, AccountChild child, CreatedInvite invite}) w = await invited();
+      final Phone robin = Phone(server);
+      await robin.act((s) => s.joinAsNew(inviteCode: w.invite.code, displayName: 'Robin'));
+      await w.inviter.act((s) => s.confirmInvite(w.invite.code, '4821'));
+      server.roles['${w.child.id}|${(await robin.identities.load())!.targetId}'] = 'sitter';
+      final AccountSnapshot s = await robin.act((s) => s.snapshot());
+      expect(s.serverReached, isTrue);
+      expect(s.children.single.role, 'sitter');
+      expect(s.invites, isEmpty);
     });
 
     test('the inviter can turn them away; the other person is told gently and the join is forgotten', () async {

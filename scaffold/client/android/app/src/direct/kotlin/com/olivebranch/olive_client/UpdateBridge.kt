@@ -211,13 +211,18 @@ object UpdateBridge {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_REQUIRED)
         }
-        val id = installer.createSession(params)
-        val session = installer.openSession(id)
+        // The phone may refuse to create or open a session (no room, too many open ones). That is an answer for Dart like
+        // any other refusal, so both calls sit inside the try.
+        var id = -1
+        var session: PackageInstaller.Session? = null
         try {
+            id = installer.createSession(params)
+            val open = installer.openSession(id)
+            session = open
             val md = MessageDigest.getInstance("SHA-256")
             var copied = 0L
             file.inputStream().use { input ->
-                session.openWrite("olive.apk", 0, size).use { out ->
+                open.openWrite("olive.apk", 0, size).use { out ->
                     val buf = ByteArray(64 * 1024)
                     while (true) {
                         val n = input.read(buf)
@@ -227,7 +232,7 @@ object UpdateBridge {
                         md.update(buf, 0, n)
                         out.write(buf, 0, n)
                     }
-                    session.fsync(out)
+                    open.fsync(out)
                 }
             }
             if (copied != size || hex(md.digest()) != sha256) throw IllegalStateException("not the verified file")
@@ -239,16 +244,16 @@ object UpdateBridge {
             val pending = PendingIntent.getBroadcast(
                 context, id, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
             )
-            session.commit(pending.intentSender)
+            open.commit(pending.intentSender)
             return "waiting"
         } catch (e: Exception) {
             try {
-                session.abandon()
+                if (id >= 0) installer.abandonSession(id)
             } catch (ignored: Exception) {
             }
             return "refused"
         } finally {
-            session.close()
+            session?.close()
         }
     }
 

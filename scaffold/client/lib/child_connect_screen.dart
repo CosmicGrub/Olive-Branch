@@ -218,7 +218,8 @@ class _ChildConnectScreenState extends State<ChildConnectScreen> {
       _stage = _Stage.hello;
     });
     _helloTimer = Timer(widget.helloFor, () {
-      if (!mounted) return;
+      // Only the picture itself times out. Once a window is chosen this must not clear the keypad or the match.
+      if (!mounted || _stage != _Stage.hello) return;
       setState(() {
         _reset();
         _stage = _Stage.card;

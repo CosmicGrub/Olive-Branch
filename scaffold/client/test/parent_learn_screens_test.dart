@@ -4,6 +4,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:olive_client/guardian_more.dart';
+import 'package:olive_client/local_services.dart';
 import 'package:olive_client/parent_learn_logic.dart';
 import 'package:olive_client/parent_learn_screens.dart';
 import 'package:olive_client/parent_learn_store.dart';
@@ -23,7 +24,28 @@ Future<void> _pump(WidgetTester t, Widget w) async {
 Widget _home(LearnStore s, {LearnPrincipal p = guardian, int? age = 6}) => LearnHomeScreen(
     principal: p, store: s, childAge: age, clock: () => DateTime(2026, 11, 7));
 
+class _OnThisPhone extends MemoryLearnStore {
+  @override
+  bool get sharesRules => false;
+}
+
 void main() {
+  testWidgets('with the store the app really ships, nothing says a rule reaches the other guardian', (t) async {
+    expect(LocalStoreLearnStore(LocalServices.memory().area('learn', ownerId: 'g1')).sharesRules, isFalse);
+    final LearnStore s = _OnThisPhone(); // the same answer, without the sealed store's real-time work
+    await s.saveSettings(const LearnSettings(rulesList: true));
+    await _pump(t, _home(s));
+    expect(find.textContaining('The other guardian does not see it'), findsOneWidget);
+    expect(find.textContaining('shared with the other guardian'), findsNothing);
+    await _pump(t, RulesScreen(principal: guardian, store: s));
+    await t.enterText(find.byKey(const Key('ruleText')), 'Bed at eight');
+    await t.tap(find.byKey(const Key('ruleAdd')));
+    await t.pumpAndSettle();
+    expect(find.byKey(const Key('shareConfirmDialog')), findsNothing);
+    expect(find.text('Added. It is only on this phone.'), findsOneWidget);
+    expect(find.text('Bed at eight'), findsOneWidget);
+  });
+
   group('storage seam', () {
     test('a child principal is refused everywhere', () async {
       final MemoryLearnStore s = MemoryLearnStore(principal: child);

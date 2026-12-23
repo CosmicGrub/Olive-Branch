@@ -2,6 +2,7 @@
 // manifest, resumable downloads with their guards, the install checks (including the signing certificate), the other
 // side of a restart (what's new, an install that did not finish), the minimum-supported notice that never locks, the
 // hand-over between family phones, and the Google Play flavor. MASTERFILE 7.24.
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -670,6 +671,19 @@ void main() {
       expect(again.phase, UpdatePhase.installing);
     });
 
+    test('found, restarted, then downloaded: still there after another restart with no network', () async {
+      await rig.publish(apk);
+      await (await started()).checkNow();
+      final AppUpdater second = await started(u: rig.updater());
+      expect(second.phase, UpdatePhase.available);
+      await second.downloadNow();
+      expect(await second.stagedForHandover(), isNotNull);
+      rig.transport.manifests.clear();
+      rig.transport.files.clear();
+      final AppUpdater third = await started(u: rig.updater());
+      expect(third.phase, UpdatePhase.ready);
+    });
+
     test('a leftover manifest that no longer verifies is swept away, never trusted', () async {
       await rig.publish(apk);
       final AppUpdater u = await started();
@@ -776,6 +790,44 @@ void main() {
       await u.setChannel('stable');
       expect(u.channel, 'stable');
       expect(u.state.channel, isNull, reason: 'the default channel is stored as "no choice"');
+    });
+
+    test('changing the channel takes the other channel\'s update off the table, downloaded, downloading or queued', () async {
+      rig.transport.manifests[kManifestUrl] = encodeDoc(await rig.signer.sign(await draftFor(apk, channel: 'beta')));
+      rig.transport.files[kPrimary] = FileBehavior(apk);
+      final AppUpdater u = await started();
+      Future<void> findBeta() async {
+        await u.setChannel('beta');
+        await u.checkNow();
+        expect(u.phase, UpdatePhase.available);
+      }
+
+      await findBeta();
+      await u.downloadNow();
+      expect(u.phase, UpdatePhase.ready);
+      await u.setChannel('stable');
+      expect(u.phase, UpdatePhase.idle);
+      expect(u.manifest, isNull);
+      await u.install();
+      await u.downloadNow();
+      expect(u.phase, UpdatePhase.idle);
+
+      await findBeta();
+      bool switched = false;
+      void once() {
+        if (u.phase == UpdatePhase.downloading && !switched) {
+          switched = true;
+          unawaited(u.setChannel('stable'));
+        }
+      }
+
+      u.addListener(once);
+      await u.downloadNow();
+      u.removeListener(once);
+      expect(switched, isTrue);
+      expect(u.phase, UpdatePhase.idle);
+      expect(u.manifest, isNull);
+      expect(u.state.queuedVersionCode, isNull);
     });
   });
 
@@ -885,6 +937,13 @@ void main() {
       expect(u.phase, UpdatePhase.ready);
       await u.finishPlayUpdate();
       expect(r.play.completes, 1);
+    });
+
+    test('an update Play already downloaded before a restart is offered as "ready to restart"', () async {
+      final (Rig r, AppUpdater u) = await playRig();
+      r.play.info = const PlayUpdateInfo(available: true, versionCode: 5200, flexibleAllowed: true, downloaded: true);
+      await u.checkNow();
+      expect(u.phase, UpdatePhase.ready);
     });
 
     test('declined or failed in Play: back to "an update is available", or an honest failure; nothing is left pending', () async {

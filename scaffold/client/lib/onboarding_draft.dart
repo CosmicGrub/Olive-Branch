@@ -110,18 +110,68 @@ class LocalOnboardingDraftRepository implements OnboardingDraftRepository {
   final LocalNamespace _ns;
   static const String _key = 'draft';
 
+  /// Answers the disk would not take, by area, for the rest of this run: every repository over the same area sees them,
+  /// so connecting right afterwards does not ask her again.
+  static final Map<String, OnboardingDraft> _held = <String, OnboardingDraft>{};
+
+  /// The child each held answer is tied to, by area ([bindTo]).
+  static final Map<String, String> _heldChild = <String, String>{};
+
+  /// Clearing this device's data clears these too.
+  static void forgetHeld() {
+    _held.clear();
+    _heldChild.clear();
+  }
+
   @override
   Future<OnboardingDraft?> load() async {
+    final OnboardingDraft? held = _held[_ns.spec.name];
+    if (held != null) return held;
     final Object? raw = await _ns.get(_key);
     if (raw is! Map) return null;
     return OnboardingDraft.fromJson(Map<String, Object?>.from(raw));
   }
 
   @override
-  Future<void> save(OnboardingDraft draft) => _ns.put(_key, draft.toJson());
+  Future<void> save(OnboardingDraft draft) async {
+    _heldChild.remove(_ns.spec.name); // new answers belong to whoever is paired next
+    try {
+      await _ns.delete(_childKey);
+      await _ns.put(_key, draft.toJson());
+      _held.remove(_ns.spec.name);
+    } catch (_) {
+      _held[_ns.spec.name] = draft;
+      rethrow;
+    }
+  }
 
   @override
-  Future<void> clear() => _ns.delete(_key);
+  Future<void> clear() async {
+    _held.remove(_ns.spec.name);
+    _heldChild.remove(_ns.spec.name);
+    await _ns.delete(_key);
+    await _ns.delete(_childKey);
+  }
+
+  static const String _childKey = 'draftChild';
+
+  /// Ties a waiting draft to the first child this device is paired as. A draft that is already another child's (the
+  /// delivery never got through, and the device was then paired again) is dropped: it is not this child's answer.
+  /// Answers the disk would not take are tied in memory, like the answers themselves.
+  Future<void> bindTo(String childId) async {
+    final bool held = _held.containsKey(_ns.spec.name);
+    if (!held && await _ns.get(_key) == null) return;
+    final Object? owner = held ? _heldChild[_ns.spec.name] : await _ns.get(_childKey);
+    if (owner == null) {
+      if (held) {
+        _heldChild[_ns.spec.name] = childId;
+      } else {
+        await _ns.put(_childKey, childId);
+      }
+    } else if (owner != childId) {
+      await clear();
+    }
+  }
 }
 
 /// What one attempt to deliver the draft came to.

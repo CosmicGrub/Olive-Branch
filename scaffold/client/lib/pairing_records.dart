@@ -45,8 +45,9 @@ class LocalStoreChildPairingRepository implements ChildPairingRepository {
     if (raw is! Map) return null;
     final PairingCert? cert = PairingCert.fromJson(raw['cert']);
     final Object? apk = raw['apk'], an = raw['an'], cn = raw['cn'];
-    final LocalPinRecord? v = await _unlock.load();
     final bool phoneOnly = raw['po'] == true;
+    // Phone-only means no code, whatever is still lying in the unlock area.
+    final LocalPinRecord? v = phoneOnly ? null : await _unlock.load();
     if (cert == null || apk is! String || an is! String || cn is! String || (v == null && !phoneOnly)) return null;
     try {
       final Uint8List key = unb64(apk);

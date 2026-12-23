@@ -505,16 +505,66 @@ class ScreenShareViewer extends StatefulWidget {
   State<ScreenShareViewer> createState() => _ScreenShareViewerState();
 }
 
-class _ScreenShareViewerState extends State<ScreenShareViewer> {
+class _ScreenShareViewerState extends State<ScreenShareViewer> with WidgetsBindingObserver {
+  Timer? _expiry;
+  StreamSubscription<void>? _removed;
+  bool _gone = false;
+
   @override
   void initState() {
     super.initState();
-    unawaited(widget.service.markSeen(widget.share.idHex));
+    WidgetsBinding.instance.addObserver(this);
+    _checkExpiry();
+    _removed = widget.service.removed.listen((_) => unawaited(_checkTakenBack()));
+    unawaited(_checkTakenBack());
+    if (!_gone) unawaited(widget.service.markSeen(widget.share.idHex));
+  }
+
+  // A timer does not run while the phone sleeps, so look again on the way back.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) return;
+    _checkExpiry();
+    unawaited(_checkTakenBack());
+  }
+
+  Future<void> _checkTakenBack() async {
+    if (_gone || !await widget.service.isGone(widget.share) || !mounted) return;
+    setState(() => _gone = true);
+  }
+
+  void _checkExpiry() {
+    _expiry?.cancel();
+    if (_gone) return;
+    final Duration left = widget.service.timeLeft(widget.share);
+    if (left > Duration.zero) {
+      _expiry = Timer(left, _checkExpiry);
+    } else {
+      _gone = true;
+      if (mounted) setState(() {});
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _expiry?.cancel();
+    unawaited(_removed?.cancel());
+    super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     final ReceivedShare r = widget.share;
+    if (_gone) {
+      return SensitiveScreen(
+        child: Scaffold(
+          appBar: AppBar(title: Text('From ${r.fromName}')),
+          body: const SafeArea(
+              child: Padding(padding: EdgeInsets.all(16), child: Text('This picture has gone.', key: Key('viewerGone')))),
+        ),
+      );
+    }
     return SensitiveScreen(
       child: Scaffold(
         appBar: AppBar(title: Text('From ${r.fromName}')),

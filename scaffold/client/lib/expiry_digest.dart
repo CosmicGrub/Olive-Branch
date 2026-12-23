@@ -133,8 +133,8 @@ List<DigestEntry> readExpiryDigests(Object? body, DateTime now) {
       if (id is! String || kind is! String || at is! String) continue;
       final DateTime? exp = DateTime.tryParse(at);
       if (exp == null) continue;
-      final int left = (exp.difference(now).inHours / 24).ceil();
-      if (left <= 0) continue;
+      if (!exp.isAfter(now)) continue;
+      final int left = (exp.difference(now).inMicroseconds / Duration.microsecondsPerDay).ceil();
       final DigestEntry? seen = byId[id];
       if (seen == null || exp.isBefore(seen.expiresAt)) {
         byId[id] = DigestEntry(artifactId: id, kind: kind, expiresAt: exp, daysLeft: left);

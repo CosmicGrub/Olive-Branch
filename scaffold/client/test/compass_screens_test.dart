@@ -2,6 +2,8 @@
 // suggestions, the suites shelf and the two profiles. Nothing is switched on
 // without a guardian's tap, "not sure" and "not now" remember nothing, the shelf
 // shows on/off and never use, and a child principal is refused at every screen.
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:olive_client/access_settings.dart';
@@ -112,6 +114,23 @@ void main() {
       final CompassAnswers a = (await svc.load(guardian)).answers;
       expect(a.who, <String>{'twoHomes', 'siblings'});
       expect(a.needs, <String>{'quiet'});
+    });
+
+    testWidgets('nothing can be saved before the saved answers are read, so nothing is wiped', (WidgetTester t) async {
+      await big(t);
+      final CompassService svc = _Rig().service();
+      await svc.saveAnswers(guardian, const CompassAnswers(needs: <String>{'quiet'}));
+      final Completer<List<String>> slow = Completer<List<String>>();
+      await t.pumpWidget(app(CompassQuestionScreen(
+          step: CompassStep.who, childName: 'Ivy', service: svc, principal: guardian, hints: () => slow.future)));
+      await t.pump();
+      await t.tap(find.byKey(const Key('compassSave')));
+      await t.tap(find.byKey(const Key('compassNotSure')));
+      await t.pump();
+      expect((await svc.load(guardian)).answers.needs, <String>{'quiet'});
+      slow.complete(const <String>[]);
+      await t.pumpAndSettle();
+      expect(t.widget<FilledButton>(find.byKey(const Key('compassSave'))).onPressed, isNotNull);
     });
 
     testWidgets('step 2 shows supports, never a diagnosis, and a re-opened step shows what was chosen', (WidgetTester t) async {

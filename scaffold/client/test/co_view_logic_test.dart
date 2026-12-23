@@ -41,6 +41,7 @@ TickMsg _tick(Map<String, dynamic> m) => TickMsg(seq: (m['seq'] as num).toInt(),
 Map<String, Object?>? _stepJson(FollowerAction a) => switch (a.kind) {
       FollowerKind.none => {'action': 'none'},
       FollowerKind.pause => {'action': 'pause'},
+      FollowerKind.play => {'action': 'play', 'to': a.to, 'rate': a.rate},
       FollowerKind.rate => {'action': 'rate', 'rate': a.rate},
       FollowerKind.seek => {'action': 'seek', 'to': a.to},
     };
@@ -157,7 +158,8 @@ void main() {
         final got = followerStep(
           tick: a['tick'] == null ? null : _tick(a['tick'] as Map<String, dynamic>),
           receivedAtMs: _num(a['receivedAtMs']), nowMs: _num(a['nowMs']),
-          localPos: _num(a['localPos']), offsetMs: _num(a['offsetMs']));
+          localPos: _num(a['localPos']), offsetMs: _num(a['offsetMs']),
+          localPaused: a['localPaused'] == true, localRate: a['localRate'] == null ? null : _num(a['localRate']));
         _same(_stepJson(got), steps[i]['expect'], 'step');
       });
     }
