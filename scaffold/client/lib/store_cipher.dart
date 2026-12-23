@@ -64,10 +64,33 @@ class StoreCipherKeyring {
   StoreCipherKeyring(this._secure);
   final SecureKeyValueStore _secure;
 
+  /// The key in use, once read or made. Null until then, and again after [erase].
+  Future<AesGcmStoreCipher>? _key;
+  Future<void> _erasing = Future<void>.value();
+
   static const String keyName = 'olive_local_store_key_v1';
 
-  /// The install's cipher. Creates and stores a key on first use.
+  /// The install's cipher. Creates and stores a key on first use. After [erase] the same cipher makes and stores a
+  /// NEW key the next time it seals something, so nothing is ever sealed under a key that is no longer kept.
   Future<StoreCipher> cipher() async {
+    await _current();
+    return _KeyringCipher(this);
+  }
+
+  Future<AesGcmStoreCipher> _current() {
+    final Future<AesGcmStoreCipher>? have = _key;
+    if (have != null) return have;
+    final Future<AesGcmStoreCipher> made = _readOrMake();
+    _key = made;
+    // A key that could not be read or kept is not remembered: the next use tries again.
+    made.then<void>((_) {}, onError: (Object _) {
+      if (identical(_key, made)) _key = null;
+    });
+    return made;
+  }
+
+  Future<AesGcmStoreCipher> _readOrMake() async {
+    await _erasing;
     final String? stored = await _secure.read(keyName);
     if (stored != null) {
       try {
@@ -84,5 +107,21 @@ class StoreCipherKeyring {
   }
 
   /// Forgets the key. Everything sealed under it becomes unreadable.
-  Future<void> erase() => _secure.delete(keyName);
+  Future<void> erase() {
+    _key = null;
+    final Future<void> gone = _secure.delete(keyName);
+    _erasing = gone.then<void>((_) {}, onError: (Object _) {});
+    return gone;
+  }
+}
+
+/// The keyring's current key, looked up at each use.
+class _KeyringCipher implements StoreCipher {
+  _KeyringCipher(this._ring);
+  final StoreCipherKeyring _ring;
+
+  @override
+  Future<Uint8List> seal(Uint8List plain, List<int> aad) async => (await _ring._current()).seal(plain, aad);
+  @override
+  Future<Uint8List> open(Uint8List box, List<int> aad) async => (await _ring._current()).open(box, aad);
 }

@@ -185,6 +185,29 @@ void main() {
       expect(await second.area('lists').get('wants'), <Object?>['fresh']);
     });
 
+    test('what is written after a wipe, without a restart, is still readable after the next restart', () async {
+      final Directory dir = await Directory.systemTemp.createTemp('olive_services_test_');
+      addTearDown(() => dir.delete(recursive: true));
+      final _MemorySecure secure = _MemorySecure();
+      final LocalServices s =
+          await LocalServices.boot(childId: 'ivy', guardianId: 'mom', isLive: true, secure: secure, rootOverride: dir);
+      await s.area('journal').put('old', 'before');
+      final String oldKey = secure.data[StoreCipherKeyring.keyName]!;
+      await s.wipeAll();
+      // Two sealed areas at once: one new key, not two.
+      await Future.wait(<Future<void>>[
+        s.area('journal').put('e1', 'her new words'),
+        s.area('teen').put('notes', 'also new'),
+      ]);
+      expect(secure.data[StoreCipherKeyring.keyName], isNot(oldKey), reason: 'the wiped key is never used again');
+
+      final LocalServices next =
+          await LocalServices.boot(childId: 'ivy', guardianId: 'mom', isLive: true, secure: secure, rootOverride: dir);
+      expect(await next.area('journal').get('e1'), 'her new words');
+      expect(await next.area('teen').get('notes'), 'also new');
+      expect(await next.store.quarantined(), 0);
+    });
+
     test('boot refuses a live demo-child scope before touching the disk', () async {
       final Directory dir = await Directory.systemTemp.createTemp('olive_services_test_');
       addTearDown(() => dir.delete(recursive: true));
