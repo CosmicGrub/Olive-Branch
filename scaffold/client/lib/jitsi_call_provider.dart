@@ -174,6 +174,7 @@ class JitsiCallProvider implements CallProvider {
       videoMutedChanged: (muted) => _set(_state.copyWith(cameraEnabled: !muted)),
     );
 
+    KioskChannel? handedOff;
     try {
       // §16.2 #6 / §5.20: the SDK opens the call in its own singleTask
       // Activity, which kiosk lock-task pinning refuses to launch as a second
@@ -186,19 +187,37 @@ class JitsiCallProvider implements CallProvider {
       } on MissingPluginException {
         lockMode = 'none'; // no native kiosk handler on this platform
       }
-      if (lockMode != 'none') await kiosk.beginCallHandoff();
+      if (lockMode != 'none') {
+        handedOff = kiosk;
+        await kiosk.beginCallHandoff();
+      }
       final r = await _sdk.join(buildJitsiOptions(grant, options), listener);
       if (!r.isSuccess) {
         throw CallUnavailableException(CallUnavailableReason.unreachable, r.message);
       }
     } on CallUnavailableException {
+      await _takeBackLock(handedOff);
       rethrow;
     } on PlatformException catch (e) {
       debugPrint('[olive.call] jitsi join did not start: ${e.code}');
+      await _takeBackLock(handedOff);
       throw CallUnavailableException(CallUnavailableReason.unreachable, e.code);
     } catch (e) {
       debugPrint('[olive.call] jitsi join did not start: $e');
+      await _takeBackLock(handedOff);
       throw CallUnavailableException(CallUnavailableReason.unreachable, '$e');
+    }
+  }
+
+  /// The call never opened, so there is no call screen that will give the lock back when it closes: end the handoff
+  /// (stop also forgets that one was expected, KioskBridge.kt) and lock the tablet again. Null: it was not locked.
+  Future<void> _takeBackLock(KioskChannel? kiosk) async {
+    if (kiosk == null) return;
+    try {
+      await kiosk.stop();
+      await kiosk.start();
+    } catch (e) {
+      debugPrint('[olive.call] could not lock the tablet again after a call that did not start: $e');
     }
   }
 
