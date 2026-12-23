@@ -3004,7 +3004,7 @@ export type CertifiedExportResult =
       /**
        * S-D13 -- the self-describing v2 bundle (roster, fault report, custody
        * order history, expense ledger and its history, exchange logs, doses,
-       * care notes, plus chain/attestation/callLog above) and its hash.
+       * plus chain/attestation/callLog above) and its hash.
        * `bundleHash` is the SHA-256 of canonicalJson(bundle): a third party
        * reproduces it from the file alone (ledger.ts verifyCertifiedBundle).
        * A broken message chain no longer refuses the export -- it is exported
@@ -4392,16 +4392,15 @@ export async function certifiedExportBundleFor(
       `SELECT to_jsonb(d) || jsonb_build_object('medication_name', m.name, 'medication_dose', m.dose) AS j
          FROM medication_dose d JOIN medication m ON m.id = d.medication_id
         WHERE d.child_id = $1 ORDER BY d.administered_at, d.id`);
-    const careNotes = await section(
-      `SELECT to_jsonb(t) AS j FROM care_note t WHERE child_id = $1 ORDER BY created_at, id`);
+    // Care notes are deliberately NOT read here: §12.5 promises whoever writes one that it never enters the
+    // court log (guardian.ts files them inCourtLog: false).
 
     const attestation = certify(chain, childId, now.toISOString());
 
     // The roster: every person the bundle's records refer to, plus everyone
     // who has ever held an edge to this child, with the roles they held.
     const seen = new Set<string>([requestedBy, ...chain.map(e => e.authorId)]);
-    // Only columns that ARE user references. A UUID typed into an expense description or a
-    // care note must never pull an unrelated account's name into the file.
+    // Only columns that ARE user references. A UUID typed into an expense description must never pull an unrelated account's name into the file.
     const refs = (rows: any[], ...cols: string[]) => {
       for (const r of rows) for (const c of cols) {
         for (const id of [r[c]].flat()) if (typeof id === 'string') seen.add(id.toLowerCase());
@@ -4414,7 +4413,6 @@ export async function certifiedExportBundleFor(
     refs(expenseEvents, 'actor_id');
     refs([...exchangeArrivals, ...exchangeRunningLate], 'reported_by_user_id');
     refs(doses, 'by_user_id');
-    refs(careNotes, 'from_user_id');
     const rosterRows = await q(
       `SELECT u.id::text AS id, u.display_name AS name,
               COALESCE((SELECT string_agg(DISTINCT g.role, ',' ORDER BY g.role)
@@ -4431,7 +4429,7 @@ export async function certifiedExportBundleFor(
     const bundle: CertifiedBundle = {
       v: 2, childId, generatedAt: now.toISOString(), requestedBy, roster, chain, attestation,
       faultReport, callLog, custodyOrders, expenses, expenseEvents, exchangeArrivals,
-      exchangeRunningLate, doses, careNotes,
+      exchangeRunningLate, doses,
     };
     // SHA-256 over the CANONICAL serialisation (sorted keys, stable numbers):
     // reproducible by a third party from the file alone. JSON.stringify of the
