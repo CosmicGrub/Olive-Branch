@@ -190,14 +190,20 @@ class _TabletUpdateBodyState extends State<_TabletUpdateBody> {
         ]);
       case TabletUpdateView.downloading:
         final double? p = s.progress;
+        final bool own = s.fetchingOwn;
         return Column(crossAxisAlignment: CrossAxisAlignment.start, children: <Widget>[
           Text('Getting the update', style: theme.textTheme.titleMedium),
           const SizedBox(height: 6),
-          _words('Keep the phone close. If it is interrupted, it carries on from where it stopped.'),
+          _words(own
+              ? 'This can take a while. Keep the tablet online.'
+              : 'Keep the phone close. If it is interrupted, it carries on from where it stopped.'),
           const SizedBox(height: 10),
           LinearProgressIndicator(key: const Key('tabletUpdateProgress'), value: p),
           const SizedBox(height: 10),
-          TextButton(key: const Key('tabletUpdateStop'), onPressed: s.stopReceiving, child: const Text('Stop')),
+          TextButton(
+              key: const Key('tabletUpdateStop'),
+              onPressed: own ? s.cancelFetchOwn : s.stopReceiving,
+              child: const Text('Stop')),
         ]);
       case TabletUpdateView.paused:
         return Column(crossAxisAlignment: CrossAxisAlignment.start, children: <Widget>[

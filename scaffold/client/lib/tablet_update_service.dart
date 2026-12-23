@@ -138,6 +138,15 @@ class TabletUpdateService extends ChangeNotifier {
 
   int _ownDone = 0, _ownTotal = 0;
   bool _fetchingOwn = false;
+
+  /// True once "Stop" was tapped during an own-tablet download. The engine's downloader has no cancel hook, so the
+  /// transfer still runs to completion in the background, but its result is thrown away instead of staged, and the
+  /// screen stops showing it as in progress at once.
+  bool _ownCancelRequested = false;
+
+  /// True while an own-tablet download (see [fetchOwn]) is in flight, cancelled or not. A screen uses this to route
+  /// its Stop button to the download that is actually running.
+  bool get fetchingOwn => _fetchingOwn;
   bool _checking = false;
   bool _installing = false;
 
@@ -164,7 +173,7 @@ class TabletUpdateService extends ChangeNotifier {
   TabletUpdateView get view {
     if (_checking) return TabletUpdateView.checkingInstall;
     if (_installing || _staged?.stage == StageState.installing) return TabletUpdateView.installing;
-    if (_fetchingOwn) return TabletUpdateView.downloading;
+    if (_fetchingOwn && !_ownCancelRequested) return TabletUpdateView.downloading;
     final TabletUpdateReceiver? r = _receiver;
     if (r != null) {
       switch (r.phase) {
@@ -355,6 +364,7 @@ class TabletUpdateService extends ChangeNotifier {
       return;
     }
     _fetchingOwn = true;
+    _ownCancelRequested = false;
     _result = null;
     _ownDone = 0;
     _ownTotal = offer.update.apk.size;
@@ -368,15 +378,28 @@ class TabletUpdateService extends ChangeNotifier {
         _ownTotal = total;
         _changed();
       });
-      await _stageHeld(got);
+      if (_ownCancelRequested) {
+        await _deleteIfExists(got.apk);
+      } else {
+        await _stageHeld(got);
+      }
     } on TabletUpdateRefused catch (e) {
-      _fail(e.code);
+      if (!_ownCancelRequested) _fail(e.code);
     } catch (_) {
-      _fail(TabletUpdateCode.lostTouch);
+      if (!_ownCancelRequested) _fail(TabletUpdateCode.lostTouch);
     } finally {
       _fetchingOwn = false;
     }
     await refresh();
+  }
+
+  /// "Stop" while the tablet is fetching an update itself. The engine's downloader has no cancel hook, so the
+  /// transfer finishes in the background, but its result is discarded instead of staged, and the screen stops
+  /// showing it as in progress right away.
+  void cancelFetchOwn() {
+    if (!_fetchingOwn || _ownCancelRequested) return;
+    _ownCancelRequested = true;
+    _fail(TabletUpdateCode.cancelled);
   }
 
   /// Takes a verified file from the engine through the tablet's own checks into the staging folder.
