@@ -9,7 +9,9 @@ import 'package:olive_client/access_settings.dart';
 import 'package:olive_client/child_explainer_screens.dart';
 import 'package:olive_client/growing_care_logic.dart';
 import 'package:olive_client/read_aloud.dart';
+import 'package:olive_client/rhythm_logic.dart';
 import 'package:olive_client/rhythm_screens.dart';
+import 'package:olive_client/rhythm_voice_repositories.dart';
 
 import 'rhythm_screens_test.dart' show seeded;
 import 'rv_support.dart';
@@ -20,6 +22,12 @@ class _Engine implements ReadAloudEngine {
   Future<void> speak(String text) async => spoken.add(text);
   @override
   Future<void> stop() async {}
+}
+
+class _LoudEngine extends _Engine implements ReadAloudVolume {
+  final List<double> volumes = <double>[];
+  @override
+  Future<void> setVolume(double volume) async => volumes.add(volume);
 }
 
 Future<Widget> scoped(Widget w, ReadAloudEngine e, {AccessSettings s = AccessSettings.defaults}) async {
@@ -36,6 +44,19 @@ void main() {
     await t.pumpAndSettle();
     expect(e.spoken, isEmpty);
     await t.tap(find.byIcon(Icons.volume_up_outlined).first);
+    expect(e.spoken, <String>['Bath']);
+  });
+
+  testWidgets('a guardian sound level of Low is what the engine is told to use', (WidgetTester t) async {
+    await phone(t);
+    final _LoudEngine e = _LoudEngine();
+    final RhythmVoiceService s = await seeded();
+    await s.saveSensory(guardian, const SensoryProfile(sound: SoundLevel.low));
+    await t.pumpWidget(app(await scoped(MyRoutineScreen(service: s), e)));
+    await t.pumpAndSettle();
+    await t.tap(find.byIcon(Icons.volume_up_outlined).first);
+    await t.pump();
+    expect(e.volumes, <double>[0.3]);
     expect(e.spoken, <String>['Bath']);
   });
 

@@ -1,6 +1,7 @@
 // OLIVE BRANCH — the child's Rhythm screens: one routine, first-then, packing
 // buddy, a new place. Picture-first, 64dp targets, no scores or counters, and
 // "how the app feels" applied. Runs at the 344dp cover-screen width.
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:olive_client/rhythm_logic.dart';
@@ -22,6 +23,20 @@ Future<RhythmVoiceService> seeded() async {
     newStop('s2', 'my-room', 'This is your room', photoBytes: tinyPng),
   ], <String>['We arrive', 'The owl goes on the bed']));
   return s;
+}
+
+class _LateRhythm implements RhythmRepository {
+  _LateRhythm(this.inner, this.gate);
+  final RhythmRepository inner;
+  final Future<void> gate;
+  @override
+  Future<RhythmDoc> load() async {
+    await gate;
+    return inner.load();
+  }
+
+  @override
+  Future<void> save(RhythmDoc d) => inner.save(d);
 }
 
 void main() {
@@ -271,6 +286,24 @@ void main() {
       expect(find.byIcon(Icons.map_outlined), findsNothing);
       expect(find.byIcon(Icons.location_on_outlined), findsNothing);
       expect(find.textContaining(RegExp(r'\d')), findsNothing);
+    });
+
+    testWidgets('heads-up lines show even when the sensory profile arrives after the plan', (WidgetTester t) async {
+      await phone(t);
+      final HeadsUp h = headsUps.first;
+      final RhythmVoiceService done = await seeded();
+      await done.saveSensory(guardian, SensoryProfile(headsUp: <String>{h.id}));
+      final Completer<void> gate = Completer<void>();
+      final RhythmVoiceService s = RhythmVoiceService(
+          childId: 'ivy', clock: () => DateTime(2026, 11, 8, 19), rhythm: _LateRhythm(done.rhythm, gate.future),
+          place: done.place, voice: done.voice, feelings: done.feelings, worries: done.worries);
+      await t.pumpWidget(app(NewPlaceScreen(service: s)));
+      await t.pumpAndSettle();
+      expect(find.text('This is the door'), findsOneWidget);
+      expect(find.text(h.line), findsNothing);
+      gate.complete();
+      await t.pumpAndSettle();
+      expect(find.text(h.line), findsOneWidget);
     });
 
     testWidgets('the last room with no plan finishes the walk', (WidgetTester t) async {
