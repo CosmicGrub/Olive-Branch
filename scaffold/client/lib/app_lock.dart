@@ -356,6 +356,16 @@ class _AppLockGuardState extends State<AppLockGuard> {
     unawaited(widget.controller.start());
   }
 
+  /// A new boot of the guardian shell brings its own controller, and Flutter keeps this State for it. An unstarted
+  /// controller covers everything and shows no PIN screen either, so the new one is started here.
+  @override
+  void didUpdateWidget(AppLockGuard old) {
+    super.didUpdateWidget(old);
+    if (identical(old.controller, widget.controller)) return;
+    old.controller.stop();
+    unawaited(widget.controller.start());
+  }
+
   @override
   void dispose() {
     widget.controller.stop();
