@@ -2650,7 +2650,7 @@
      "env": {
       "v": 1,
       "sid": "9f2c41d07a3b88e1",
-      "n": 2,
+      "n": 1,
       "ack": 7,
       "t": "hello",
       "g": "connect4",
@@ -3466,6 +3466,678 @@
    ]
   },
   {
+   "name": "first hello with a retained move: the guest says where its oldest unheard move starts",
+   "init": {
+    "role": "guest",
+    "mySeat": "a",
+    "authoritySeat": "b",
+    "sid": ""
+   },
+   "steps": [
+    {
+     "op": "receive",
+     "env": {
+      "v": 1,
+      "sid": "9f2c41d07a3b88e1",
+      "n": 0,
+      "ack": 0,
+      "t": "hello",
+      "g": "connect4",
+      "p": {}
+     },
+     "from": "b"
+    },
+    {
+     "op": "stamp",
+     "t": "hello",
+     "p": {
+      "resume": false
+     }
+    },
+    {
+     "op": "stamp",
+     "t": "move",
+     "p": {
+      "c": 1
+     }
+    },
+    {
+     "op": "stamp",
+     "t": "hello",
+     "p": {
+      "resume": true
+     }
+    },
+    {
+     "op": "stamp",
+     "t": "move",
+     "p": {
+      "c": 2
+     }
+    },
+    {
+     "op": "stamp",
+     "t": "hello",
+     "p": {
+      "resume": true
+     }
+    },
+    {
+     "op": "receive",
+     "env": {
+      "v": 1,
+      "sid": "9f2c41d07a3b88e1",
+      "n": 1,
+      "ack": 1,
+      "t": "state",
+      "g": "connect4",
+      "p": {}
+     },
+     "from": "b"
+    },
+    {
+     "op": "stamp",
+     "t": "hello",
+     "p": {
+      "resume": true
+     }
+    },
+    {
+     "op": "receive",
+     "env": {
+      "v": 1,
+      "sid": "9f2c41d07a3b88e1",
+      "n": 2,
+      "ack": 2,
+      "t": "state",
+      "g": "connect4",
+      "p": {}
+     },
+     "from": "b"
+    },
+    {
+     "op": "stamp",
+     "t": "hello",
+     "p": {
+      "resume": true
+     }
+    }
+   ],
+   "results": [
+    {
+     "verdict": {
+      "accept": true,
+      "control": true
+     },
+     "state": {
+      "sid": "9f2c41d07a3b88e1",
+      "sendN": 0,
+      "lastPeerN": 0,
+      "peerAck": 0,
+      "unacked": [],
+      "overflowed": false
+     }
+    },
+    {
+     "env": {
+      "v": 1,
+      "sid": "9f2c41d07a3b88e1",
+      "n": 0,
+      "ack": 0,
+      "t": "hello",
+      "g": "connect4",
+      "p": {
+       "resume": false
+      }
+     },
+     "state": {
+      "sid": "9f2c41d07a3b88e1",
+      "sendN": 0,
+      "lastPeerN": 0,
+      "peerAck": 0,
+      "unacked": [],
+      "overflowed": false
+     }
+    },
+    {
+     "env": {
+      "v": 1,
+      "sid": "9f2c41d07a3b88e1",
+      "n": 1,
+      "ack": 0,
+      "t": "move",
+      "g": "connect4",
+      "p": {
+       "c": 1
+      }
+     },
+     "state": {
+      "sid": "9f2c41d07a3b88e1",
+      "sendN": 1,
+      "lastPeerN": 0,
+      "peerAck": 0,
+      "unacked": [
+       1
+      ],
+      "overflowed": false
+     }
+    },
+    {
+     "env": {
+      "v": 1,
+      "sid": "9f2c41d07a3b88e1",
+      "n": 0,
+      "ack": 0,
+      "t": "hello",
+      "g": "connect4",
+      "p": {
+       "resume": true
+      }
+     },
+     "state": {
+      "sid": "9f2c41d07a3b88e1",
+      "sendN": 1,
+      "lastPeerN": 0,
+      "peerAck": 0,
+      "unacked": [
+       1
+      ],
+      "overflowed": false
+     }
+    },
+    {
+     "env": {
+      "v": 1,
+      "sid": "9f2c41d07a3b88e1",
+      "n": 2,
+      "ack": 0,
+      "t": "move",
+      "g": "connect4",
+      "p": {
+       "c": 2
+      }
+     },
+     "state": {
+      "sid": "9f2c41d07a3b88e1",
+      "sendN": 2,
+      "lastPeerN": 0,
+      "peerAck": 0,
+      "unacked": [
+       1,
+       2
+      ],
+      "overflowed": false
+     }
+    },
+    {
+     "env": {
+      "v": 1,
+      "sid": "9f2c41d07a3b88e1",
+      "n": 0,
+      "ack": 0,
+      "t": "hello",
+      "g": "connect4",
+      "p": {
+       "resume": true
+      }
+     },
+     "state": {
+      "sid": "9f2c41d07a3b88e1",
+      "sendN": 2,
+      "lastPeerN": 0,
+      "peerAck": 0,
+      "unacked": [
+       1,
+       2
+      ],
+      "overflowed": false
+     }
+    },
+    {
+     "verdict": {
+      "accept": true,
+      "control": false
+     },
+     "state": {
+      "sid": "9f2c41d07a3b88e1",
+      "sendN": 2,
+      "lastPeerN": 1,
+      "peerAck": 1,
+      "unacked": [
+       2
+      ],
+      "overflowed": false
+     }
+    },
+    {
+     "env": {
+      "v": 1,
+      "sid": "9f2c41d07a3b88e1",
+      "n": 1,
+      "ack": 1,
+      "t": "hello",
+      "g": "connect4",
+      "p": {
+       "resume": true
+      }
+     },
+     "state": {
+      "sid": "9f2c41d07a3b88e1",
+      "sendN": 2,
+      "lastPeerN": 1,
+      "peerAck": 1,
+      "unacked": [
+       2
+      ],
+      "overflowed": false
+     }
+    },
+    {
+     "verdict": {
+      "accept": true,
+      "control": false
+     },
+     "state": {
+      "sid": "9f2c41d07a3b88e1",
+      "sendN": 2,
+      "lastPeerN": 2,
+      "peerAck": 2,
+      "unacked": [],
+      "overflowed": false
+     }
+    },
+    {
+     "env": {
+      "v": 1,
+      "sid": "9f2c41d07a3b88e1",
+      "n": 2,
+      "ack": 2,
+      "t": "hello",
+      "g": "connect4",
+      "p": {
+       "resume": true
+      }
+     },
+     "state": {
+      "sid": "9f2c41d07a3b88e1",
+      "sendN": 2,
+      "lastPeerN": 2,
+      "peerAck": 2,
+      "unacked": [],
+      "overflowed": false
+     }
+    }
+   ]
+  },
+  {
+   "name": "first hello with a retained move: the dealer counts from it, so the move it never heard is not a duplicate",
+   "init": {
+    "role": "authority",
+    "mySeat": "b",
+    "authoritySeat": "b",
+    "sid": "9f2c41d07a3b88e1"
+   },
+   "steps": [
+    {
+     "op": "stamp",
+     "t": "hello",
+     "p": {
+      "resume": false
+     }
+    },
+    {
+     "op": "receive",
+     "env": {
+      "v": 1,
+      "sid": "9f2c41d07a3b88e1",
+      "n": 0,
+      "ack": 0,
+      "t": "hello",
+      "g": "connect4",
+      "p": {}
+     },
+     "from": "a"
+    },
+    {
+     "op": "receive",
+     "env": {
+      "v": 1,
+      "sid": "9f2c41d07a3b88e1",
+      "n": 1,
+      "ack": 0,
+      "t": "move",
+      "g": "connect4",
+      "p": {
+       "column": 3
+      }
+     },
+     "from": "a"
+    },
+    {
+     "op": "receive",
+     "env": {
+      "v": 1,
+      "sid": "9f2c41d07a3b88e1",
+      "n": 2,
+      "ack": 0,
+      "t": "move",
+      "g": "connect4",
+      "p": {
+       "column": 3
+      }
+     },
+     "from": "a"
+    }
+   ],
+   "results": [
+    {
+     "env": {
+      "v": 1,
+      "sid": "9f2c41d07a3b88e1",
+      "n": 0,
+      "ack": 0,
+      "t": "hello",
+      "g": "connect4",
+      "p": {
+       "resume": false
+      }
+     },
+     "state": {
+      "sid": "9f2c41d07a3b88e1",
+      "sendN": 0,
+      "lastPeerN": 0,
+      "peerAck": 0,
+      "unacked": [],
+      "overflowed": false
+     }
+    },
+    {
+     "verdict": {
+      "accept": true,
+      "control": true
+     },
+     "state": {
+      "sid": "9f2c41d07a3b88e1",
+      "sendN": 0,
+      "lastPeerN": 0,
+      "peerAck": 0,
+      "unacked": [],
+      "overflowed": false
+     }
+    },
+    {
+     "verdict": {
+      "accept": true,
+      "control": false
+     },
+     "state": {
+      "sid": "9f2c41d07a3b88e1",
+      "sendN": 0,
+      "lastPeerN": 1,
+      "peerAck": 0,
+      "unacked": [],
+      "overflowed": false
+     }
+    },
+    {
+     "verdict": {
+      "accept": true,
+      "control": false
+     },
+     "state": {
+      "sid": "9f2c41d07a3b88e1",
+      "sendN": 0,
+      "lastPeerN": 2,
+      "peerAck": 0,
+      "unacked": [],
+      "overflowed": false
+     }
+    }
+   ]
+  },
+  {
+   "name": "a move dropped with the old dealer session gives its number back, so the next one is not a gap",
+   "init": {
+    "role": "guest",
+    "mySeat": "a",
+    "authoritySeat": "b",
+    "sid": ""
+   },
+   "steps": [
+    {
+     "op": "receive",
+     "env": {
+      "v": 1,
+      "sid": "9f2c41d07a3b88e1",
+      "n": 0,
+      "ack": 0,
+      "t": "hello",
+      "g": "connect4",
+      "p": {}
+     },
+     "from": "b"
+    },
+    {
+     "op": "stamp",
+     "t": "move",
+     "p": {
+      "c": 1
+     }
+    },
+    {
+     "op": "receive",
+     "env": {
+      "v": 1,
+      "sid": "9f2c41d07a3b88e1",
+      "n": 1,
+      "ack": 1,
+      "t": "state",
+      "g": "connect4",
+      "p": {}
+     },
+     "from": "b"
+    },
+    {
+     "op": "stamp",
+     "t": "move",
+     "p": {
+      "c": 2
+     }
+    },
+    {
+     "op": "stamp",
+     "t": "hello",
+     "p": {
+      "resume": true
+     }
+    },
+    {
+     "op": "receive",
+     "env": {
+      "v": 1,
+      "sid": "0123456789abcdef",
+      "n": 0,
+      "ack": 0,
+      "t": "hello",
+      "g": "connect4",
+      "p": {}
+     },
+     "from": "b"
+    },
+    {
+     "op": "stamp",
+     "t": "hello",
+     "p": {
+      "resume": true
+     }
+    },
+    {
+     "op": "stamp",
+     "t": "move",
+     "p": {
+      "c": 3
+     }
+    }
+   ],
+   "results": [
+    {
+     "verdict": {
+      "accept": true,
+      "control": true
+     },
+     "state": {
+      "sid": "9f2c41d07a3b88e1",
+      "sendN": 0,
+      "lastPeerN": 0,
+      "peerAck": 0,
+      "unacked": [],
+      "overflowed": false
+     }
+    },
+    {
+     "env": {
+      "v": 1,
+      "sid": "9f2c41d07a3b88e1",
+      "n": 1,
+      "ack": 0,
+      "t": "move",
+      "g": "connect4",
+      "p": {
+       "c": 1
+      }
+     },
+     "state": {
+      "sid": "9f2c41d07a3b88e1",
+      "sendN": 1,
+      "lastPeerN": 0,
+      "peerAck": 0,
+      "unacked": [
+       1
+      ],
+      "overflowed": false
+     }
+    },
+    {
+     "verdict": {
+      "accept": true,
+      "control": false
+     },
+     "state": {
+      "sid": "9f2c41d07a3b88e1",
+      "sendN": 1,
+      "lastPeerN": 1,
+      "peerAck": 1,
+      "unacked": [],
+      "overflowed": false
+     }
+    },
+    {
+     "env": {
+      "v": 1,
+      "sid": "9f2c41d07a3b88e1",
+      "n": 2,
+      "ack": 1,
+      "t": "move",
+      "g": "connect4",
+      "p": {
+       "c": 2
+      }
+     },
+     "state": {
+      "sid": "9f2c41d07a3b88e1",
+      "sendN": 2,
+      "lastPeerN": 1,
+      "peerAck": 1,
+      "unacked": [
+       2
+      ],
+      "overflowed": false
+     }
+    },
+    {
+     "env": {
+      "v": 1,
+      "sid": "9f2c41d07a3b88e1",
+      "n": 1,
+      "ack": 1,
+      "t": "hello",
+      "g": "connect4",
+      "p": {
+       "resume": true
+      }
+     },
+     "state": {
+      "sid": "9f2c41d07a3b88e1",
+      "sendN": 2,
+      "lastPeerN": 1,
+      "peerAck": 1,
+      "unacked": [
+       2
+      ],
+      "overflowed": false
+     }
+    },
+    {
+     "verdict": {
+      "accept": true,
+      "control": true
+     },
+     "state": {
+      "sid": "0123456789abcdef",
+      "sendN": 1,
+      "lastPeerN": 0,
+      "peerAck": 0,
+      "unacked": [],
+      "overflowed": false
+     }
+    },
+    {
+     "env": {
+      "v": 1,
+      "sid": "0123456789abcdef",
+      "n": 1,
+      "ack": 0,
+      "t": "hello",
+      "g": "connect4",
+      "p": {
+       "resume": true
+      }
+     },
+     "state": {
+      "sid": "0123456789abcdef",
+      "sendN": 1,
+      "lastPeerN": 0,
+      "peerAck": 0,
+      "unacked": [],
+      "overflowed": false
+     }
+    },
+    {
+     "env": {
+      "v": 1,
+      "sid": "0123456789abcdef",
+      "n": 2,
+      "ack": 0,
+      "t": "move",
+      "g": "connect4",
+      "p": {
+       "c": 3
+      }
+     },
+     "state": {
+      "sid": "0123456789abcdef",
+      "sendN": 2,
+      "lastPeerN": 0,
+      "peerAck": 0,
+      "unacked": [
+       2
+      ],
+      "overflowed": false
+     }
+    }
+   ]
+  },
+  {
    "name": "a hello from an older session carries an ack that means nothing here: it is not refused for it",
    "init": {
     "role": "authority",
@@ -3688,7 +4360,7 @@
      },
      "state": {
       "sid": "0123456789abcdef",
-      "sendN": 2,
+      "sendN": 0,
       "lastPeerN": 0,
       "peerAck": 0,
       "unacked": [],
@@ -3699,7 +4371,7 @@
      "env": {
       "v": 1,
       "sid": "0123456789abcdef",
-      "n": 3,
+      "n": 1,
       "ack": 0,
       "t": "move",
       "g": "connect4",
@@ -3709,11 +4381,11 @@
      },
      "state": {
       "sid": "0123456789abcdef",
-      "sendN": 3,
+      "sendN": 1,
       "lastPeerN": 0,
       "peerAck": 0,
       "unacked": [
-       3
+       1
       ],
       "overflowed": false
      }

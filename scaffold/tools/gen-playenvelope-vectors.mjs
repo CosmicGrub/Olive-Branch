@@ -136,6 +136,18 @@ export function generate() {
   run('a restarted dealer whose hello arrived first: the guest answers with the new id and its old counter, and its next move counts', A, [
     tx('hello', { resume: true }), rx(hello({ n: 3 }), 'a'), rx(env({ n: 4 }), 'a'), rx(hello({ n: 6 }), 'a'), rx(env({ n: 6 }), 'a'),
   ]);
+  run('first hello with a retained move: the guest says where its oldest unheard move starts', G, [
+    rx(hello({ n: 0 }), 'b'), tx('hello', { resume: false }), tx('move', { c: 1 }), tx('hello', { resume: true }), tx('move', { c: 2 }),
+    tx('hello', { resume: true }), rx(env({ t: 'state', n: 1, ack: 1, p: {} }), 'b'), tx('hello', { resume: true }),
+    rx(env({ t: 'state', n: 2, ack: 2, p: {} }), 'b'), tx('hello', { resume: true }),
+  ]);
+  run('first hello with a retained move: the dealer counts from it, so the move it never heard is not a duplicate', A, [
+    tx('hello', { resume: false }), rx(hello({ n: 0 }), 'a'), rx(env({ n: 1 }), 'a'), rx(env({ n: 2 }), 'a'),
+  ]);
+  run('a move dropped with the old dealer session gives its number back, so the next one is not a gap', G, [
+    rx(hello({ n: 0 }), 'b'), tx('move', { c: 1 }), rx(env({ t: 'state', n: 1, ack: 1, p: {} }), 'b'), tx('move', { c: 2 }),
+    tx('hello', { resume: true }), rx(hello({ sid: OTHER, n: 0 }), 'b'), tx('hello', { resume: true }), tx('move', { c: 3 }),
+  ]);
   run('a hello from an older session carries an ack that means nothing here: it is not refused for it', A, [
     tx('state', { x: 1 }), rx(hello({ sid: OTHER, n: 3, ack: 99 }), 'a'), rx(env({ n: 4 }), 'a'),
   ]);

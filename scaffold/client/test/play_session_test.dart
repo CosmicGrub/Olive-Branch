@@ -453,6 +453,60 @@ void main() {
       expect(dealer2.rejected, isNot(contains('gap')));
     });
 
+    test('a move lost together with the hello before it still counts when they find each other again', () async {
+      final store = _RecordingStore();
+      final t = TwoDevices<Connect4PlayGame>(connect4Spec, storeForDealer: store);
+      addTearDown(t.dispose);
+      await t.start();
+      t.dealerGame.tapColumn(3);
+      await pumpEventQueue();
+      t.dealer.dispose();
+      final game2 = Connect4PlayGame(PlayContext(mode: PlayMode.pair, localSeatId: 'b', authoritySeatId: 'b', seatIds: const ['a', 'b']));
+      final dealer2 = PlaySessionController(spec: connect4Spec, game: game2, transport: t.dealerT, store: store,
+          sidBytes: () => const [9, 9, 9, 9, 9, 9, 9, 9]);
+      addTearDown(dealer2.dispose);
+      t.guestT.dropNext = 3; // its hello back, its ask for the state, and then its move
+      dealer2.start();
+      expect(await dealer2.resumeSavedGame(), isTrue);
+      await pumpEventQueue();
+      t.guestGame.tapColumn(2);
+      await pumpEventQueue();
+      expect(t.guestT.dropNext, 0);
+      expect(_discs(game2), 1);
+      t.guestT.setLinked(false);
+      await pumpEventQueue();
+      t.guestT.setLinked(true);
+      await pumpEventQueue();
+      expect(game2.board.columns[2], [Side.a]);
+      expect(t.guestGame.board.columns[2], [Side.a]);
+      expect(dealer2.rejected, isNot(contains('duplicate')));
+    });
+
+    test('a move dropped because the dealer restarted does not make the next one look skipped', () async {
+      final store = _RecordingStore();
+      final t = TwoDevices<Connect4PlayGame>(connect4Spec, storeForDealer: store);
+      addTearDown(t.dispose);
+      await t.start();
+      t.dealerGame.tapColumn(3);
+      await pumpEventQueue();
+      t.guestT.setLinked(false);
+      await pumpEventQueue();
+      t.guestGame.tapColumn(2); // kept, for a dealer that is about to be gone
+      t.dealer.dispose();
+      final game2 = Connect4PlayGame(PlayContext(mode: PlayMode.pair, localSeatId: 'b', authoritySeatId: 'b', seatIds: const ['a', 'b']));
+      final dealer2 = PlaySessionController(spec: connect4Spec, game: game2, transport: t.dealerT, store: store,
+          sidBytes: () => const [9, 9, 9, 9, 9, 9, 9, 9]);
+      addTearDown(dealer2.dispose);
+      dealer2.start();
+      expect(await dealer2.resumeSavedGame(), isTrue);
+      t.guestT.setLinked(true);
+      await pumpEventQueue();
+      t.guestGame.tapColumn(0);
+      await pumpEventQueue();
+      expect(game2.board.columns[0], [Side.a]);
+      expect(dealer2.rejected, isNot(contains('gap')));
+    });
+
     test('a snapshot never carries an outcome, a winner or a score, and a finished game is cleared, not saved', () async {
       final store = _RecordingStore();
       final t = TwoDevices<Connect4PlayGame>(connect4Spec, storeForDealer: store);
