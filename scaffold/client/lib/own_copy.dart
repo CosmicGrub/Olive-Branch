@@ -17,6 +17,7 @@ import 'dart:io';
 import 'package:path_provider/path_provider.dart';
 
 import 'local_services.dart';
+import 'local_store.dart' show RecoveryKind;
 import 'sha256.dart';
 
 /// The areas that are HERS and go in her copy. Not here, on purpose: the family a grown-up built (not hers to
@@ -63,6 +64,8 @@ Future<Map<String, Object?>> buildOwnCopy(
       for (final String k in await ns.list()) {
         doc[k] = await ns.get(k);
       }
+      // A damaged file does not throw: the store sets it aside and opens empty. That is still something she would miss.
+      if (ns.recovery != RecoveryKind.none) unread.add(a);
       if (doc.isNotEmpty) areas[a] = doc;
     } catch (_) {
       unread.add(a);
@@ -80,11 +83,15 @@ Future<Map<String, Object?>> buildOwnCopy(
 }
 
 class OwnCopyResult {
-  const OwnCopyResult({required this.path, required this.verified, required this.hash});
+  const OwnCopyResult({required this.path, required this.verified, required this.hash, this.complete = true});
   final String path;
 
   /// The file was read back and its hash equals the hash of what was written.
   final bool verified;
+
+  /// Every included area could be read. A file can be [verified] and still lack something ('couldNotRead' in it), and
+  /// such a copy must never be the reason this device's own data is removed.
+  final bool complete;
   final String hash;
 }
 
@@ -105,5 +112,6 @@ Future<OwnCopyResult> saveOwnCopy(
   file.writeAsStringSync(json);
   final String back = file.readAsStringSync();
   final String want = sha256Hex(json);
-  return OwnCopyResult(path: file.path, verified: sha256Hex(back) == want, hash: want);
+  return OwnCopyResult(path: file.path, verified: sha256Hex(back) == want, hash: want,
+      complete: !data.containsKey('couldNotRead'));
 }

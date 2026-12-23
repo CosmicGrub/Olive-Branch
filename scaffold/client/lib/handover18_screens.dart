@@ -245,8 +245,9 @@ class _WhatYouGetState extends State<WhatYouGetScreen> {
         widget.services ?? LocalServices.current, childName: widget.childName, now: _now(),
         childId: widget.childId, documentsDirectory: widget.documentsDirectory);
       if (!mounted) return;
-      // Recorded only when the file was read back and matches. A copy that did not check is not a saved copy.
-      if (res.verified && _rec.chosen && _rec.choice!.makesCopy) {
+      // Recorded only when the file was read back and matches, and nothing was left out of it: this record is what lets
+      // the tablet's own copy be removed after 30 days. A copy that did not check is not a saved copy.
+      if (res.verified && res.complete && _rec.chosen && _rec.choice!.makesCopy) {
         final HandoverRecord r = _rec.copyMade(_now(), res.path);
         await _repo.saveHandover(r);
         if (!mounted) return;
@@ -268,7 +269,8 @@ class _WhatYouGetState extends State<WhatYouGetScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final bool saved = _result != null && _result!.verified;
+    final bool saved = _result != null && _result!.verified && _result!.complete;
+    final bool partial = _result != null && _result!.verified && !_result!.complete;
     return TeenPage(title: 'What you get', bodyKey: const Key('whatYouGet'), children: <Widget>[
       OliveCard(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: <Widget>[
         _head(context, 'What is in it'),
@@ -296,6 +298,9 @@ class _WhatYouGetState extends State<WhatYouGetScreen> {
       Text('Nobody is told.', key: const Key('copyNobodyTold'), style: OliveText.cap(context)),
       if (saved)
         OliveBanner('Saved to this tablet: ${_result!.path}', tone: OliveTone.ok, icon: 'check', key: const Key('copySaved')),
+      if (partial)
+        OliveBanner('Saved to this tablet: ${_result!.path}. Some of your things could not be read, so this copy is not whole. '
+            'You can make it again.', tone: OliveTone.warn, icon: 'warn', key: const Key('copyPartial')),
       if (_failed)
         const OliveBanner('That could not be saved just now. Nothing was changed.', tone: OliveTone.warn, icon: 'warn', key: Key('copyFailed')),
       if (saved && _rec.chosen && _rec.choice == HandoverChoice.take) ...<Widget>[
