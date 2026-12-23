@@ -3447,9 +3447,10 @@ export async function recordDose(
          FROM medication_dose d JOIN app_user u ON u.id = d.by_user_id
         WHERE d.medication_id = $1 AND d.status = 'given'
           AND (d.local_date = $2::date
-               OR d.administered_at BETWEEN $3::timestamptz - interval '24 hours'
-                                        AND $3::timestamptz + interval '24 hours')`,
-      [medicationId, localDate, at.toUTC().toISO()],
+               OR d.administered_at BETWEEN $3::timestamptz - make_interval(secs => $4::float8 * 3600)
+                                        AND $3::timestamptz + make_interval(secs => $4::float8 * 3600))`,
+      // the 24 h cap AND the medication's own gap, which may be longer than a day
+      [medicationId, localDate, at.toUTC().toISO(), Math.max(24, Number(med.min_gap_hours ?? 0))],
     );
     const history: DoseRecord[] = hist.map((r: any) => ({
       medicationId, localDate: r.local_date, slot: r.slot,
@@ -3741,6 +3742,9 @@ export async function bagItemsFor(pool: pg.Pool, childId: string): Promise<BagIt
  * item" affordance anywhere in that screen, so none is built here either).
  * `WHERE id = $1 AND child_id = $2` is the same lateral-privilege guard
  * `resolveExpense()` established: a guardian with a real edge to a
+    // The row lock below cannot cover the FIRST write (there is no row yet), so writers
+    // queue on the child first.
+    await q(`SELECT pg_advisory_xact_lock(hashtext('medical_record:' || $1::text))`, [childId]);
  * DIFFERENT child can never flip a bag item by guessing its id.
  */
 export async function setBagItemStatus(

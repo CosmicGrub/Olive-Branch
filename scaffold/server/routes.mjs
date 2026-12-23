@@ -3617,10 +3617,9 @@ export function registerRoutes(api, pool, storage = defaultMediaStorage, opts = 
         return { status: 403, body: { error: 'not_a_child_surface' } };
       }
       const localDate = await localDateFor(c);
-      const [medications, doses] = await Promise.all([
-        medicationsFor(pool, c.childId),
-        dosesForDate(pool, c.childId, localDate),
-      ]);
+      // One after the other: each opens its own session, and a request may hold only one connection.
+      const medications = await medicationsFor(pool, c.childId);
+      const doses = await dosesForDate(pool, c.childId, localDate);
       return { body: {
         localDate,
         medications: medications.map(m => ({
