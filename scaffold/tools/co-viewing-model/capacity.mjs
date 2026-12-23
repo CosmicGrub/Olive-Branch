@@ -24,10 +24,11 @@ const RATE_MIN = 0.0004, RATE_GB_LO = 0.10, RATE_GB_HI = 0.12; // unverified
 
 const gbPerHourPerViewer = (mbps * 3600) / 8 / 1000; // Mb/s -> MB/h -> GB/h
 
-function scenario(name, { publishers, viewers, bitrate }) {
-  const gbHr = (bitrate * 3600) / 8 / 1000;
+// `bitrate` is everything delivered to the viewer; `back` is what the publisher receives (metered downstream too).
+function scenario(name, { publishers, viewers, bitrate, back = 0 }) {
+  const gbHr = (bitrate * 3600) / 8 / 1000, backHr = (back * 3600) / 8 / 1000;
   const partMin = (publishers + viewers) * hours * 60;
-  const gb = viewers * gbHr * hours; // downstream only is metered per the quotas page
+  const gb = (viewers * gbHr + publishers * backHr) * hours; // downstream only is metered per the quotas page
   return { name, partMin, gb };
 }
 
@@ -35,7 +36,7 @@ const sessionsPerMonth = families * perWeek * (30 / 7);
 const rows = [
   scenario('A. Screen-share: parent publishes, child views', { publishers: 1, viewers: 1, bitrate: mbps }),
   scenario('B. Synced local playback: data channel only (no media)', { publishers: 1, viewers: 1, bitrate: 0.001 }),
-  scenario('C. Two-way face call alongside A (camera both ways, ~0.6 Mbps each)', { publishers: 1, viewers: 1, bitrate: mbps + 0.6 }),
+  scenario('C. Two-way face call alongside A (camera both ways, ~0.6 Mbps each)', { publishers: 1, viewers: 1, bitrate: mbps + 0.6, back: 0.6 }),
 ];
 
 console.log(`Assumptions: ${mbps} Mbps to child, ${hours} h/session, ${families} families x ${perWeek}/wk = ${sessionsPerMonth.toFixed(0)} sessions/month\n`);
