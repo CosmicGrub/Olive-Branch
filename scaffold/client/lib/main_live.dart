@@ -59,6 +59,7 @@ import 'keypad_prefs.dart';
 import 'access_shell.dart';
 import 'api_client.dart';
 import 'auth_session.dart';
+import 'child_calls.dart';
 import 'child_home_live.dart';
 import 'contact_labels.dart';
 import 'device_identity.dart';
@@ -816,8 +817,21 @@ class _OliveLiveState extends State<OliveLive> {
   // whatever screen was already on top.
   static final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
 
+  // Above the kiosk shell on purpose: the PIN gate replaces her home, and a ring must still knock then.
+  // A locally paired tablet has no session and no push.
+  late final ChildCalls? _calls = widget.localHome
+      ? null
+      : ChildCalls(baseUrl: _dartDefineBaseUrl, childId: widget.childId, navigatorKey: _navigatorKey);
+
+  @override
+  void initState() {
+    super.initState();
+    _calls?.attach();
+  }
+
   @override
   void dispose() {
+    _calls?.dispose();
     _themeController.dispose();
     super.dispose();
   }
@@ -867,6 +881,7 @@ class _OliveLiveState extends State<OliveLive> {
             baseUrl: _dartDefineBaseUrl,
             childId: widget.childId,
             navigatorKey: _navigatorKey,
+            calls: _calls,
             localOnly: widget.localHome,
             localName: widget.localName,
             localAge: widget.localAge,
