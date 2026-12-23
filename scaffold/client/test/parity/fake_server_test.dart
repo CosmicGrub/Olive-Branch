@@ -51,6 +51,18 @@ void main() {
     expect(s2.pinLockMinutesLeft, 0, reason: 'four wrong after a success is not five in a row');
   });
 
+  testWidgets('wrong PINs spread over time still lock for a full 15 minutes from the fifth', (WidgetTester tester) async {
+    final FakeServer s = FakeServer(VirtualClock(tester));
+    final http.Client c = s.clientFor('g');
+    Future<http.Response> wrong() => post(c, '/v1/children/child-1/device-pairing-codes', <String, dynamic>{'pin': '0000'});
+    for (int i = 0; i < 4; i++) {
+      await wrong();
+    }
+    await tester.pump(const Duration(minutes: 10));
+    expect(j(await wrong())['error'], 'pin_locked');
+    expect(s.pinLockMinutesLeft, 15);
+  });
+
   testWidgets('a pairing code is 6 digits 1 to 9, lives 10 virtual minutes, and a new one revokes the old', (WidgetTester tester) async {
     final FakeServer s = FakeServer(VirtualClock(tester));
     final http.Client g = s.clientFor('g'), k = s.clientFor('k');
