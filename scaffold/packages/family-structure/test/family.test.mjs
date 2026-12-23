@@ -285,6 +285,17 @@ const TODAY = '2026-11-07';
   check(g, 'her derived view changes after release', j(view(foldReleased(FAMILY, withRelease, TODAY))) === j(view(FAMILY)), false);
   check(g, 'folding is by seq, not array order', j(foldReleased(FAMILY, [...entries].reverse(), TODAY)), j(foldReleased(FAMILY, entries, TODAY)));
   check(g, 'a malformed date in a stored change never releases it', releasedIds([{ entry: 'change', id: 'x', seq: 1, op: entries[0].op, timing: { kind: 'date', on: 'zzz' } }], TODAY).size, 0);
+  // A later edit carries the whole person, held details and all: only what the edit itself changed may reach her.
+  const relabel = { op: 'put_person', person: { ...add.person, label: 'Patricia' } };
+  const onHeld = [entries[0], { entry: 'change', id: 'c4', seq: 4, op: withBefore(foldIntended(FAMILY, [entries[0]]), relabel), timing: { kind: 'now' } }];
+  check(g, 'editing a held person does not release them', j(foldReleased(FAMILY, onHeld, TODAY)), j(FAMILY));
+  check(g, 'the edit arrives with them', names(foldReleased(FAMILY, [...onHeld, withRelease[3]], TODAY)).includes('Patricia'), true);
+  const p3 = FAMILY.people.find((p) => p.id === 'p3');
+  const move = { entry: 'change', id: 'm1', seq: 1, op: withBefore(FAMILY, { op: 'put_person', person: { ...p3, homeId: 'h2' === p3.homeId ? 'h1' : 'h2' } }), timing: { kind: 'hold' } };
+  const moved = foldIntended(FAMILY, [move]);
+  const relabel3 = withBefore(moved, { op: 'put_person', person: { ...moved.people.find((p) => p.id === 'p3'), label: 'Dee' } });
+  const seen3 = foldReleased(FAMILY, [move, { entry: 'change', id: 'm2', seq: 2, op: relabel3, timing: { kind: 'now' } }], TODAY).people.find((p) => p.id === 'p3');
+  check(g, 'a new label reaches her while a held move stays held', `${seen3.label}/${seen3.homeId}`, `Dee/${p3.homeId}`);
   const rm = foldReleased(FAMILY, [{ entry: 'change', id: 'd', seq: 1, op: withBefore(FAMILY, { op: 'remove_home', homeId: 'h2' }), timing: { kind: 'now' } }], TODAY);
   check(g, 'removing a home unlinks its people (they are not deleted)', `${rm.homes.length}/${rm.people.find((p) => p.id === 'p2').homeId}`, '1/null');
 }

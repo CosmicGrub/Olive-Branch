@@ -684,11 +684,37 @@ export function foldIntended(base: FamilyStructure, entries: readonly HistoryEnt
   return [...entries].sort((a, b) => a.seq - b.seq)
     .reduce((s, e) => (e.entry === 'change' ? applyOp(s, e.op) : s), base);
 }
+/**
+ * `op` as it may reach her. It was written against what the guardian intends, so a person or home it edits can still
+ * carry a detail she has not been told. Only the fields the edit itself changed go through; the rest stay as she knows
+ * them. Null when she does not know the person or home yet: the edit arrives with them.
+ */
+export function opForReleased(released: FamilyStructure, op: FamilyOp): FamilyOp | null {
+  if ((op.op !== 'put_person' && op.op !== 'put_home') || !op.before) return op;
+  const merge = <T extends { id: string }>(known: T | undefined, before: T, next: T): T | null => {
+    if (!known) return null;
+    const out = { ...next };
+    for (const k of Object.keys(next) as (keyof T)[]) {
+      if (JSON.stringify(before[k]) === JSON.stringify(next[k])) out[k] = known[k];
+    }
+    return out;
+  };
+  if (op.op === 'put_person') {
+    const person = merge(released.people.find((p) => p.id === op.person.id), op.before, op.person);
+    return person && { ...op, person };
+  }
+  const home = merge(released.homes.find((h) => h.id === op.home.id), op.before, op.home);
+  return home && { ...op, home };
+}
+
 /** What she sees: ONLY changes released to her by `today` (F2). */
 export function foldReleased(base: FamilyStructure, entries: readonly HistoryEntry[], today: string): FamilyStructure {
   const ids = releasedIds(entries, today);
   return [...entries].sort((a, b) => a.seq - b.seq)
-    .reduce((s, e) => (e.entry === 'change' && ids.has(e.id) ? applyOp(s, e.op) : s), base);
+    .reduce((s, e) => {
+      const op = e.entry === 'change' && ids.has(e.id) ? opForReleased(s, e.op) : null;
+      return op ? applyOp(s, op) : s;
+    }, base);
 }
 /** Changes still waiting: held (no release yet) or dated in the future. */
 export function pendingChanges(entries: readonly HistoryEntry[], today: string): ChangeEntry[] {
@@ -703,7 +729,8 @@ export function previewChange(
 ): { before: ChildView; after: ChildView; differs: boolean; big: boolean; recommended: Timing; reaches: 'now' | 'when_told' | 'on_date' } {
   const before = deriveChildView(released, band, suites, rungs, { today });
   const full = withBefore(released, op);
-  const after = deriveChildView(applyOp(released, full), band, suites, rungs, { today });
+  const reaches = opForReleased(released, op);
+  const after = deriveChildView(reaches ? applyOp(released, reaches) : released, band, suites, rungs, { today });
   return {
     before, after,
     differs: JSON.stringify(before) !== JSON.stringify(after),
