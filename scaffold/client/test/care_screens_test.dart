@@ -402,6 +402,13 @@ void main() {
       expect(await s.preps.list(), isEmpty);
     });
 
+    testWidgets('the calendar reaches days ahead: an appointment is usually still to come', (t) async {
+      await _show(t, AppointmentPrepScreen(stores: GrowingCareStores.memory(), now: _now));
+      await _tap(t, 'addPrep');
+      await _tap(t, 'pick_date_(optional)');
+      expect(t.widget<DatePickerDialog>(find.byType(DatePickerDialog)).lastDate.isAfter(_now()), isTrue);
+    });
+
     testWidgets('a list can be reopened and changed; lines and questions can be removed', (t) async {
       final GrowingCareStores s = GrowingCareStores.memory();
       await s.preps.save(const AppointmentPrep(

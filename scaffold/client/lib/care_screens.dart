@@ -928,7 +928,7 @@ class _PrepFormState extends State<_PrepForm> {
           TextField(key: const Key('prepTitle'), controller: _title, maxLength: maxTitleChars,
               decoration: const InputDecoration(labelText: 'What is the visit?', border: OutlineInputBorder())),
           const SizedBox(height: 8),
-          IsoDateField(key: const Key('prepDate'), controller: _on, label: 'Date (optional)', today: isoOf(widget.now())),
+          IsoDateField(key: const Key('prepDate'), controller: _on, label: 'Date (optional)', today: isoOf(widget.now()), anyTime: true),
           const SizedBox(height: 16),
           Text('To bring or do', style: Theme.of(context).textTheme.titleMedium),
           for (int i = 0; i < _items.length; i++) CheckboxListTile(

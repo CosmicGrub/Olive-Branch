@@ -76,7 +76,7 @@ class LocalOnlyBanner extends StatelessWidget {
 class IsoDateField extends StatelessWidget {
   const IsoDateField({
     super.key, required this.controller, required this.label, required this.today,
-    this.future = false,
+    this.future = false, this.anyTime = false,
   });
   final TextEditingController controller;
   final String label;
@@ -86,11 +86,14 @@ class IsoDateField extends StatelessWidget {
   /// opens on tomorrow and reaches up to 18 years out.
   final bool future;
 
+  /// True when the date may be behind or ahead (an appointment).
+  final bool anyTime;
+
   Future<void> _pick(BuildContext context) async {
     final DateTime base = DateTime.tryParse(controller.text) ?? DateTime.parse(today);
     final DateTime t = DateTime.parse(today);
     final DateTime first = future ? t.add(const Duration(days: 1)) : DateTime(t.year - 30);
-    final DateTime last = future ? DateTime(t.year + maxCapsuleYearsAhead, t.month, t.day) : t;
+    final DateTime last = future || anyTime ? DateTime(t.year + maxCapsuleYearsAhead, t.month, t.day) : t;
     final DateTime? d = await showDatePicker(
         context: context,
         initialDate: base.isBefore(first) ? first : (base.isAfter(last) ? last : base),
