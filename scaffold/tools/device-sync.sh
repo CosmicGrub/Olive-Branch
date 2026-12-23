@@ -23,6 +23,9 @@ ADB="${ADB:-adb}"
 FOLD="${FOLD:-}"
 TAB="${TAB:-}"
 PORT="${PORT:-8123}"
+# The guardian build signs in as this account: only a build that names one takes the dev-login path
+# (live_boot_plan.dart). Default: the Dad that server/seed-dev.mjs makes.
+GUARDIAN_ID="${GUARDIAN_ID:-aaaaaaaa-0000-4000-8000-000000000002}"
 URL="http://127.0.0.1:${PORT}"
 OUT="${OUT:-$(mktemp -d)}"
 cd "$(dirname "$0")/../client"
@@ -55,6 +58,7 @@ push() { # $1 serial, $2 apk
   echo "== install $2 -> $1"
   "$ADB" -s "$1" install -r "$OUT/$2.apk" | tail -1
   "$ADB" -s "$1" reverse "tcp:$PORT" "tcp:$PORT" >/dev/null
+  "$ADB" -s "$1" reverse tcp:8787 tcp:8787 >/dev/null   # the dev call room (call_screen.dart devRoomServerBase)
   "$ADB" -s "$1" shell "dumpsys package com.olivebranch.olive_client | grep -m1 lastUpdateTime" | tr -d '\r'
 }
 curl -fsS -m 5 "$URL/readyz" >/dev/null || { echo "server not ready at $URL (GET /readyz)"; exit 1; }
@@ -64,6 +68,6 @@ if [ "$WHICH" = child ] || [ "$WHICH" = both ]; then
 fi
 if [ "$WHICH" = guardian ] || [ "$WHICH" = both ]; then
   [ -n "$FOLD" ] || { echo "set FOLD=<phone serial> (see: adb devices)"; exit 2; }
-  build main_live_guardian guardian --dart-define=OLIVE_DEV_LOGIN=1 ${FIRSTRUN_ARGS[@]+"${FIRSTRUN_ARGS[@]}"}; push "$FOLD" guardian
+  build main_live_guardian guardian --dart-define=OLIVE_GUARDIAN_ID="$GUARDIAN_ID" --dart-define=OLIVE_DEV_LOGIN=true ${FIRSTRUN_ARGS[@]+"${FIRSTRUN_ARGS[@]}"}; push "$FOLD" guardian
 fi
 echo "done. apks in $OUT"

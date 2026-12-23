@@ -50,7 +50,11 @@ class JournalLock {
 
   final LocalPinService _svc;
 
-  Future<bool> isOn() => _svc.isSet();
+  /// Throws when the lock could not be read: that is not the same as no lock.
+  Future<bool> isOn() async {
+    await _svc.requireReadable();
+    return _svc.isSet();
+  }
 
   /// Puts the lock on with [code] (four numbers). Throws [ArgumentError] for anything else and whatever the store
   /// throws when it cannot be written, so the screen never says "locked" for a lock that was not kept.
@@ -60,6 +64,11 @@ class JournalLock {
   }
 
   Future<JournalOpen> tryOpen(String code) async {
+    try {
+      await _svc.requireReadable();
+    } catch (_) {
+      return JournalOpen.wrong; // still not readable: stay closed
+    }
     final PinCheck c = await _svc.verify(code);
     return switch (c.outcome) {
       PinOutcome.ok => JournalOpen.opened,

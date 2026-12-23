@@ -23,6 +23,12 @@ class FakeEngine implements ReadAloudEngine {
   Future<void> stop() async => stops++;
 }
 
+class FinishingEngine extends FakeEngine implements ReadAloudCompletion {
+  void Function()? done;
+  @override
+  set onDone(void Function()? callback) => done = callback;
+}
+
 Widget host(Widget child,
         {ReadAloudController? ra, AccessController? access, List<NavigatorObserver> observers = const []}) =>
     MaterialApp(
@@ -49,6 +55,21 @@ void main() {
       final ReadAloudController c = ReadAloudController(engine: e);
       expect(await c.speak('Hello'), isTrue);
       expect(e.spoken, <String>['Hello']);
+    });
+
+    test('a reading that ends by itself clears the speaker, so the next tap reads it again', () async {
+      final FinishingEngine e = FinishingEngine();
+      final ReadAloudController c = ReadAloudController(engine: e);
+      final Object me = Object();
+      await c.speak('Hello', owner: me);
+      expect(c.isSpeaking(me), isTrue);
+      int told = 0;
+      c.addListener(() => told++);
+      e.done!();
+      expect(c.isSpeaking(me), isFalse);
+      expect(told, 1);
+      c.engine = FakeEngine();
+      expect(e.done, isNull, reason: 'a replaced engine no longer speaks for the controller');
     });
 
     test('NEVER autonomous: an autonomous trigger is refused and nothing is spoken', () async {

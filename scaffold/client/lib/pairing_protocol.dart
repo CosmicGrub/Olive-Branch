@@ -282,6 +282,11 @@ class AdultWindow extends ChangeNotifier {
   void allowChild({required Uint8List childKey, required Uint8List childSalt}) {
     if (state != WindowState.open) return;
     _allowedChildKey = Uint8List.fromList(childKey);
+    // A claim another device got in before the scan would hold the lock, and could still confirm, under the new rule.
+    if (_pending != null && !constantTimeEquals(_pending!.cpk, childKey)) {
+      _pending = null;
+      _pendingAt = null;
+    }
     _childSalt = Uint8List.fromList(childSalt);
     notifyListeners();
   }
@@ -585,6 +590,7 @@ class AdultWindow extends ChangeNotifier {
         if (password == null) return null;
         final PakeParty party =
             await PakeParty.start(isChild: false, password: password, sid: sid, ci: _channelId(cpk, bindAdult: m['fb'] == 1));
+        if (_allowedChildKey != null && !constantTimeEquals(_allowedChildKey!, cpk)) return null; // scanned meanwhile
         _pending = _Pending(party, cpk, _clip(m['dn']), qr, yc);
         _pendingAt = _now();
         return <String, dynamic>{'t': 'pake2', 'Ya': b64(party.share)};

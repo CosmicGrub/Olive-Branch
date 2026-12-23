@@ -31,6 +31,21 @@ void both(String name, Future<void> Function(RhythmVoiceService s) body) {
 void main() {
   setUp(() => _now = DateTime(2026, 11, 8, 19));
 
+  group('quick taps', () {
+    both('two taps in flight together both count', (RhythmVoiceService s) async {
+      await s.savePacking(guardian, addPackItem(addPackItem(const PackingList(), newPackItem('o', 'owl')), newPackItem('b', 'boots')));
+      await Future.wait(<Future<RvResult>>[s.togglePack(ivy, 'o'), s.togglePack(ivy, 'b')]);
+      expect((await s.packedToday(ivy)).packed.toSet(), <String>{'o', 'b'});
+
+      await Future.wait(<Future<Object?>>[
+        s.putWorryPicture(ivy, 'worry-dark', showGrownUp: true),
+        s.putWorryPicture(ivy, 'worry-dark'),
+        s.worriesShownToGrownUp(guardian),
+      ]);
+      expect(await s.myWorries(ivy), hasLength(2));
+    });
+  });
+
   group('guardian-authored content: a guardian principal only', () {
     both('every guardian write is refused for the child, a sitter, anonymous and half-formed principals', (RhythmVoiceService s) async {
       final List<FamilyPrincipal?> nobody = <FamilyPrincipal?>[ivy, leo, sitter, guardianNoId, childNoId, null, const FamilyPrincipal()];

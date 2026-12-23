@@ -1075,6 +1075,112 @@
     "action": "rate",
     "rate": 1.05
    }
+  },
+  {
+   "args": {
+    "tick": {
+     "t": "tick",
+     "seq": 1,
+     "pos": 50,
+     "rate": 2,
+     "paused": false,
+     "sentAt": 0
+    },
+    "receivedAtMs": 1000,
+    "nowMs": 1000,
+    "localPos": 51.5,
+    "offsetMs": 0,
+    "localRate": 2
+   },
+   "expect": {
+    "action": "rate",
+    "rate": 2.1
+   }
+  },
+  {
+   "args": {
+    "tick": {
+     "t": "tick",
+     "seq": 1,
+     "pos": 50,
+     "rate": 2,
+     "paused": false,
+     "sentAt": 0
+    },
+    "receivedAtMs": 1000,
+    "nowMs": 1000,
+    "localPos": 52,
+    "offsetMs": 0,
+    "localRate": 2.1
+   },
+   "expect": {
+    "action": "rate",
+    "rate": 2
+   }
+  },
+  {
+   "args": {
+    "tick": {
+     "t": "tick",
+     "seq": 1,
+     "pos": 50,
+     "rate": 2,
+     "paused": false,
+     "sentAt": 0
+    },
+    "receivedAtMs": 1000,
+    "nowMs": 1000,
+    "localPos": 52,
+    "offsetMs": 0,
+    "localRate": 2
+   },
+   "expect": {
+    "action": "none"
+   }
+  },
+  {
+   "args": {
+    "tick": {
+     "t": "tick",
+     "seq": 1,
+     "pos": 50,
+     "rate": 1,
+     "paused": false,
+     "sentAt": 0
+    },
+    "receivedAtMs": 1000,
+    "nowMs": 1000,
+    "localPos": 51,
+    "offsetMs": 0,
+    "localPaused": true,
+    "localRate": 1
+   },
+   "expect": {
+    "action": "play",
+    "to": 51,
+    "rate": 1
+   }
+  },
+  {
+   "args": {
+    "tick": {
+     "t": "tick",
+     "seq": 1,
+     "pos": 50,
+     "rate": 1,
+     "paused": true,
+     "sentAt": 0
+    },
+    "receivedAtMs": 1000,
+    "nowMs": 1000,
+    "localPos": 50,
+    "offsetMs": 0,
+    "localPaused": true,
+    "localRate": 1
+   },
+   "expect": {
+    "action": "pause"
+   }
   }
  ],
  "allowance": [

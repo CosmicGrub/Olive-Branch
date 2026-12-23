@@ -212,6 +212,11 @@ void main() {
       // And it is usable again afterwards, under a brand-new key.
       await second.area('lists').put('wants', <Object?>['fresh']);
       expect(await second.area('lists').get('wants'), <Object?>['fresh']);
+      // Sealed things written before the next restart are still readable after it.
+      await second.area('journal').put('e2', 'written after the wipe');
+      final LocalServices third =
+          await LocalServices.boot(childId: 'ivy', guardianId: 'mom', isLive: true, secure: secure, rootOverride: dir);
+      expect(await third.area('journal').get('e2'), 'written after the wipe');
     });
 
     test('boot refuses a live demo-child scope before touching the disk', () async {

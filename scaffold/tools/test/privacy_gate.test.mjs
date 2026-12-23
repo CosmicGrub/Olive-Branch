@@ -342,6 +342,23 @@ const URLCRED = j('postgres://', 'admin', ':', 'Zq8vK2mP9xLw', '@', 'db.internal
     check(g, 'and it is reported as a sensitive file', /\[sensitive-file\]/.test(r.stderr), true);
     git('reset', '-q', 'app/google-services.json'); rmSync(join(repo, 'app'), { recursive: true });
 
+    // A real binary: git emits "GIT binary patch" with no +++ and no "Binary files" line.
+    for (const name of ['release.jks', 'my b/ key.p12']) {
+      mkdirSync(join(repo, 'my b'), { recursive: true });
+      writeFileSync(join(repo, name), Buffer.from([0xfe, 0xed, 0, 1, 2, 3, 0, 255]));
+      git('add', name);
+      r = run([]);
+      check(g, `PLANTED binary ${name} staged -> exit 1`, `${r.status}/${/\[sensitive-file\]/.test(r.stderr)}`, '1/true');
+      git('reset', '-q', name); rmSync(join(repo, name));
+    }
+    writeFileSync(join(repo, 'pic.png'), Buffer.from([0x89, 0x50, 0, 1, 2, 3, 0, 255]));
+    git('add', 'pic.png');
+    check(g, 'an ordinary staged binary -> exit 0', run([]).status, 0);
+    writeFileSync(join(repo, 'z.p12'), Buffer.from([0x30, 0, 1, 2, 3, 0, 255]));
+    git('add', 'z.p12');
+    check(g, 'a keystore AFTER another binary in the same diff -> exit 1', run([]).status, 1);
+    git('reset', '-q', 'pic.png', 'z.p12'); rmSync(join(repo, 'pic.png')); rmSync(join(repo, 'z.p12'));
+
     writeFileSync(join(repo, 'id.txt'), `by ${WHO}\n`);
     git('add', 'id.txt');
     check(g, 'identity supplied via PRIVACY_GATE_EXTRA -> exit 1', run([], { env: { PRIVACY_GATE_EXTRA: WHO } }).status, 1);

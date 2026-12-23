@@ -47,6 +47,9 @@ export function createShutdown({
       // it is in the middle of). Those are awaited before pool.end() below so a claim is
       // never cut half-way, but only up to the deadline: a stuck pass must not hold the
       // process past the orchestrator's SIGKILL.
+      // One absolute deadline covers requests AND stoppers; two in a row would outlast the
+      // orchestrator's grace period and pool.end() would never run.
+      const deadlineAt = Date.now() + deadlineMs;
       const stopping = [];
       for (const stop of stopTimers) {
         try { const r = stop(); if (r && typeof r.then === 'function') stopping.push(r); }
@@ -79,7 +82,7 @@ export function createShutdown({
         let t;
         await Promise.race([
           Promise.allSettled(stopping),
-          new Promise((resolve) => { t = setTimeout(resolve, Math.max(1000, deadlineMs)); t.unref?.(); }),
+          new Promise((resolve) => { t = setTimeout(resolve, Math.max(0, deadlineAt - Date.now())); t.unref?.(); }),
         ]);
         clearTimeout(t);
       }

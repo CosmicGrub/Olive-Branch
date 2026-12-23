@@ -14,7 +14,6 @@ import 'dart:io';
 import 'package:olive_client/contact_labels.dart';
 import 'package:olive_client/colour_day_logic.dart';
 import 'package:olive_client/emergency_card_local.dart';
-import 'package:olive_client/expiry_digest.dart';
 import 'package:olive_client/family_structure_logic.dart';
 import 'package:olive_client/meds_care.dart';
 import 'package:olive_client/offline_outbox.dart';
@@ -126,9 +125,10 @@ final List<RuleCheck> ruleChecks = <RuleCheck>[
   }),
   RuleCheck('messages.lengthLimits', <String>['msg.gBank.trim'], UnitStatus.pending, (Map<String, Object?> r) async =>
       _libHas('message_too_short') ? const Res.differs('a length rule now exists: record it') : const Res.pending('no 3 second / 10 minute message length rule in lib/')),
-  RuleCheck('expiry.fourteenDays', <String>['rule:expiry'], UnitStatus.implemented, (Map<String, Object?> r) async {
+  RuleCheck('expiry.fourteenDays', <String>['rule:expiry'], UnitStatus.pending, (Map<String, Object?> r) async {
+    // Not digestLeadDays (expiry_digest.dart), which is also 14: that is how far ahead a grown-up is warned, not how long a reply lives.
     final int days = _m(r['expiry'])['replyKeptDays']! as int;
-    return digestLeadDays == days ? const Res.ok() : Res.differs('digest lead is $digestLeadDays days, prototype keeps replies $days');
+    return _libHas('replyKeptDays') ? const Res.differs('a reply lifetime now exists: record it') : Res.pending('nothing in lib/ gives her reply a lifetime; the prototype keeps it $days days');
   }),
   RuleCheck('playWindow.states', <String>['play.window'], UnitStatus.implemented, (Map<String, Object?> r) async {
     final Map<String, Object?> states = _m(_m(r['playWindow'])['states']);

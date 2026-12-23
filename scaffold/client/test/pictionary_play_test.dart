@@ -75,6 +75,13 @@ void main() {
       expect(first.points.first.x, 0);
     });
 
+    test('one line with more points than the other device takes is thinned even when it is small enough in bytes', () {
+      final long = Stroke(id: 's', actorId: 'a', actorKind: ActorKind.child, seq: 0, color: '#112233', widthPx: 4,
+          points: <StrokePoint>[for (int i = 0; i < 1700; i++) StrokePoint((i % 9).toDouble(), 1)]);
+      final wire = encodeDrawing(<Stroke>[long]);
+      expect(decodeDrawing(wire), hasLength(1));
+    });
+
     test('a guess is made safe: control and bidi characters become spaces, trimmed, limited', () {
       expect(cleanGuess('  a \u202e bike\n'), 'a bike');
       expect(cleanGuess('x' * 500).length, maxGuessChars);

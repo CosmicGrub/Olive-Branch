@@ -200,6 +200,22 @@ void main() {
       expect(t.widget<Text>(find.byKey(const Key('dailyUsed'))).data, contains('You allowed 30 more minutes today'));
     });
 
+    testWidgets('left open past midnight, the allowed minutes go to the new day', (t) async {
+      DateTime now = DateTime(2026, 11, 7, 23, 50);
+      final MemoryDayUseRepository usage = MemoryDayUseRepository(DayUse(day: localDayKey(now), seconds: 40 * 60, bonusMinutes: 30));
+      await _size(t, 500);
+      await t.pumpWidget(MaterialApp(home: PlayWindowScreen(childName: 'Ivy', store: _store(),
+          plan: MemoryHomePlanRepository(const HomePlan(dailyHours: 1)), usage: usage, clock: () => now)));
+      await t.pumpAndSettle();
+      now = DateTime(2026, 11, 8, 9);
+      await t.ensureVisible(find.byKey(const Key('dailyAllowMoreHere')));
+      await t.tap(find.byKey(const Key('dailyAllowMoreHere')));
+      await t.pumpAndSettle();
+      final DayUse u = await usage.load(localDayKey(now));
+      expect(u.bonusMinutes, kDailyBonusStepMinutes);
+      expect(u.seconds, 0);
+    });
+
     testWidgets('a daily-time save that fails is said', (t) async {
       final MemoryHomePlanRepository plan = MemoryHomePlanRepository()..failSaves = true;
       await open(t, _store(), plan);

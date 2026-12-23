@@ -257,17 +257,12 @@ export async function dayFlow(ctx, fam) {
   await S(ctx, fam, 'R4', 'Security events feed', 'GET', `/v1/children/${kid.id}/security-events`, { token: g1.token });
 }
 
-/** Last steps of a family's day: export, device revoke, deletion. */
+/** Last steps of a family's day: export, deletion. */
 export async function wrapUp(ctx, fam) {
   const s = st(ctx, fam), g1 = s.g[0], g2 = s.g[1] ?? null, kid = fam.kids[0];
   await untilVirtual(ctx, 21.2); vclock(ctx, '21:12');
   await S(ctx, fam, 'Z1', 'Certified export (PIN step-up)', 'GET', `/v1/children/${kid.id}/export?kind=certified`, { token: g1.token, headers: { 'x-guardian-pin': g1.pin } });
   await S(ctx, fam, 'Z2', 'Raw export (PIN step-up)', 'GET', `/v1/children/${kid.id}/export`, { token: g1.token, headers: { 'x-guardian-pin': g1.pin } });
-  const dev = s.devices[0];
-  if (dev) {
-    await S(ctx, fam, 'Z3', 'Revoke the child device', 'POST', `/v1/children/${dev.childId}/paired-devices/${dev.deviceId}/revoke`, { token: g1.token, body: { pin: g1.pin } }, { expect: [200, 204] });
-    await S(ctx, fam, 'Z4', 'Revoked device can no longer refresh', 'POST', '/v1/auth/session/refresh', { body: { deviceId: dev.deviceId, deviceCredential: dev.deviceCredential } }, { expect: [401] });
-  }
   // account deletion: only a co-guardian is deleted (a single guardian would end the family's simulation)
   if (g2 && fam.n % 3 === 1) {
     const del = await S(ctx, fam, 'Z5', `${g2.name} deletes their account`, 'POST', '/v1/me/delete', { token: g2.token, body: {} }, { expect: [200] });
@@ -278,4 +273,18 @@ export async function wrapUp(ctx, fam) {
     }
   }
   s.health = s.bad ? 'warn' : 'ok'; s.step = 'day complete';
+}
+
+/**
+ * Revoke the first child device. Runs LAST, after the isolation probes and the load phases: a revoked device's token is
+ * refused before authorisation, so revoking earlier would make every probe with that token pass without testing anything.
+ */
+export async function retireDevice(ctx, fam) {
+  const s = st(ctx, fam), g1 = s.g[0];
+  const dev = s.devices[0];
+  if (dev) {
+    await S(ctx, fam, 'Z3', 'Revoke the child device', 'POST', `/v1/children/${dev.childId}/paired-devices/${dev.deviceId}/revoke`, { token: g1.token, body: { pin: g1.pin } }, { expect: [200, 204] });
+    await S(ctx, fam, 'Z4', 'Revoked device can no longer refresh', 'POST', '/v1/auth/session/refresh', { body: { deviceId: dev.deviceId, deviceCredential: dev.deviceCredential } }, { expect: [401] });
+  }
+  s.health = s.bad ? 'warn' : 'ok';
 }

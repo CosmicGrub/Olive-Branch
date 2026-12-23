@@ -156,6 +156,9 @@ class PlayAdmission extends ChangeNotifier {
   String? get lobbyToken => _lobbyKey == null ? null : b64(_lobbyKey!);
   bool get windowOpen => _lobby != null && (_lobbyUntil?.isAfter(_now()) ?? false);
   PlayState get state => _state;
+
+  /// The pinned key of the device in the seat (waiting for the grown-up or admitted). Null when nobody is.
+  Uint8List? get peerKey => _peerKey;
   bool get admitted => _state == PlayState.admitted;
 
   /// Opens a lobby: a fresh lobby key, accepted for [kLobbyWindow]. Reopening rotates the key and drops any session.
@@ -257,8 +260,11 @@ class PlayAdmission extends ChangeNotifier {
       if (remote == null || remote != _remote) return null;
       final int? seq = frameSeq(frame);
       if (seq == null || seq <= _lastSeq) return null;
-      final OpenedFrame? f = await openFrame(_keyIn!, _sid!, frame);
+      final Uint8List sid = _sid!;
+      final OpenedFrame? f = await openFrame(_keyIn!, sid, frame);
       if (f == null) return null;
+      // Asked again: a second copy, a newer frame or another session may have got here while this one was opening.
+      if (_state != PlayState.admitted || !identical(sid, _sid) || f.seq <= _lastSeq) return null;
       _lastSeq = f.seq;
       return f.payload;
     } catch (_) {

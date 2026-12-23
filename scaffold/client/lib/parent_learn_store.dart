@@ -46,11 +46,18 @@ abstract class LearnStore {
   Future<List<RuleItem>> myRules();
   Future<void> setMyRules(List<RuleItem> rules);
   Future<List<OtherGuardianRules>> othersRules();
+
+  /// Whether a rule added here really reaches the other guardian. False = every screen says it stays on this phone.
+  bool get sharesRules;
 }
 
 class MemoryLearnStore implements LearnStore {
   MemoryLearnStore({this.principal = const LearnPrincipal('guardian', 'g1'), List<OtherGuardianRules>? others})
       : _others = others ?? <OtherGuardianRules>[];
+
+  /// Stands in for a connected store.
+  @override
+  bool get sharesRules => true;
 
   final LearnPrincipal principal;
   final List<OtherGuardianRules> _others;
@@ -148,6 +155,9 @@ class LocalStoreLearnStore implements LearnStore {
   }
 
   final LocalNamespace _ns;
+
+  @override
+  bool get sharesRules => false;
   final LearnPrincipal principal;
 
   static const String _settingsKey = 'settings';

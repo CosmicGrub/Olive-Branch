@@ -18,6 +18,17 @@ import 'olive_palette.dart';
 /// The kit's scrim: `rgba(6,12,8,.48)`.
 Color _scrim() => Colors.black.withValues(alpha: 0.48);
 
+/// A route is built under the navigator, not under the caller: carry the caller's audience (touch sizes) and text size
+/// into it.
+WidgetBuilder _asCaller(BuildContext caller, WidgetBuilder build) {
+  final audience = OliveAudienceScope.of(caller);
+  final scaler = MediaQuery.textScalerOf(caller);
+  return (ctx) => MediaQuery(
+        data: MediaQuery.of(ctx).copyWith(textScaler: scaler),
+        child: OliveAudienceScope(audience: audience, child: Builder(builder: build)),
+      );
+}
+
 /// Half-height or nearly full-height sheet.
 enum SheetDetent { half, full }
 
@@ -60,13 +71,13 @@ class OliveBottomSheet extends StatelessWidget {
         reverseDuration: OliveTiming.base(context),
         curve: OliveTiming.spring,
       ),
-      builder: (ctx) => OliveBottomSheet(
+      builder: _asCaller(context, (ctx) => OliveBottomSheet(
         title: title,
         detent: detent,
         actions: actions,
         onClose: showClose ? () => Navigator.of(ctx).maybePop() : null,
         child: builder(ctx),
-      ),
+      )),
     );
   }
 
@@ -169,14 +180,14 @@ class OliveDialog extends StatelessWidget {
         reverseDuration: OliveTiming.base(context),
         curve: OliveTiming.spring,
       ),
-      builder: (ctx) => OliveDialog(
+      builder: _asCaller(context, (ctx) => OliveDialog(
         title: title,
         body: body,
         icon: icon,
         tone: tone,
         stackActions: stackActions,
         actions: actions(ctx),
-      ),
+      )),
     );
   }
 

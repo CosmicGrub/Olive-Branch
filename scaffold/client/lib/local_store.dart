@@ -413,7 +413,9 @@ class LocalStore {
   /// Required to open an `encrypted` namespace. Null means private namespaces
   /// cannot be opened (opening one throws), never that they fall back to
   /// plaintext.
-  final StoreCipher? cipher;
+
+  /// Replaced only by a device wipe, once nothing sealed under the old one is left ([LocalServices.wipeAll]).
+  StoreCipher? cipher;
 
   final Map<String, LocalNamespace> _open = <String, LocalNamespace>{};
 

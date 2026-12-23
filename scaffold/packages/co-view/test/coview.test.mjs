@@ -189,6 +189,8 @@ const CO_GUARDIAN = { kind: 'guardian', role: 'guardian' };
   check(g, 'leader paused, follower aligned: pause', followerStep({ ...base, tick: paused, localPos: 50.05 }).action, 'pause');
   const drifted = followerStep({ ...base, tick: paused, localPos: 53 });
   check(g, 'leader paused, follower drifted: land on the leader position', `${drifted.action}/${drifted.to}`, 'seek/50');
+  const resume = followerStep({ ...base, localPos: 51, localPaused: true });
+  check(g, 'the leader plays again: a paused follower is told to play', `${resume.action}/${resume.to}/${resume.rate}`, 'play/51/1');
   check(g, 'a tick older than the stale limit is not steered by',
     followerStep({ ...base, nowMs: 1000 + TICK_STALE_MS + 1, localPos: 0 }).action, 'none');
   check(g, 'a tick exactly at the stale limit still counts',
@@ -198,17 +200,17 @@ const CO_GUARDIAN = { kind: 'guardian', role: 'guardian' };
 // ----------------------------- end to end: the follower really converges ---
 {
   const g = 'convergence (mirror of tools/co-viewing-model/sync-sim.mjs)';
-  function run({ startOffset, latency, estErrMs, skew, seconds }) {
+  function run({ startOffset, latency, estErrMs, skew, seconds, speed = 1 }) {
     const dt = 0.05, steps = Math.round(seconds / dt), tickSteps = Math.round(TICK_S / dt);
     let leader = 0, follower = -startOffset, rate = 1, tick = null, rx = 0, seeks = 0, worst = 0;
     const pending = [];
     for (let k = 0; k < steps; k++) {
       const nowMs = k * dt * 1000;
-      leader += dt;
-      if (k % tickSteps === 0) pending.push({ at: nowMs + latency * 1000, t: { t: 'tick', seq: k, pos: leader, rate: 1, paused: false, sentAt: nowMs } });
+      leader += dt * speed;
+      if (k % tickSteps === 0) pending.push({ at: nowMs + latency * 1000, t: { t: 'tick', seq: k, pos: leader, rate: speed, paused: false, sentAt: nowMs } });
       for (let i = pending.length - 1; i >= 0; i--) if (pending[i].at <= nowMs) { tick = pending[i].t; rx = nowMs; pending.splice(i, 1); }
-      const a = followerStep({ tick, receivedAtMs: rx, nowMs, localPos: follower, offsetMs: estErrMs });
-      if (a.action === 'seek') { follower = a.to; rate = 1; seeks++; }
+      const a = followerStep({ tick, receivedAtMs: rx, nowMs, localPos: follower, offsetMs: estErrMs, localRate: rate });
+      if (a.action === 'seek') { follower = a.to; seeks++; }
       else if (a.action === 'rate') rate = a.rate;
       else if (a.action === 'none') rate = rate; // hold
       follower += dt * rate * (1 + skew);
@@ -219,6 +221,8 @@ const CO_GUARDIAN = { kind: 'guardian', role: 'guardian' };
   const clean = run({ startOffset: 3, latency: 0.08, estErrMs: 0, skew: 0.005, seconds: 300 });
   check(g, 'joins 3 s late: exactly one initial seek, then none', clean.seeks, 1);
   check(g, 'steady-state drift stays under 0.4 s with a fast follower clock', clean.worst < 0.4, true);
+  const fast = run({ startOffset: 3, latency: 0.08, estErrMs: 0, skew: 0.005, seconds: 60, speed: 2 });
+  check(g, 'a leader at 2x is followed at 2x, not by seeking again and again', fast.seeks <= 2, true);
   const biased = run({ startOffset: 3, latency: 0.4, estErrMs: 0, skew: 0.005, seconds: 300 });
   check(g, 'a late-delivered tick (400 ms) is compensated by the offset estimate', biased.worst < 0.8, true);
 }

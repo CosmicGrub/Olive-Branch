@@ -374,6 +374,16 @@ const putCard = (childId, tok, body) => api.handle(
   check('K ownership', 'and nothing was written for it',
     (await admin.query(`SELECT count(*) AS n FROM medication_dose WHERE medication_id = $1`, [otherMed])).rows[0].n, '0');
   await admin.query(`DELETE FROM medication WHERE id = $1`, [otherMed]);
+  // the very FIRST save, raced: there is no row to lock yet
+  await admin.query(
+    `INSERT INTO guardianship (child_id, user_id, role, scope, valid) VALUES
+       ($1, $2, 'guardian', '{}', tstzrange(now() - interval '1 year', null)),
+       ($1, $3, 'guardian', '{}', tstzrange(now() - interval '1 year', null))`, [OTHER_CHILD, DAD, MOM]);
+  const first = await Promise.all([dadTok, momTok, dadTok, momTok].map((t) => putCard(OTHER_CHILD, t, { bloodType: 'O', ifMatch: 0 })));
+  check('I versioning', 'concurrent FIRST writers: one 200, the rest 409 (never a 500)',
+    first.map((x) => x.status).sort().join(','), '200,409,409,409');
+  await admin.query(`DELETE FROM medical_record WHERE child_id = $1`, [OTHER_CHILD]);
+  await admin.query(`DELETE FROM guardianship WHERE child_id = $1`, [OTHER_CHILD]);
   await admin.query(`DELETE FROM child WHERE id = $1`, [OTHER_CHILD]);
 
   // PRN minimum gap (a PRN dose by Mom was logged in section D)
@@ -434,6 +444,15 @@ const putCard = (childId, tok, body) => api.handle(
   check('K given_at', 'a non-string is refused', numeric.status, 400);
 
   // the unique index now covers scheduled doses only
+  const longGap = (await admin.query(
+    `INSERT INTO medication (child_id, name, dose, slots, is_prn, min_gap_hours)
+     VALUES ($1, 'Every other day', '1', '["prn"]'::jsonb, true, 48) RETURNING id`, [CHILD])).rows[0].id;
+  await admin.query(
+    `INSERT INTO medication_dose (medication_id, child_id, local_date, slot, administered_at, by_user_id, status, is_prn, backdated)
+     VALUES ($1,$2,(now() - interval '30 hours')::date - 1,'prn', now() - interval '30 hours', $3, 'given', true, true)`,
+    [longGap, CHILD, MOM]);
+  const inGap = await postDose(CHILD, longGap, dadTok, { slot: 'prn' });
+  check('K prn gap', 'a dose 30 h ago still blocks a 48 h medication', `${inGap.status}:${inGap.body.error}`, '409:too_soon');
   let prnTwice = true;
   try {
     for (let i = 0; i < 2; i++) {

@@ -440,6 +440,9 @@ let disputeId;
   check('M split', 'an explicit basis-point split is accepted', explicit.status, 201);
   check('M split', 'and stored as given', JSON.stringify((await row(explicit.body.id)).split_bp), JSON.stringify({ [DAD]: 7500, [MOM]: 2500 }));
 
+  check('M split', 'the legacy percent field describes the SAME split (clients read only that one)',
+    explicit.body.payerSharePercent, 25);
+
   const badSum = await post(CHILD, dadTok, body({ participants: [{ userId: DAD, bp: 5000 }, { userId: MOM, bp: 4000 }] }));
   check('M split', 'shares that do not total 10000 are 400 bad_participants', `${badSum.status}:${badSum.body.error}`, '400:bad_participants');
   const frac = await post(CHILD, dadTok, body({ participants: [{ userId: DAD, bp: 5000.5 }, { userId: MOM, bp: 4999.5 }] }));

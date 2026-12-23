@@ -4,6 +4,7 @@
 // (loopback transport). The PIN stays the PAKE password in every mode. Design: docs/planning/PERSISTENT-QR-PAIRING.md.
 import 'dart:typed_data';
 
+import 'package:cryptography/cryptography.dart' show X25519;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:olive_client/device_keys.dart';
 import 'package:olive_client/lan_pairing_transport.dart' show pairingSeatLabel, pairingTxt;
@@ -94,6 +95,19 @@ void main() {
       expect(r.ok, isTrue, reason: '${r.failure}');
       expect(seen!.sas.toString(), w.sas.toString());
       expect(paired.single.childDeviceKey, ck.publicKey);
+    });
+
+    test('a device that claimed the window before the scan does not keep it', () async {
+      final DeviceKey ak = await _key(), ck = await _key(), other = await _key();
+      final AdultWindow w = await _window(ak);
+      final LoopbackPairingTransport t = LoopbackPairingTransport(w);
+      final Uint8List y = Uint8List.fromList(
+          (await (await X25519().newKeyPair()).extractPublicKey()).bytes);
+      expect(await t.send(<String, dynamic>{'t': 'pake1', 'pv': kPairingProtocolVersion, 'sid': b64(w.sid), 'cpk': b64(other.publicKey), 'dn': 'x', 'm': 'pin', 'Yc': b64(y)}), isNotNull);
+      w.allowChild(childKey: ck.publicKey, childSalt: _salt(3));
+      _autoApprove(w);
+      final PairingResult r = await _client(ck, LoopbackPairingTransport(w)).pair(sid: w.sid, password: '4829');
+      expect(r.ok, isTrue, reason: '${r.failure}');
     });
 
     test('another device is dropped silently and burns no attempt, however many times it tries', () async {

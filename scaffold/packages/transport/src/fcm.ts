@@ -32,8 +32,11 @@ export interface FetchResponseLike {
   text(): Promise<string>;
 }
 export type FetchLike = (url: string, init: {
-  method: string; headers: Record<string, string>; body: string;
+  method: string; headers: Record<string, string>; body: string; signal?: AbortSignal;
 }) => Promise<FetchResponseLike>;
+
+/** Google normally answers in well under a second; a hung socket must not hold the caller. */
+export const FCM_TIMEOUT_MS = 10_000;
 
 const b64url = (buf: Buffer) => buf.toString('base64url');
 
@@ -308,12 +311,20 @@ export interface FcmSendOk { ok: true; name: string }
  */
 export async function sendFcm(
   payload: PushPayload,
-  opts: { fetchImpl?: FetchLike; now?: number } = {},
+  opts: { fetchImpl?: FetchLike; now?: number; timeoutMs?: number } = {},
 ): Promise<FcmSendOk> {
-  const fetchImpl = opts.fetchImpl ?? (globalThis.fetch as unknown as FetchLike | undefined);
-  if (!fetchImpl) {
+  const rawFetch = opts.fetchImpl ?? (globalThis.fetch as unknown as FetchLike | undefined);
+  if (!rawFetch) {
     throw fcmError('fcm_no_transport', 'No fetch implementation available to send FCM push.');
   }
+  const fetchImpl: FetchLike = async (url, init) => {
+    try {
+      return await rawFetch(url, { ...init, signal: AbortSignal.timeout(opts.timeoutMs ?? FCM_TIMEOUT_MS) });
+    } catch (e: any) {
+      if (e?.name === 'TimeoutError') throw fcmError('fcm_timeout', 'FCM did not answer in time.');
+      throw e;
+    }
+  };
   const now = opts.now ?? Date.now();
   const sa = readServiceAccount();
   const accessToken = await mintAccessToken(sa, fetchImpl, now);

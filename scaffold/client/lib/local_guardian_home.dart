@@ -21,12 +21,17 @@ import 'package:flutter/material.dart';
 import 'calendar_day_logic.dart' show formatTimeOfDay, hhmmNow;
 import 'guardian_home.dart';
 import 'guardian_local_scope.dart';
+import 'live_common.dart' show kLiveChildId;
 import 'local_family.dart';
 import 'screen_share_ui.dart' show ShareScreenAction;
 
 class LocalGuardianHome extends StatelessWidget {
-  const LocalGuardianHome({super.key, required this.family, this.nowHhmm});
+  const LocalGuardianHome({super.key, required this.family, this.childId = kLiveChildId, this.nowHhmm});
   final LocalFamily family;
+
+  /// Whose local documents every tile opens. One id for the home's own tiles AND everything under More: with none, the
+  /// tiles fell back to the device's scope and More to its own default, so an allergy saved in one was missing in the other.
+  final String childId;
 
   /// "HH:mm" for tests; the phone's clock when null.
   final String? nowHhmm;
@@ -69,6 +74,7 @@ class LocalGuardianHome extends StatelessWidget {
           Expanded(
             child: GuardianHome(
               childName: family.childName,
+              childId: childId,
               childLocalTime: sameZone ? phoneClock : '',
               childZoneAbbr: sameZone ? DateTime.now().timeZoneName : homeZoneLabel(family.homeZone),
               actorLocalTime: phoneClock,

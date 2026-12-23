@@ -37,6 +37,11 @@ void main() {
           LocalStore(backend: disk).open(const NamespaceSpec(name: 'child.pending-device.onboarding')));
       await expectLater(open().save(_done), throwsA(anything));
       expect((await open().load())!.gender, 'girl');
+      await open().bindTo('child-a');
+      expect((await open().load())!.name, 'Ivy');
+      await open().bindTo('child-b').catchError((Object _) {});
+      expect(await open().load(), isNull, reason: "another child's answers are dropped, held or stored");
+      await expectLater(open().save(_done), throwsA(anything));
       disk.full = false;
       await open().clear();
       expect(await open().load(), isNull);
@@ -343,6 +348,23 @@ void main() {
       );
       await r.run();
       expect(r.attempts, 0);
+    });
+  });
+
+  group('a draft belongs to the first child it was paired with', () {
+    test('the same child keeps it across restarts; another child never gets it; new answers start free', () async {
+      final repo = LocalOnboardingDraftRepository(LocalServices.memory(isLive: true, childId: 'c', demoSeeds: false)
+          .area('onboarding', ownerId: kPendingDeviceScope));
+      await repo.bindTo('child-a'); // nothing waiting: nothing to bind
+      await repo.save(const OnboardingDraft(complete: true));
+      await repo.bindTo('child-a');
+      await repo.bindTo('child-a');
+      expect(await repo.load(), isNotNull);
+      await repo.bindTo('child-b');
+      expect(await repo.load(), isNull);
+      await repo.save(const OnboardingDraft(complete: true));
+      await repo.bindTo('child-b');
+      expect(await repo.load(), isNotNull);
     });
   });
 

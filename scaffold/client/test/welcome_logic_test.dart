@@ -372,6 +372,13 @@ void main() {
       await w.candidateAccepts(small);
       final LedgerMember jo = (await w.state()).members.singleWhere((LedgerMember m) => m.name == 'Jo');
       expect(jo.profile!.preset, Preset.viewOnly, reason: 'they are in at the smaller level only');
+      // The big request keeps its own answer: a no, not "welcomed".
+      final WelcomeOverview after = await w.svc(w.mom).overview();
+      final Map<String, String> status = <String, String>{
+        for (final WelcomeRequest r in <WelcomeRequest>[...after.sent, ...after.others]) r.hashHex: r.status,
+      };
+      expect(status[e.hashHex], 'declined');
+      expect(after.history.where((String l) => l.startsWith('Jo was welcomed by')), hasLength(1));
     });
 
     test('the same or a wider choice is refused; so is answering something not asked of you', () async {

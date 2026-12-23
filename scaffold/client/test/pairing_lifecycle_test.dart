@@ -423,6 +423,14 @@ void main() {
       expect(again!.verdict, UnlockVerdict.ok, reason: 'the real tablet is still answered after a stranger picture was scanned');
     });
 
+    test('a connection already paused stays paused for a picture with no proof', () async {
+      final _World w = await _world();
+      expect(await w.trust.observe('c1', (await _key()).publicKey), TrustStatus.paused);
+      final ChallengeView? v = await w.phone.inspect(w.host.issue(UnlockPurpose.unlock).toQr()); // no proof
+      expect(v!.verdict, UnlockVerdict.paused);
+      expect(() => w.phone.grant(v), throwsStateError);
+    });
+
     test('hostile: a forged or damaged proof gets nothing and does not touch the book', () async {
       final _World w = await _world();
       w.clock.add(const Duration(days: 30));

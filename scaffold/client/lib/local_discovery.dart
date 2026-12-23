@@ -102,7 +102,9 @@ class LocalDiscovery implements PeerDiscovery {
   StreamSubscription<BonsoirDiscoveryEvent>? _eventSub;
   final _peers = StreamController<LocalPeer>.broadcast();
   final _lost = StreamController<String>.broadcast();
-  final Map<String, String> _shown = <String, String>{};
+  /// Service name to lobby token, for [lost].
+  final Map<String, String> _tokens = <String, String>{};
+  bool _stopped = false;
 
   int get seat => _seat;
   String get seatName => seatLabel(_seat);
@@ -111,7 +113,7 @@ class LocalDiscovery implements PeerDiscovery {
   @override
   Stream<LocalPeer> get peers => _peers.stream;
 
-  /// The seat label of a previously-found peer that went away.
+  /// The lobby token of a previously-found peer that went away. Never the label: two lobbies can show the same seat.
   @override
   Stream<String> get lost => _lost.stream;
 
@@ -126,9 +128,14 @@ class LocalDiscovery implements PeerDiscovery {
         attributes: <String, String>{'s': '$_seat', 'k': _token},
       );
 
+  /// A test supplies its own.
+  @visibleForTesting
+  BonsoirBroadcast Function(BonsoirService service) makeBroadcast = _realBroadcast;
+  static BonsoirBroadcast _realBroadcast(BonsoirService service) => BonsoirBroadcast(service: service);
+
   @override
   Future<void> start() async {
-    final broadcast = BonsoirBroadcast(service: _service());
+    final broadcast = makeBroadcast(_service());
     _broadcast = broadcast;
     await broadcast.ready;
     await broadcast.start();
@@ -152,10 +159,13 @@ class LocalDiscovery implements PeerDiscovery {
     _seat = next;
     try {
       await _broadcast?.stop();
-      final broadcast = BonsoirBroadcast(service: _service());
+      if (_stopped) return;
+      final broadcast = makeBroadcast(_service());
       _broadcast = broadcast;
       await broadcast.ready;
+      if (_stopped) return;
       await broadcast.start();
+      if (_stopped) await broadcast.stop(); // [stop] ran while this one was still starting
     } catch (_) {
       // Advertising again failed; the next lobby starts clean.
     }
@@ -176,7 +186,7 @@ class LocalDiscovery implements PeerDiscovery {
           // text ever shown is OUR seat label for that digit.
           final peerSeat = parseSeat(service.attributes['s']) ?? 0;
           final shown = peerSeat == 0 ? kNeutralPeerName : seatLabel(peerSeat);
-          _shown[service.name] = shown;
+          _tokens[service.name] = token;
           if (peerSeat != 0) {
             final next = seatAfterClash(mySeat: _seat, myToken: _token, peerSeat: peerSeat, peerToken: token);
             if (next != _seat) unawaited(_flipSeat(next));
@@ -191,8 +201,8 @@ class LocalDiscovery implements PeerDiscovery {
         }
       case BonsoirDiscoveryEventType.discoveryServiceLost:
         final svc = event.service;
-        final name = svc == null ? null : _shown.remove(svc.name);
-        if (name != null && !_lost.isClosed) _lost.add(name);
+        final gone = svc == null ? null : _tokens.remove(svc.name);
+        if (gone != null && !_lost.isClosed) _lost.add(gone);
       default:
         return;
     }
@@ -204,6 +214,7 @@ class LocalDiscovery implements PeerDiscovery {
 
   @override
   Future<void> stop() async {
+    _stopped = true;
     // First: nothing may deliver into the controllers closed below.
     final StreamSubscription<BonsoirDiscoveryEvent>? sub = _eventSub;
     _eventSub = null;

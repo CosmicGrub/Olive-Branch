@@ -387,6 +387,20 @@ let intentId;
   check(g, 'one child\'s failing push does not stop the next child', `${iso.pushFailed}/${iso.pushed}/${calls}`, '1/1/2');
   check(g, 'both messages are delivered regardless', (await intentState(boom.rows[0].id)) === 'delivered' && (await intentState(boom.rows[1].id)) === 'delivered', true);
 
+  // provider errors come back as results, and a hung provider is cut at the push budget
+  const readyRow = async () => (await admin.query(`INSERT INTO delivery_intent (child_id, sender_id, payload_kind, payload_ref, policy, state, scheduled_at, expires_at)
+    VALUES ($1,$2,'video_msg',$3,'immediate','ready', now() - interval '1 minute', now() + interval '1 day') RETURNING id`, [mixed.childId, mixed.userId, art.rows[0].id])).rows[0].id;
+  await readyRow();
+  const outage = await deliverSweep(pool, { notify: async () => [{ ok: false, code: 'fcm_send_failed' }] });
+  check(g, 'a returned provider error counts as a push failure, not as silent', `${outage.pushFailed}/${outage.silent}`, '1/0');
+  await readyRow();
+  const gated = await deliverSweep(pool, { notify: async () => [{ ok: false, code: 'gated_quiet_hours' }] });
+  check(g, 'quiet hours stay an intentional skip', `${gated.pushFailed}/${gated.silent}`, '0/1');
+  const hungId = await readyRow();
+  const t0 = Date.now();
+  const hung = await deliverSweep(pool, { notify: () => new Promise(() => {}), pushBudgetMs: 100 });
+  check(g, 'a push provider that never answers cannot hold the sweep', `${hung.pushFailed}/${Date.now() - t0 < 3000}/${await intentState(hungId)}`, '1/true/delivered');
+
   // the unconfigured path: no credential -> a clean per-device failure, delivery unaffected
   const savedFile = process.env.FCM_SERVICE_ACCOUNT_FILE;
   delete process.env.FCM_SERVICE_ACCOUNT_FILE;

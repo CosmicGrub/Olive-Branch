@@ -32,9 +32,20 @@ abstract class ReadAloudEngine {
   Future<void> stop();
 }
 
+/// An engine that can say when the reading in progress has ended by itself. It
+/// must not report the end of a reading that a newer [speak] replaced.
+abstract class ReadAloudCompletion {
+  set onDone(void Function()? callback);
+}
+
+/// An engine whose loudness can be set (0.0 .. 1.0) for the next reading.
+abstract class ReadAloudVolume {
+  Future<void> setVolume(double volume);
+}
+
 class ReadAloudController extends ChangeNotifier {
   ReadAloudController({ReadAloudEngine? engine}) {
-    _engine = engine;
+    _attach(engine);
   }
 
   ReadAloudEngine? _engine;
@@ -43,9 +54,23 @@ class ReadAloudController extends ChangeNotifier {
 
   /// Swaps the engine (the app installs the real one at boot).
   set engine(ReadAloudEngine? e) {
-    _engine = e;
+    _attach(e);
     _failed = false;
     notifyListeners();
+  }
+
+  void _attach(ReadAloudEngine? e) {
+    final ReadAloudEngine? old = _engine;
+    if (old is ReadAloudCompletion) (old as ReadAloudCompletion).onDone = null;
+    _engine = e;
+    if (e is ReadAloudCompletion) (e as ReadAloudCompletion).onDone = _finished;
+  }
+
+  /// The reading ended by itself: nobody is speaking, so the button offers it again.
+  void _finished() {
+    if (_owner == null) return;
+    _owner = null;
+    _notifySafely();
   }
 
   /// False when there is no engine or the last attempt failed. The speaker
@@ -58,13 +83,14 @@ class ReadAloudController extends ChangeNotifier {
 
   /// Speaks [text]. Returns whether speech was started. Never throws: a refused
   /// trigger, a missing engine and an engine failure all return false quietly.
-  Future<bool> speak(String text, {Object? owner, SpeechTrigger trigger = SpeechTrigger.tap}) async {
+  Future<bool> speak(String text, {Object? owner, SpeechTrigger trigger = SpeechTrigger.tap, double volume = 1.0}) async {
     if (admitSpeech(trigger) != null) return false;
     final ReadAloudEngine? e = _engine;
     if (e == null || text.trim().isEmpty) return false;
     _owner = owner ?? this;
     notifyListeners();
     try {
+      if (e is ReadAloudVolume) await (e as ReadAloudVolume).setVolume(volume);
       await e.speak(text);
       return true;
     } catch (_) {
@@ -125,11 +151,11 @@ class ReadAloudScope extends InheritedNotifier<ReadAloudController> {
 
   /// Like [speakFnOf] but null unless read-aloud is ON for her (guardian switch / age): what a
   /// child screen's optional `speak` seam falls back to, so it shows no speaker when it is off.
-  static Future<void> Function(String)? speakFnIfEnabled(BuildContext context) {
+  static Future<void> Function(String)? speakFnIfEnabled(BuildContext context, {double volume = 1.0}) {
     final ReadAloudController? c = enabledOf(context);
     if (c == null) return null;
     return (String text) async {
-      await c.speak(text);
+      await c.speak(text, volume: volume);
     };
   }
 

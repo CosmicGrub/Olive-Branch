@@ -32,7 +32,7 @@ import 'cpace.dart' show cat, lv;
 import 'device_keys.dart';
 import 'local_pin.dart' show constantTimeEquals;
 import 'pairing_protocol.dart' show PairedKid;
-import 'pairing_trust.dart' show TrustBook, TrustStatus;
+import 'pairing_trust.dart' show TrustBook, TrustStatus, TrustedDevice;
 
 /// What a successful grown-up proof looks like to the adult gate: no keypad digit string can equal it.
 const String kPhoneProof = '\u0000phone';
@@ -112,6 +112,9 @@ class UnlockChallenge {
         },
       }).toString();
 
+  /// The latest instant a DateTime can hold: a picture naming a later one is not a challenge.
+  static const int _maxDateMs = 8640000000000000;
+
   static UnlockChallenge? parse(String raw) {
     try {
       final Uri u = Uri.parse(raw.trim());
@@ -119,7 +122,7 @@ class UnlockChallenge {
       final UnlockPurpose? p = _purpose(u.queryParameters['p']);
       final int? e = int.tryParse(u.queryParameters['e'] ?? '');
       final Uint8List n = unb64(u.queryParameters['n'] ?? ''), c = unb64(u.queryParameters['c'] ?? '');
-      if (p == null || e == null || n.length != 16 || c.length != 16) return null;
+      if (p == null || e == null || e < 0 || e > _maxDateMs || n.length != 16 || c.length != 16) return null;
       final Map<String, String> q = u.queryParameters;
       // A proof is all of key, certificate id and signature, or none: a half-proof is a damaged picture.
       final int proofParts = <String>['k', 'i', 'cs'].where(q.containsKey).length;
@@ -323,6 +326,15 @@ class UnlockResponder {
       final TrustStatus? st = t == null ? null : await t.observe(kid.certId, c.childKey!);
       if (st == TrustStatus.paused) {
         return ChallengeView(c, kid, verdict: UnlockVerdict.paused, pausedName: kid.deviceName);
+      }
+    }
+    // A tablet with no proof (an older one, or a picture with its proof cut off) may unlock an active connection, never
+    // a paused one.
+    if (!proved && t != null) {
+      for (final TrustedDevice d in await t.devices()) {
+        if (d.certId == kid.certId && d.status == TrustStatus.paused) {
+          return ChallengeView(c, kid, verdict: UnlockVerdict.paused, pausedName: kid.deviceName);
+        }
       }
     }
     if (proved && familyId != null) {

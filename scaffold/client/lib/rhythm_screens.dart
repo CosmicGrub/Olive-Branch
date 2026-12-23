@@ -15,6 +15,7 @@
 // only. Read-aloud is the optional `speak` seam (see picture_icons.dart).
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -48,11 +49,13 @@ class SensoryScope extends StatefulWidget {
     if (of(context).haptics) HapticFeedback.selectionClick();
   }
 
-  /// [speak] wrapped so that nothing is spoken when the sound is off.
+  /// [speak] wrapped so that nothing is spoken when the sound is off, and the
+  /// app's own read-aloud is no louder than the guardian's sound level.
   static Speak? speakFor(BuildContext context, Speak? speak) {
     // The screen's own seam if given, else the app's read-aloud (when it is on for her).
-    final Speak? s = speak ?? ReadAloudScope.speakFnIfEnabled(context);
-    if (s == null || of(context).silent) return null;
+    final SensoryDefaults d = of(context);
+    final Speak? s = speak ?? ReadAloudScope.speakFnIfEnabled(context, volume: d.volume);
+    if (s == null || d.silent) return null;
     return s;
   }
 
@@ -98,7 +101,8 @@ class _SensoryInherited extends InheritedWidget {
   @override
   bool updateShouldNotify(_SensoryInherited old) =>
       old.defaults.volume != defaults.volume || old.defaults.animate != defaults.animate ||
-      old.defaults.haptics != defaults.haptics || old.defaults.maxBrightness != defaults.maxBrightness;
+      old.defaults.haptics != defaults.haptics || old.defaults.maxBrightness != defaults.maxBrightness ||
+      !listEquals(old.defaults.headsUp, defaults.headsUp);
 }
 
 /// Page chrome every child screen of B and C shares. The screens wrap
@@ -152,10 +156,18 @@ class _MyRoutineScreenState extends State<_MyRoutineScreenView> {
     if (mounted) setState(() { _routine = r.routine; _ticks = r.ticks; _loaded = true; });
   }
 
+  bool _ticking = false;
   Future<void> _done() async {
-    SensoryScope.tap(context);
-    await widget.service.tickRoutine(_me);
-    await _load();
+    // One tap, one step: a second tap before the next step shows is not for that step.
+    if (_ticking) return;
+    _ticking = true;
+    try {
+      SensoryScope.tap(context);
+      await widget.service.tickRoutine(_me);
+      await _load();
+    } finally {
+      _ticking = false;
+    }
   }
 
   Future<void> _again() async {

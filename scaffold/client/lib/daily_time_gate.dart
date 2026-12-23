@@ -40,6 +40,12 @@ class GrownUpProofScope extends InheritedWidget {
   static GrownUpProofScope? maybeOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<GrownUpProofScope>();
 
+  /// The running kiosk shell's own check, for a screen opened on top of it: a pushed route sits beside the shell in the
+  /// Navigator, not under it, so the scope alone never reaches the reading screens. Null when no shell is running.
+  static Future<bool> Function(BuildContext context)? shell;
+
+  static Future<bool> Function(BuildContext context)? verifierOf(BuildContext context) => maybeOf(context)?.verify ?? shell;
+
   @override
   bool updateShouldNotify(GrownUpProofScope old) => verify != old.verify;
 }
@@ -213,9 +219,9 @@ class _DailyTimeGateState extends State<DailyTimeGate> with WidgetsBindingObserv
   }
 
   Future<void> _grownUp() async {
-    final GrownUpProofScope? scope = GrownUpProofScope.maybeOf(context);
-    if (scope == null) return;
-    final bool proved = await scope.verify(context);
+    final Future<bool> Function(BuildContext)? verify = GrownUpProofScope.verifierOf(context);
+    if (verify == null) return;
+    final bool proved = await verify(context);
     if (!proved || !mounted) return;
     await showModalBottomSheet<void>(
       context: context,
@@ -246,7 +252,7 @@ class _DailyTimeGateState extends State<DailyTimeGate> with WidgetsBindingObserv
     if (s == DailyTimeState.done) {
       return _RestCard(
         line: dailyKidLine(s)!,
-        onGrownUp: GrownUpProofScope.maybeOf(context) == null ? null : _grownUp,
+        onGrownUp: GrownUpProofScope.verifierOf(context) == null ? null : _grownUp,
       );
     }
     final String? line = dailyKidLine(s);

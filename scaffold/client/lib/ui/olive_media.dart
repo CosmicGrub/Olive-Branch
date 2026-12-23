@@ -13,6 +13,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'olive_art.dart';
 import 'olive_base.dart';
@@ -277,23 +278,52 @@ class PlayerChrome extends StatelessWidget {
   }
 }
 
-class _Scrubber extends StatelessWidget {
+class _Scrubber extends StatefulWidget {
   const _Scrubber({required this.progress, required this.onSeek});
   final double progress;
   final ValueChanged<double>? onSeek;
 
   @override
+  State<_Scrubber> createState() => _ScrubberState();
+}
+
+class _ScrubberState extends State<_Scrubber> {
+  static const double step = 0.1;
+  bool _focus = false;
+
+  KeyEventResult _onKey(FocusNode node, KeyEvent e) {
+    final onSeek = widget.onSeek;
+    if (onSeek == null || e is KeyUpEvent) return KeyEventResult.ignored;
+    final double by;
+    if (e.logicalKey == LogicalKeyboardKey.arrowRight || e.logicalKey == LogicalKeyboardKey.arrowUp) {
+      by = step;
+    } else if (e.logicalKey == LogicalKeyboardKey.arrowLeft || e.logicalKey == LogicalKeyboardKey.arrowDown) {
+      by = -step;
+    } else {
+      return KeyEventResult.ignored;
+    }
+    onSeek((widget.progress + by).clamp(0.0, 1.0));
+    return KeyEventResult.handled;
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final step = 0.1;
+    final progress = widget.progress;
+    final onSeek = widget.onSeek;
     return Semantics(
       slider: true,
       label: 'Seek',
       value: '${(progress * 100).round()} percent',
       increasedValue: '${((progress + step).clamp(0.0, 1.0) * 100).round()} percent',
       decreasedValue: '${((progress - step).clamp(0.0, 1.0) * 100).round()} percent',
-      onIncrease: onSeek == null ? null : () => onSeek!((progress + step).clamp(0.0, 1.0)),
-      onDecrease: onSeek == null ? null : () => onSeek!((progress - step).clamp(0.0, 1.0)),
-      child: LayoutBuilder(builder: (context, c) {
+      onIncrease: onSeek == null ? null : () => onSeek((progress + step).clamp(0.0, 1.0)),
+      onDecrease: onSeek == null ? null : () => onSeek((progress - step).clamp(0.0, 1.0)),
+      child: Focus(
+        canRequestFocus: onSeek != null,
+        skipTraversal: onSeek == null,
+        onFocusChange: (f) => setState(() => _focus = f),
+        onKeyEvent: _onKey,
+        child: LayoutBuilder(builder: (context, c) {
         const thumb = 16.0;
         final w = c.maxWidth.isFinite ? c.maxWidth : 120.0;
         final usable = (w - thumb).clamp(1.0, double.infinity);
@@ -321,13 +351,17 @@ class _Scrubber extends StatelessWidget {
                 left: progress * usable,
                 child: Container(
                   width: thumb, height: thumb,
-                  decoration: BoxDecoration(color: Colors.white, shape: BoxShape.circle, boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.4), blurRadius: 4, offset: const Offset(0, 1))]),
+                  decoration: BoxDecoration(color: Colors.white, shape: BoxShape.circle, boxShadow: [
+                    BoxShadow(color: Colors.black.withValues(alpha: 0.4), blurRadius: 4, offset: const Offset(0, 1)),
+                    if (_focus) BoxShadow(color: Colors.white.withValues(alpha: 0.5), spreadRadius: 5),
+                  ]),
                 ),
               ),
             ]),
           ),
         );
-      }),
+        }),
+      ),
     );
   }
 }

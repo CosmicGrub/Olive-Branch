@@ -142,6 +142,18 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    testWidgets('two grown-ups she calls the same name are still two homes', (tester) async {
+      const names = <String>['Mommy', 'Mommy'];
+      final colors = demoGuardianColorsFor(names);
+      await tester.pumpWidget(wrap(WeeksScreen(childName: 'Ivy',
+        nights: demoCustodyNights(today: DateTime(2026, 8, 4), names: names), guardianColors: colors)));
+      expect(find.text("sleeps until you're with Mommy"), findsOneWidget);
+      expect(find.text('4'), findsOneWidget);
+      expect(find.text('Mommy'), findsNWidgets(2), reason: 'the legend names both');
+      expect(colors.values.toSet(), hasLength(2));
+      expect(find.textContaining('home-'), findsNothing);
+    });
+
     group('responsive — no overflow at any required viewport width', () {
       // Fold5 cover, Fold5 main, phone, and tablet/desktop widths. The
       // surface height at each is taller than the named device — this

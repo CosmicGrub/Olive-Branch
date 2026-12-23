@@ -214,6 +214,8 @@ Future<void> _bootLiveApp({required String childId, required AuthSession session
   AuthSession.use(session);
   // Resolved BEFORE runApp() -- see _fetchInitialTheme()'s own doc comment.
   final initialTheme = await _fetchInitialTheme(childId);
+  // Asking may be what found out that this device was cut off. The pairing screen is already up; leave it there.
+  if (session.hasEnded) return;
   runApp(OliveLive(initialTheme: initialTheme, childId: childId, session: session));
 }
 
@@ -284,8 +286,10 @@ Future<void> _openLocalStorage(String childId) async {
 /// One try at delivering the pairing-last draft: ask the server first (its own
 /// profile wins), then send the one answer the child session can write.
 Future<DraftSyncOutcome> _attemptDraftSync(
-    String childId, AuthSession session, OnboardingDraftRepository repo) =>
-  syncOnboardingDraft(
+    String childId, AuthSession session, OnboardingDraftRepository repo) async {
+  // A session that is over cannot deliver anything: end the retries. The draft itself is kept for the next pairing.
+  if (session.hasEnded) return DraftSyncOutcome.nothingPending;
+  return syncOnboardingDraft(
     repo: repo,
     fetchHasOnboarded: () async =>
         _fetchHasOnboarded(childId, await _resolveSessionToken(session)),
@@ -298,6 +302,7 @@ Future<DraftSyncOutcome> _attemptDraftSync(
       }
     },
   );
+}
 
 /// The Automatic First-Run Detection boot gate itself (docs/superpowers/
 /// specs/2026-09-14-automatic-first-run-detection-design.md) — sits between
@@ -326,6 +331,11 @@ Future<void> _bootWithOnboardingGate({
   // never runs again, and a failed delivery keeps the draft and retries.
   final draftRepo = LocalOnboardingDraftRepository(
       LocalServices.current.area('onboarding', ownerId: kPendingDeviceScope));
+  try {
+    await draftRepo.bindTo(childId);
+  } catch (_) {
+    // Could not be written: the draft is delivered now or stays as it was.
+  }
   await carryOverFirstRun(
     childId: childId, profile: profile, draftRepo: draftRepo,
     pendingNicknames: LocalNicknameRepository(
@@ -335,6 +345,9 @@ Future<void> _bootWithOnboardingGate({
     attempt: () => _attemptDraftSync(childId, session, draftRepo),
     onDelivered: profile.markOnboarded,
   );
+  // "Cut off" is not "no signal": a session that ended has already put the pairing screen up, so nothing below may
+  // replace it (not her home on a remembered answer, and not the welcome tour).
+  if (session.hasEnded) return;
   if (delivery.first != DraftSyncOutcome.nothingPending) {
     await _bootLiveApp(childId: childId, session: session);
     return;
@@ -342,6 +355,7 @@ Future<void> _bootWithOnboardingGate({
   final token = await _resolveSessionToken(session);
   final hasOnboarded = await resolveHasOnboarded(
       fetch: () => _fetchHasOnboarded(childId, token), cache: profile);
+  if (session.hasEnded) return;
   if (hasOnboarded) {
     await _bootLiveApp(childId: childId, session: session);
     return;
@@ -489,11 +503,18 @@ Future<void> _bootLocalPaired(ChildPairing p) async {
   // Read at use time, not boot: a meeting with the phone renews the certificate and the keypad choice comes back at once.
   ChildPairing live = p;
   bool lapsed() => live.isLapsed(DateTime.now().millisecondsSinceEpoch);
+  // The same for "phone only": once the phone says so the keypad goes and no code is checked again, in this run too
+  // ([unlock] keeps the verifier it has read, and would write it back after a wrong try).
+  bool phoneOnly = p.phoneOnly;
+  bool noCode() => phoneOnly || lapsed();
   final ChildUnlockHost host = ChildUnlockHost(
     childKey: childKey,
     adultKey: p.adultKey,
     cert: p.cert,
-    onPhoneOnly: repo.makePhoneOnly,
+    onPhoneOnly: () async {
+      phoneOnly = true;
+      await repo.makePhoneOnly();
+    },
     onRenewed: (PairingCert renewed) async {
       await repo.replaceCert(renewed);
       live = live.withCert(renewed);
@@ -514,8 +535,8 @@ Future<void> _bootLocalPaired(ChildPairing p) async {
     childId: p.cert.childId,
     session: null,
     keypadPrefs: keypadPrefs,
-    verifyPin: (String pin) async => lapsed() ? false : unlock.verifyBool(pin),
-    phoneUnlock: PhoneUnlock(host: host, phoneOnly: p.phoneOnly, phoneOnlyWhen: lapsed),
+    verifyPin: (String pin) async => noCode() ? false : unlock.verifyBool(pin),
+    phoneUnlock: PhoneUnlock(host: host, phoneOnlyWhen: noCode),
     // No server account, no session: her home is drawn from what the pairing delivered, never from a server.
     localHome: true,
     localName: p.childName,

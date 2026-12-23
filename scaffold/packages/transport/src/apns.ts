@@ -129,15 +129,20 @@ export interface Http2StreamLike {
   on(event: 'end', cb: () => void): void;
   on(event: 'error', cb: (err: Error) => void): void;
   end(body: string): void;
+  close?(): void;
 }
 export interface Http2SessionLike {
   request(headers: Record<string, string>): Http2StreamLike;
   on(event: 'error', cb: (err: Error) => void): void;
   close(): void;
+  destroy?(): void;
 }
 export interface Http2Like {
   connect(authority: string): Http2SessionLike;
 }
+
+/** Same bound as fcm.ts: an APNs connection that never answers must not hold the caller. */
+export const APNS_TIMEOUT_MS = 10_000;
 
 export interface ApnsSendOk { ok: true; apnsId: string | null }
 
@@ -206,7 +211,7 @@ export function openApnsSession(opts: { host?: string; http2Impl?: Http2Like } =
  */
 export function sendApns(
   payload: PushPayload,
-  opts: { host?: string; http2Impl?: Http2Like; now?: number; session?: Http2SessionLike } = {},
+  opts: { host?: string; http2Impl?: Http2Like; now?: number; session?: Http2SessionLike; timeoutMs?: number } = {},
 ): Promise<ApnsSendOk> {
   const creds = readCreds();
   const topic = readTopic();
@@ -232,8 +237,17 @@ export function sendApns(
     }
     const closeIfOwned = () => { if (ownsSession) session.close(); };
 
+    let req: Http2StreamLike | undefined;
+    const timer = setTimeout(() => {
+      req?.close?.();
+      // close() waits for a connection that may never come up; destroy() does not.
+      if (ownsSession) (session.destroy ?? session.close).call(session);
+      reject(apnsError('apns_timeout', 'APNs did not answer in time'));
+    }, opts.timeoutMs ?? APNS_TIMEOUT_MS);
+
     if (ownsSession) {
       session.on('error', (err: Error) => {
+        clearTimeout(timer);
         // Close on the way out — otherwise a session that failed with its own
         // 'error' event still holds an open socket. h2.connect() opens one
         // fresh session per sendApns() call with no pooling, so a batch of
@@ -251,7 +265,7 @@ export function sendApns(
       });
     }
 
-    const req = session.request({
+    req = session.request({
       ':method': 'POST',
       ':path': `/3/device/${payload.token}`,
       'authorization': `bearer ${jwt}`,
@@ -269,6 +283,7 @@ export function sendApns(
     req.setEncoding('utf8');
     req.on('data', (chunk: string) => { responseBody += chunk; });
     req.on('error', (err: Error) => {
+      clearTimeout(timer);
       // Same reasoning as session.on('error') above — a stream-level error
       // (e.g. mid-write RST_STREAM) must not leave an OWNED session open.
       // This is the fix for the review finding: previously only the
@@ -279,6 +294,7 @@ export function sendApns(
       reject(apnsError('apns_stream_failed', `APNs HTTP/2 stream error: ${err.message}`));
     });
     req.on('end', () => {
+      clearTimeout(timer);
       closeIfOwned();
       if (status === 200) {
         resolve({ ok: true, apnsId: null });

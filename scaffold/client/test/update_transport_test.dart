@@ -1,9 +1,11 @@
 // The updater's real transport against a real local HTTP server: ranges, redirects judged hop by hop, byte caps, the
 // cleartext rule, and what is (not) sent. Only loopback is ever contacted. MASTERFILE 7.24.
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 import 'package:olive_client/server_transport_policy.dart';
 import 'package:olive_client/update_manifest.dart';
 import 'package:olive_client/update_transport.dart';
@@ -165,7 +167,23 @@ void main() {
     });
   });
 
+  test('a file address may carry a query, on the first hop and after a redirect; the host rule still holds', () async {
+    final UpdateResponse r = await transport().get(Uri.parse('$base/file?sig=a%2Fb&exp=1'), maxBytes: 100000);
+    expect(r.body, body);
+    expect(await failure(() => transport().get(Uri.parse('http://203.0.113.9/olive.apk?x=1'), maxBytes: 1000)), UpdateRefusalCode.badUrl);
+  });
+
   group('byte caps', () {
+    test('a refused answer is cancelled, not downloaded in the background', () async {
+      for (final int status in <int>[200, 302, 500]) {
+        final _OneAnswer c = _OneAnswer(status);
+        final HttpUpdateTransport t = HttpUpdateTransport(client: c, policy: const OliveTransportPolicy(release: true));
+        expect(await failure(() => t.get(Uri.parse('https://dl.example.com/m.json'), maxBytes: 10)), isNotNull);
+        await Future<void>.delayed(Duration.zero);
+        expect(c.cancelled, isTrue, reason: '$status');
+      }
+    });
+
     test('a declared length above the cap is refused before the body is read', () async {
       expect(await failure(() => transport().get(base.replace(path: '/big-declared'), maxBytes: 1000)), UpdateRefusalCode.tooMuchData);
     });
@@ -208,4 +226,16 @@ void main() {
       expect(await failure(() => transport().get(base.replace(path: '/file'), maxBytes: 100000, cancel: c)), UpdateRefusalCode.cancelled);
     });
   });
+}
+
+/// One endless answer that notes whether its reader let go.
+class _OneAnswer extends http.BaseClient {
+  _OneAnswer(this.status);
+  final int status;
+  bool cancelled = false;
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    final StreamController<List<int>> c = StreamController<List<int>>(onCancel: () => cancelled = true);
+    return http.StreamedResponse(c.stream, status, contentLength: 1 << 30);
+  }
 }

@@ -26,12 +26,15 @@
 // a grown-up), and lets them allow 30 more minutes for today. The total is per device: families
 // sharing one total across both homes needs the network, which is not built yet, and so does telling
 // the other guardian about a raise. The card says both. It never fakes either.
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'colour_day_logic.dart';
 import 'daily_time_logic.dart';
 import 'daily_time_store.dart';
 import 'her_colour_store.dart';
 import 'home_plan_store.dart';
+import 'play_window_gate.dart' show playWindowRecheck;
 import 'ui/olive_ui.dart';
 
 /// 930 -> "3:30 PM".
@@ -63,7 +66,7 @@ class PlayWindowScreen extends StatefulWidget {
   State<PlayWindowScreen> createState() => _PlayWindowScreenState();
 }
 
-class _PlayWindowScreenState extends State<PlayWindowScreen> {
+class _PlayWindowScreenState extends State<PlayWindowScreen> with WidgetsBindingObserver {
   late final GuardianColourStore _store = widget.store ?? sharedColourStore;
   late final HomePlanRepository _planRepo = widget.plan ?? LocalStoreHomePlanRepository.shared();
   late final DayUseRepository _usageRepo = widget.usage ?? LocalStoreDayUseRepository.shared();
@@ -79,7 +82,30 @@ class _PlayWindowScreenState extends State<PlayWindowScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _load();
+    _recheck = Timer.periodic(playWindowRecheck, (_) => _refreshState());
+  }
+
+  Timer? _recheck;
+
+  @override
+  void dispose() {
+    _recheck?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _refreshState();
+  }
+
+  /// Only the "right now" line: what the grown-up is in the middle of choosing is never touched.
+  Future<void> _refreshState() async {
+    if (!_loaded) return;
+    final i = await _store.playWindow();
+    if (mounted && i.state != _state) setState(() => _state = i.state);
   }
 
   Future<void> _load() async {
@@ -147,8 +173,19 @@ class _PlayWindowScreenState extends State<PlayWindowScreen> {
   }
 
   Future<void> _allowMore() async {
-    final u = _use;
-    if (u == null || !canAllowMore(u.bonusMinutes)) return;
+    // Today's document, read now: this screen may have been open since yesterday, or since before she played.
+    DayUse u;
+    try {
+      u = await _usageRepo.load(localDayKey((widget.clock ?? DateTime.now)()));
+    } catch (_) {
+      if (mounted) setState(() => _dailyMsg = 'This device could not read today\'s time. Nothing changed.');
+      return;
+    }
+    if (!mounted) return;
+    if (!canAllowMore(u.bonusMinutes)) {
+      setState(() => _use = u);
+      return;
+    }
     final next = u.copyWith(bonusMinutes: nextBonusMinutes(u.bonusMinutes));
     setState(() { _use = next; _dailyMsg = null; });
     try {

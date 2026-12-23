@@ -39,7 +39,8 @@ const int maxGuessChars = 60;
 /// One stroke, compact: `{c: '#rrggbb', w: width, p: [x, y, x, y, ...]}` with whole numbers only.
 Map<String, dynamic> encodeStrokeCompact(Stroke s, {int thin = 0}) {
   List<StrokePoint> pts = s.points;
-  for (int i = 0; i < thin && pts.length > 3; i++) {
+  // Never more points than the other device will take, however little of the message they use.
+  for (int i = 0; (i < thin || pts.length > maxStrokePoints) && pts.length > 3; i++) {
     final List<StrokePoint> next = <StrokePoint>[
       for (int j = 0; j < pts.length; j++)
         if (j.isEven || j == pts.length - 1) pts[j],

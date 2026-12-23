@@ -60,6 +60,13 @@ export async function soak(ctx, fams, rec, { secs = 600, seed = 5 } = {}) {
   return { ops, secs };
 }
 
+/** What everyone but the noisy family saw in one window. The hammer's own requests are recorded as family 0. */
+export function victimStats(window, noisy) {
+  const victims = (by) => Object.entries(by).filter(([k]) => +k !== noisy && +k !== 0).map(([, v]) => v);
+  const all = victims(window.byFam).flat();
+  return { ...summarize(all), requests: all.length, errors: victims(window.errByFam).reduce((a, v) => a + v, 0) };
+}
+
 /** One family hammers while the others carry on; compare the others against their own baseline. */
 export async function noisyNeighbour(ctx, fams, rec, { secs = 45, noisy = 3, concurrency = 24 } = {}) {
   const victims = fams.filter((f) => f.n !== noisy), nz = fams.find((f) => f.n === noisy);
@@ -85,7 +92,7 @@ export async function noisyNeighbour(ctx, fams, rec, { secs = 45, noisy = 3, con
   };
   const baseCounts = await phase('baseline', false);
   const hamCounts = await phase('hammer', true);
-  const w = (n) => { const x = rec.windows.get(n); const all = Object.entries(x.byFam).filter(([k]) => +k !== noisy).flatMap(([, v]) => v); const vReq = Object.entries(x.byFam).filter(([k]) => +k !== noisy).reduce((a, [, v]) => a + v.length, 0); const vErr = Object.entries(x.errByFam).filter(([k]) => +k !== noisy).reduce((a, [, v]) => a + v, 0); return { ...summarize(all), requests: vReq, errors: vErr }; };
+  const w = (n) => victimStats(rec.windows.get(n), noisy);
   const out = { noisyFamily: noisy, baseline: w('baseline'), underAttack: w('hammer'), hammer: hamCounts, baseCounts };
   out.victimP95Ratio = out.baseline.p95 ? +(out.underAttack.p95 / out.baseline.p95).toFixed(2) : null;
   out.starved = out.underAttack.errors > out.baseline.errors + 2 || (out.victimP95Ratio ?? 1) > 3;

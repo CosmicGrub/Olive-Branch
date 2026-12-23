@@ -3312,6 +3312,160 @@
    ]
   },
   {
+   "name": "a restarted dealer whose hello arrived first: the guest answers with the new id and its old counter, and its next move counts",
+   "init": {
+    "role": "authority",
+    "mySeat": "b",
+    "authoritySeat": "b",
+    "sid": "9f2c41d07a3b88e1"
+   },
+   "steps": [
+    {
+     "op": "stamp",
+     "t": "hello",
+     "p": {
+      "resume": true
+     }
+    },
+    {
+     "op": "receive",
+     "env": {
+      "v": 1,
+      "sid": "9f2c41d07a3b88e1",
+      "n": 3,
+      "ack": 0,
+      "t": "hello",
+      "g": "connect4",
+      "p": {}
+     },
+     "from": "a"
+    },
+    {
+     "op": "receive",
+     "env": {
+      "v": 1,
+      "sid": "9f2c41d07a3b88e1",
+      "n": 4,
+      "ack": 0,
+      "t": "move",
+      "g": "connect4",
+      "p": {
+       "column": 3
+      }
+     },
+     "from": "a"
+    },
+    {
+     "op": "receive",
+     "env": {
+      "v": 1,
+      "sid": "9f2c41d07a3b88e1",
+      "n": 6,
+      "ack": 0,
+      "t": "hello",
+      "g": "connect4",
+      "p": {}
+     },
+     "from": "a"
+    },
+    {
+     "op": "receive",
+     "env": {
+      "v": 1,
+      "sid": "9f2c41d07a3b88e1",
+      "n": 6,
+      "ack": 0,
+      "t": "move",
+      "g": "connect4",
+      "p": {
+       "column": 3
+      }
+     },
+     "from": "a"
+    }
+   ],
+   "results": [
+    {
+     "env": {
+      "v": 1,
+      "sid": "9f2c41d07a3b88e1",
+      "n": 0,
+      "ack": 0,
+      "t": "hello",
+      "g": "connect4",
+      "p": {
+       "resume": true
+      }
+     },
+     "state": {
+      "sid": "9f2c41d07a3b88e1",
+      "sendN": 0,
+      "lastPeerN": 0,
+      "peerAck": 0,
+      "unacked": [],
+      "overflowed": false
+     }
+    },
+    {
+     "verdict": {
+      "accept": true,
+      "control": true
+     },
+     "state": {
+      "sid": "9f2c41d07a3b88e1",
+      "sendN": 0,
+      "lastPeerN": 3,
+      "peerAck": 0,
+      "unacked": [],
+      "overflowed": false
+     }
+    },
+    {
+     "verdict": {
+      "accept": true,
+      "control": false
+     },
+     "state": {
+      "sid": "9f2c41d07a3b88e1",
+      "sendN": 0,
+      "lastPeerN": 4,
+      "peerAck": 0,
+      "unacked": [],
+      "overflowed": false
+     }
+    },
+    {
+     "verdict": {
+      "accept": true,
+      "control": true
+     },
+     "state": {
+      "sid": "9f2c41d07a3b88e1",
+      "sendN": 0,
+      "lastPeerN": 4,
+      "peerAck": 0,
+      "unacked": [],
+      "overflowed": false
+     }
+    },
+    {
+     "verdict": {
+      "accept": false,
+      "reason": "gap",
+      "needState": true
+     },
+     "state": {
+      "sid": "9f2c41d07a3b88e1",
+      "sendN": 0,
+      "lastPeerN": 4,
+      "peerAck": 0,
+      "unacked": [],
+      "overflowed": false
+     }
+    }
+   ]
+  },
+  {
    "name": "a hello from an older session carries an ack that means nothing here: it is not refused for it",
    "init": {
     "role": "authority",

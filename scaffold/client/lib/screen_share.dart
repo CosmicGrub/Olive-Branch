@@ -517,6 +517,9 @@ class ScreenShareService {
 
   bool _expired(int expMs) => expMs <= _now();
 
+  /// How long [share] may still be shown; zero or less once it has expired.
+  Duration timeLeft(ReceivedShare share) => Duration(milliseconds: share.expiresAtMs - _now());
+
   ShareBoxState _sweep(ShareBoxState s) {
     s.out.removeWhere((OutgoingShare o) => _expired(o.expiresAtMs) && o.status != 'retracting');
     s.held.removeWhere((HeldShare h) => _expired(h.share.expiresAtMs));

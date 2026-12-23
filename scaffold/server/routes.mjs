@@ -53,7 +53,7 @@ import { activeCustodyOrderFor, guardiansOfChild, parentGuardiansOfChild, setPin
          deleteReflection, clearReflections, setHouseRules, houseRulesFor,
          INVITABLE_ROLES, passkeysFor, deletePasskey, hasSecondFactorSetup,
          recordSecurityEvent, securityEventsVia, reserveMediaUpload, mediaUploadFor,
-         storageKeyInUse, releaseMediaUpload,
+         storageKeyInUse, releaseMediaUpload, messageForUpload, UploadClaimError, lockSchedule,
          artifactDeliveredToChild, deliveredArtifactForIntent,
          webauthnCredentialById, updateWebauthnSignCount,
          signUpWithAllowance, precheckSignup, recoverAccount, childrenOf, createChildForGuardian,
@@ -876,10 +876,13 @@ export function registerRoutes(api, pool, storage = defaultMediaStorage, opts = 
       if (budget.blocked) {
         return { status: 429, body: { error: 'recovery_rate_limited', retryAfterSec: budget.retryAfterSec } };
       }
-      const r = await recoverAccount(pool, { token, pin: b.pin, deviceLabel, now: new Date() });
+      const refund = recoveryMissBudget.hit();
+      let r;
+      try { r = await recoverAccount(pool, { token, pin: b.pin, deviceLabel, now: new Date() }); }
+      catch (e) { refund(); throw e; }
+      // Only a guess that matched no live code spends the global budget; a wrong PIN has its own counters.
+      if (r.ok || r.reason !== 'invalid_recovery') refund();
       if (!r.ok) {
-        // Only a guess that matched no live code spends the global budget; a wrong PIN has its own counters.
-        if (r.reason === 'invalid_recovery') recoveryMissBudget.hit();
         const status = r.reason === 'recovery_locked' ? 423 : 403;
         return { status, body: { error: r.reason } };
       }
@@ -1145,10 +1148,11 @@ export function registerRoutes(api, pool, storage = defaultMediaStorage, opts = 
       if (budget.blocked) {
         return { status: 429, body: { error: 'pairing_rate_limited', retryAfterSec: budget.retryAfterSec } };
       }
-      const result = await redeemDevicePairingCode(pool, code, role, new Date());
-      if (!result.ok && (result.reason === 'not_found' || result.reason === 'role_mismatch')) {
-        pairingMissBudget.hit();
-      }
+      const refund = pairingMissBudget.hit();
+      let result;
+      try { result = await redeemDevicePairingCode(pool, code, role, new Date()); }
+      catch (e) { refund(); throw e; }
+      if (result.ok || (result.reason !== 'not_found' && result.reason !== 'role_mismatch')) refund();
       if (!result.ok) {
         const status = result.reason === 'not_found' ? 404
           : result.reason === 'expired' ? 410
@@ -3617,10 +3621,9 @@ export function registerRoutes(api, pool, storage = defaultMediaStorage, opts = 
         return { status: 403, body: { error: 'not_a_child_surface' } };
       }
       const localDate = await localDateFor(c);
-      const [medications, doses] = await Promise.all([
-        medicationsFor(pool, c.childId),
-        dosesForDate(pool, c.childId, localDate),
-      ]);
+      // One after the other: each opens its own session, and a request may hold only one connection.
+      const medications = await medicationsFor(pool, c.childId);
+      const doses = await dosesForDate(pool, c.childId, localDate);
       return { body: {
         localDate,
         medications: medications.map(m => ({
@@ -4126,6 +4129,9 @@ export function registerRoutes(api, pool, storage = defaultMediaStorage, opts = 
     // packages/db/src/pool.ts's persistCapturedMessage() — never insert a row
     // captureMessage() has not first validated.
     method: 'POST', path: '/v1/children/:childId/messages', action: 'message',
+    // Holds no outer pooled connection: this handler reaches Postgres only through
+    // its own pool-scoped accessors / short-lived sessions (see api.ts P-01 note).
+    skipOuterSession: true,
     handler: async (c) => {
       const body = c.body ?? {};
       const storageKey = typeof body.storageKey === 'string' && body.storageKey
@@ -4153,13 +4159,20 @@ export function registerRoutes(api, pool, storage = defaultMediaStorage, opts = 
       if (!(await storage.exists(storageKey))) {
         return { status: 400, body: { error: 'storage_key_unknown' } };
       }
-      if (await storageKeyInUse(pool, storageKey)) {
-        return { status: 409, body: { error: 'storage_key_in_use' } };
-      }
       const captionKey = typeof body.captionKey === 'string' ? body.captionKey : undefined;
       const targetLocalDate = typeof body.targetLocalDate === 'string'
         ? body.targetLocalDate : null;
       const daypart = typeof body.daypart === 'string' ? body.daypart : 'bedtime';
+      // One blob backs one message. An identical re-post by the uploader is a retry whose 201
+      // was lost: answer with the message it made. Anything else is refused.
+      const alreadyUsed = async () => {
+        const m = await messageForUpload(pool, { storageKey, childId: c.childId, durationMs,
+          captionKey: captionKey ?? null, targetLocalDate, daypart });
+        return m
+          ? { status: 200, body: { id: m.intentId, artifactId: m.artifactId, state: m.state } }
+          : { status: 409, body: { error: 'storage_key_in_use' } };
+      };
+      if (await storageKeyInUse(pool, storageKey)) return alreadyUsed();
       // S-D2 -- "preservation is a standing rule" (MASTERFILE §16.2 #5, settled
       // v0.23.0): anything a GUARDIAN sends is kept unless she explicitly opts
       // OUT with preserve:false. This used to be `body.preserve === true`, so
@@ -4224,7 +4237,14 @@ export function registerRoutes(api, pool, storage = defaultMediaStorage, opts = 
         return { status, body: { error: result.reason } };
       }
 
-      const persisted = await persistCapturedMessage(pool, result);
+      let persisted;
+      try {
+        persisted = await persistCapturedMessage(pool, result, { timedWith: ctx, claimUpload: true });
+      } catch (e) {
+        if (!(e instanceof UploadClaimError)) throw e;
+        if (e.code === 'storage_key_in_use') return alreadyUsed();
+        return { status: 400, body: { error: e.code } };
+      }
       // Best effort and never awaited: delivery is the worker's job, this only nudges the
       // in-process host (if there is one) so a message that is already due need not wait a tick.
       try { afterMessageBanked(); } catch { /* a nudge must never fail the send */ }
@@ -4582,7 +4602,7 @@ export function registerRoutes(api, pool, storage = defaultMediaStorage, opts = 
           // and merge into a union of both schedules (two bedtimes), and the
           // overlap constraint cannot catch parts that do not overlap in time.
           // Transaction-scoped: released on commit or rollback.
-          await q(`SELECT pg_advisory_xact_lock(hashtext('day_part:' || $1::text))`, [c.childId]);
+          await lockSchedule(q, c.childId);
           await q(`DELETE FROM day_part WHERE child_id = $1`, [c.childId]);
           for (const p of parts) {
             await q(
@@ -4664,6 +4684,7 @@ export function registerRoutes(api, pool, storage = defaultMediaStorage, opts = 
       const fromJs = from.toJSDate();
       try {
         const out = await inSession(c, async (q) => {
+          await lockSchedule(q, c.childId);
           const open = await q(
             `SELECT tz FROM child_tz_interval
               WHERE child_id = $1 AND valid @> $2::timestamptz`, [c.childId, fromJs]);

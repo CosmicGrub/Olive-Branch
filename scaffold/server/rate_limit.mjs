@@ -149,7 +149,15 @@ export class MissBudget {
     return { blocked: true,
       retryAfterSec: Math.max(1, Math.ceil((this.windowStart + this.windowMs - t) / 1000)) };
   }
-  hit() { this._roll(); this.misses += 1; }
+  /**
+   * Counts a miss NOW and returns an undo. Take it BEFORE awaiting the lookup, in the same tick
+   * as check(): counting only after a miss comes back lets a concurrent burst through whole.
+   */
+  hit() {
+    this._roll(); this.misses += 1;
+    const w = this.windowStart; let live = true;
+    return () => { if (live && w === this.windowStart) this.misses -= 1; live = false; };
+  }
 }
 
 /** MissBudget for device-pairing redeem. Env: PAIRING_MISS_BUDGET_PER_MIN. */

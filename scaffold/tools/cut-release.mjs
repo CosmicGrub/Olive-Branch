@@ -7,7 +7,8 @@
  *
  * Options
  *   --out <dir>        where the APK, SHA256SUMS and release-notes.md go (default scaffold/out/release/<version>/, git-ignored)
- *   --skip-build       reuse the APK already in --out (only to re-publish; the hash is re-checked against SHA256SUMS)
+ *   --skip-build       dry run only: reuse the APK already in --out. Refused with --publish, because nothing records which
+ *                      commit or build settings an existing file came from
  *   --base-url <url>   bake ONE public https server address into the build. Default: none (see below)
  *   --stable           publish as a normal release. Default: a GitHub PRE-RELEASE, because every cut is a debug-signed preview
  *   --prerelease       accepted for compatibility; already the default
@@ -33,7 +34,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync, copyFileSync, statS
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  REPO, isPrerelease, parseVersion, buildNumber, readVersions, versionProblems, changelogSection, baseUrlProblem, releaseNotes,
+  REPO, isPrerelease, optionProblem, parseVersion, buildNumber, readVersions, versionProblems, changelogSection, baseUrlProblem, releaseNotes,
 } from './release_lib.mjs';
 
 const SCAFFOLD = join(REPO, 'scaffold');
@@ -93,11 +94,14 @@ function main() {
   const version = o.version.replace(/^v/, '');
   parseVersion(version);
   const publishing = o.publish;
+  const conflict = optionProblem(o);
+  if (conflict) die(conflict);
   console.log(`cut-release ${version}  [${publishing ? 'PUBLISH' : 'dry run'}]`);
 
   // ---- 1. git state
   console.log('\n1. git state');
-  git('fetch', 'origin', 'main', '--tags', '--quiet');
+  const fetched = git('fetch', 'origin', 'main', '--tags', '--quiet');
+  fetched.code === 0 ? ok('fetched origin/main') : bad(`could not fetch origin/main, so the checks below read an old copy of it: ${fetched.err || 'git fetch failed'}`, true, publishing);
   const status = { out: treeDirt() };
   status.out === '' ? ok('working tree is clean') : bad(`working tree is not clean:\n${status.out}`, true, publishing);
   const branch = git('rev-parse', '--abbrev-ref', 'HEAD').out;

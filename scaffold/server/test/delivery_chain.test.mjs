@@ -392,6 +392,29 @@ let M1, ART1;
     `SELECT count(*)::int n FROM delivery_intent WHERE child_id = $1 AND state='delivered' AND delivered_at IS NULL`, [CHILD]);
   check(g, 'every claimed row carries its delivery time', dups.rows[0].n, 0);
 
+  // the worker was down for hours: the restart applies the engine's lateness policy, it does
+  // not dump every missed night at once
+  const late = async (policy, daypart, date) => {
+    const art = (await admin.query(
+      `INSERT INTO media_artifact (child_id, author_id, kind, storage_key, captured_at, captured_tz, expires_at)
+       VALUES ($1,$2,'video_msg',$3, now(), 'America/New_York', now() + interval '90 days') RETURNING id`,
+      [CHILD, DAD, `children/${CHILD}/messages/${randomUUID()}`])).rows[0].id;
+    return (await admin.query(
+      `INSERT INTO delivery_intent (child_id, sender_id, payload_kind, payload_ref, policy, target_daypart, target_local_date, state, scheduled_at, expires_at)
+       VALUES ($1,$2,'video_msg',$3,$4,$5,$6,'ready', now() - interval '26 hours', now() + interval '80 days') RETURNING id`,
+      [CHILD, DAD, art, policy, daypart, date])).rows[0].id;
+  };
+  await putParts(dadTok, [bedtimeAt(180)]);
+  const openEnded = await late('at_daypart', 'bedtime', null);
+  const dated = await late('on_local_date', 'bedtime', nyNow().minus({ days: 2 }).toISODate());
+  const now1 = await late('immediate', null, null);
+  await tick();
+  const oe = await dbRow(openEnded);
+  check(g, 'an overdue "next bedtime" message rolls forward instead of arriving now', `${oe.state}/${oe.scheduled_at > new Date()}`, 'ready/true');
+  check(g, 'an overdue message for a named night expires', (await dbRow(dated)).state, 'expired');
+  check(g, 'an overdue "send now" message is still delivered', (await dbRow(now1)).state, 'delivered');
+  await putParts(dadTok, [bedtimeAt(-5)]);
+
   // section 18.3: a child recorded as deceased halts all automation -- nothing is delivered
   const dead = await send(CHILD, dadTok);
   await admin.query(`UPDATE child SET deceased_at = now() WHERE id = $1`, [CHILD]);

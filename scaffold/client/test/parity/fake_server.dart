@@ -3,7 +3,7 @@
 //
 // It answers the routes the CLIENT calls today (the real server's wire shapes, the ones the existing screen
 // tests stub by hand) with the SEMANTICS of the prototype's simulated server (docs/superpowers/mockups/live,
-// LIVE-API.md): the PIN gate locks after 5 wrong tries in 15 virtual minutes, a pairing code is 6 digits 1 to 9
+// LIVE-API.md): the PIN gate locks for 15 virtual minutes at the 5th wrong try in a row, a pairing code is 6 digits 1 to 9
 // and lives 10 virtual minutes, a new code revokes the older open ones, five wrong redeems lock a device for
 // 5 virtual minutes, a child can never make a code, Messages can never be hidden, and an emergency card
 // refuses a stale base. Where the real server's error NAME differs from the prototype's (pin_incorrect vs
@@ -43,7 +43,7 @@ class FakeServer {
   final List<LoggedRequest> log = <LoggedRequest>[];
 
   // PIN gate.
-  final List<DateTime> _pinFails = <DateTime>[];
+  int _pinFails = 0;
   DateTime? _pinLockUntil;
   // Pairing codes.
   final List<PairingCodeRecord> codes = <PairingCodeRecord>[];
@@ -103,13 +103,13 @@ class FakeServer {
     final DateTime now = clock.nowUtc;
     if (_pinLockUntil != null && _pinLockUntil!.isAfter(now)) return (status: 403, error: 'pin_locked');
     if (entered == pin) {
-      _pinFails.clear();
+      _pinFails = 0;
       return null;
     }
-    _pinFails.add(now);
-    _pinFails.removeWhere((DateTime t) => now.difference(t) >= const Duration(minutes: 15));
-    if (_pinFails.length >= 5) {
-      _pinLockUntil = _pinFails[_pinFails.length - 5].add(const Duration(minutes: 15));
+    // live-core.js: wrong tries count until a right one however far apart they are, and the lock runs from the fifth.
+    if (++_pinFails >= 5) {
+      _pinFails = 0;
+      _pinLockUntil = now.add(const Duration(minutes: 15));
       return (status: 403, error: 'pin_locked');
     }
     return (status: 403, error: 'pin_incorrect');

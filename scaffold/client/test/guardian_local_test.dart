@@ -19,6 +19,7 @@ import 'package:olive_client/guardian_more.dart';
 import 'package:olive_client/guardian_settings_hub.dart';
 import 'package:olive_client/guardian_setup.dart';
 import 'package:olive_client/live_boot_plan.dart';
+import 'package:olive_client/live_common.dart' show kLiveChildId;
 import 'package:olive_client/local_family.dart';
 import 'package:olive_client/local_guardian_home.dart';
 import 'package:olive_client/local_pin.dart';
@@ -78,6 +79,29 @@ void main() {
   }
 
   group('offline guardian launch reaches the home without a server', () {
+    testWidgets('the home and everything under More are about the same child', (t) async {
+      await t.binding.setSurfaceSize(const Size(800, 3000));
+      addTearDown(() => t.binding.setSurfaceSize(null));
+      await t.pumpWidget(OliveLocalGuardian(controller: controller));
+      await t.pumpAndSettle();
+      final String? homeChild = t.widget<GuardianHome>(find.byType(GuardianHome)).childId;
+      expect(homeChild, isNotNull);
+      await t.ensureVisible(find.text('More'));
+      await t.tap(find.text('More'));
+      await t.pumpAndSettle();
+      expect(t.widget<GuardianMoreScreen>(find.byType(GuardianMoreScreen)).childId, homeChild);
+    });
+
+    test('a card saved from the home tile before that is carried over, and never overwrites one', () async {
+      final LocalServices s = LocalServices.memory(childId: 'pending-device', isLive: true, demoSeeds: false);
+      await s.area('emergencycard').put('doc', <String, Object?>{'v': 'home'});
+      await s.area('coordination').put('doc', <String, Object?>{'v': 'home'});
+      await s.area('coordination', ownerId: kLiveChildId).put('doc', <String, Object?>{'v': 'more'});
+      await adoptHomeTileDocuments(s);
+      expect(await s.area('emergencycard', ownerId: kLiveChildId).get('doc'), <String, Object?>{'v': 'home'});
+      expect(await s.area('coordination', ownerId: kLiveChildId).get('doc'), <String, Object?>{'v': 'more'});
+    });
+
     testWidgets('OliveLocalGuardian shows the local family\'s home: her name, this phone\'s clock, no server error',
         (t) async {
       await t.binding.setSurfaceSize(const Size(800, 2000));

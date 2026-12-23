@@ -203,6 +203,8 @@ export function expectedPosition(
 export type FollowerAction =
   | { action: 'none' }
   | { action: 'pause' }
+  /** The leader is playing again: start the player at `to`, at `rate`. */
+  | { action: 'play'; to: number; rate: number }
   | { action: 'rate'; rate: number }
   | { action: 'seek'; to: number };
 
@@ -210,7 +212,10 @@ export type FollowerAction =
  * One follower decision. `receivedAtMs` is when the follower got the tick; a tick
  * older than TICK_STALE_MS is not steered by (a dropped link must not drag the
  * child's player to a position the leader left long ago) — the follower holds
- * its current rate until a fresh tick arrives.
+ * its current rate until a fresh tick arrives. Rates are relative to the
+ * leader's: following at 2x means nudging around 2. `localPaused` and `localRate`
+ * are what the follower's own player is doing; with them a paused player is
+ * told to play again, and an aligned one is put back on the leader's rate.
  */
 export function followerStep(a: {
   tick: Extract<CoViewMsg, { t: 'tick' }> | null;
@@ -218,6 +223,8 @@ export function followerStep(a: {
   nowMs: number;
   localPos: number;
   offsetMs: number;
+  localPaused?: boolean;
+  localRate?: number;
   cfg?: CorrectCfg;
 }): FollowerAction {
   if (!a.tick) return { action: 'none' };
@@ -229,9 +236,11 @@ export function followerStep(a: {
       : { action: 'pause' };
   }
   const expected = expectedPosition(a.tick, a.nowMs, a.offsetMs);
+  if (a.localPaused) return { action: 'play', to: expected, rate: a.tick.rate };
   const c = correct(a.localPos - expected, a.cfg ?? DEFAULT_CFG);
   if (c.action === 'seek') return { action: 'seek', to: expected };
-  if (c.action === 'rate') return { action: 'rate', rate: c.rate };
+  if (c.action === 'rate') return { action: 'rate', rate: a.tick.rate * c.rate };
+  if (a.localRate !== undefined && a.localRate !== a.tick.rate) return { action: 'rate', rate: a.tick.rate };
   return { action: 'none' };
 }
 

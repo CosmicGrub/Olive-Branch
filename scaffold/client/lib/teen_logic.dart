@@ -96,8 +96,8 @@ String? cleanEventTitle(String raw) {
   return t.length > kEventTitleMax ? t.substring(0, kEventTitleMax).trimRight() : t;
 }
 
-/// She edits from 14; before that she looks.
-bool canEditOwnCalendar(int age) => age >= kOwnCalendarAge;
+/// She edits from 14 (or [from], when the step was moved later); before that she looks.
+bool canEditOwnCalendar(int age, {int from = kOwnCalendarAge}) => age >= from;
 
 /// The events of one day, in the order she made them.
 List<TeenEvent> eventsOn(List<TeenEvent> all, int y, int m, int d) =>

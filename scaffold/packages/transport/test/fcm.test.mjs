@@ -257,6 +257,17 @@ const MSG_PAYLOAD = {
   check('D failures', 'a real server error throws fcm_send_failed too', serverErr?.code, 'fcm_send_failed');
   check('D failures', 'a transient server error does NOT set deviceGone (token might be fine)',
     Boolean(serverErr?.deviceGone), 'false');
+
+  _resetFcmTokenCacheForTests();
+  const keepAlive = setTimeout(() => {}, 5000);
+  const hungFetch = (_url, init) => new Promise((_res, rej) => {
+    init.signal.addEventListener('abort', () => rej(init.signal.reason));
+  });
+  let hungErr = null;
+  try { await sendFcm(MSG_PAYLOAD, { fetchImpl: hungFetch, now: 1, timeoutMs: 30 }); }
+  catch (e) { hungErr = e; }
+  clearTimeout(keepAlive);
+  check('D failures', 'an endpoint that never answers is abandoned at the deadline', hungErr?.code, 'fcm_timeout');
 }
 
 delete process.env.FCM_SERVICE_ACCOUNT_JSON;
