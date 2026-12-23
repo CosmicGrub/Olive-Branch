@@ -342,8 +342,8 @@ Future<void> _bootWithOnboardingGate({
   // Deliver it now, through this new session; the server's own profile wins if
   // it has one. A draft being there means the tour is already done, so it
   // never runs again, and a failed delivery keeps the draft and retries.
-  final draftRepo = LocalOnboardingDraftRepository(
-      LocalServices.current.area('onboarding', ownerId: kPendingDeviceScope));
+  final draftRepo = DraftForChild(LocalOnboardingDraftRepository(
+      LocalServices.current.area('onboarding', ownerId: kPendingDeviceScope)), childId);
   await carryOverFirstRun(
     childId: childId, profile: profile, draftRepo: draftRepo,
     pendingNicknames: LocalNicknameRepository(

@@ -50,7 +50,8 @@ class JournalLock {
 
   final LocalPinService _svc;
 
-  Future<bool> isOn() => _svc.isSet();
+  /// Throws when the lock cannot be read: "could not look" is not "no lock", and the journal stays closed on it.
+  Future<bool> isOn() => _svc.isSetOrThrow();
 
   /// Puts the lock on with [code] (four numbers). Throws [ArgumentError] for anything else and whatever the store
   /// throws when it cannot be written, so the screen never says "locked" for a lock that was not kept.

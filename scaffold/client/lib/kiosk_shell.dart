@@ -122,6 +122,7 @@ class _KioskShellState extends State<KioskShell> with WidgetsBindingObserver {
     _channel = widget.channel ?? KioskChannel();
     WidgetsBinding.instance.addObserver(this);
     KioskSurfaceSignal.current.value = _stateValue.surface;
+    GrownUpProofScope.shell.value = _proofForPushed;
     _engage();
   }
 
@@ -182,6 +183,9 @@ class _KioskShellState extends State<KioskShell> with WidgetsBindingObserver {
     setState(() => _state = lock.submitChildPin(_state, correct, DateTime.now()));
   }
 
+  // One stable tear-off, so dispose can tell its own check from a newer shell's.
+  late final Future<bool> Function(BuildContext context) _proofForPushed = _grownUpProves;
+
   /// True only after the adult gate returned a code or the phone's verified answer that [_proves] accepts.
   Future<bool> _grownUpProves(BuildContext context) async {
     final code = await askAdultPin(context, digits: _digits, confirmLabel: _confirm, phone: widget.phoneUnlock, scramble: _scramble);
@@ -239,6 +243,8 @@ class _KioskShellState extends State<KioskShell> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     KioskSurfaceSignal.current.value = null;
+    // Only our own: a replacement shell may already have put its check here.
+    if (GrownUpProofScope.shell.value == _proofForPushed) GrownUpProofScope.shell.value = null;
     _sub?.cancel();
     super.dispose();
   }

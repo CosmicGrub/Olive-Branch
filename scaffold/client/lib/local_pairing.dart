@@ -55,7 +55,9 @@ import 'package:flutter/foundation.dart';
 import 'device_keys.dart';
 import 'live_games.dart' show Side;
 import 'local_discovery.dart';
+import 'local_pin.dart' show constantTimeEquals;
 import 'local_session.dart';
+import 'pairing_protocol.dart' show Sas;
 import 'play_admission.dart';
 import 'play_credentials.dart';
 import 'play_lifecycle.dart';
@@ -118,11 +120,25 @@ class LocalPairingController extends ChangeNotifier {
   /// The admission in force (null only in the legacy open mode, or before [start] resolved it).
   PlayAdmission? get admission => _admission;
   PlaySession? _session;
+
+  /// Which paired device [_peer] is (its key), once our hello was answered.
+  Uint8List? _peerKey;
+
+  /// Every lobby seen nearby and not lost, by [LocalPeer.id]: a grown-up may have several children's devices in the room.
+  final Map<String, LocalPeer> _nearby = <String, LocalPeer>{};
+
+  /// True once a turn arrived in this session: the grown-up let this device in, so there is nothing left to compare.
+  bool _heard = false;
+
   PlayServerGuard? _guard;
   bool _helloing = false;
 
   /// The grown-up's confirmation card is waiting for an answer (grown-up's device only).
   bool get awaitingGrownUp => _admission?.state == PlayState.awaitingConfirm;
+
+  /// The word and picture the grown-up's card is asking about, for this screen to show beside the game. Only on the
+  /// child's device, and only until the first turn arrives. It is shown, never asked: there is nothing here to answer.
+  Sas? get matchToShow => role == 'ivy' && _peer != null && !_heard && _phase != PairingPhase.error ? _session?.sas : null;
 
   /// Which seat the nearby device advertised (1 or 2), or null before it is known. The only thing a confirmation card
   /// ever calls the other device.
@@ -202,7 +218,12 @@ class LocalPairingController extends ChangeNotifier {
       adm.addListener(_onAdmission);
     }
     final server = LocalSessionServer(
-        onTurnReceived: (payload) => _incoming.add(payload),
+        onTurnReceived: (payload) {
+          final bool first = !_heard;
+          _heard = true;
+          _incoming.add(payload);
+          if (first) _notify();
+        },
         admission: adm,
         bindAddresses: network?.bindAddresses,
         allowLoopback: network?.allowLoopback ?? false);
@@ -240,11 +261,33 @@ class LocalPairingController extends ChangeNotifier {
     _admission?.closeWindow();
     _discovery = null;
     _server = null;
-    _session = null;
-    _peer = null;
+    _nearby.clear();
+    _forgetPeer();
     _phase = PairingPhase.error;
     _errorMessage = 'Paused. Open the game again to keep playing.';
     _notify();
+  }
+
+  void _forgetPeer() {
+    _peer = null;
+    _session = null;
+    _peerKey = null;
+    _heard = false;
+  }
+
+  /// This device's one seat is held by [_peerKey], or is still free. When it is held by another paired device, that one
+  /// is who plays: turns must go to the device whose turns are accepted.
+  bool _seatFits(PlayAdmission adm) {
+    final Uint8List? seated = adm.seatedKey, chosen = _peerKey;
+    return seated == null || chosen == null || constantTimeEquals(seated, chosen);
+  }
+
+  /// Says hello again to whoever is nearby, so the device in our seat becomes the one we play with.
+  Future<void> _lookAgain() async {
+    for (final LocalPeer p in _nearby.values.toList()) {
+      if (_disposed || _peer != null) return;
+      await _handlePeerFound(p);
+    }
   }
 
   /// A seat label's digit, kept so the confirmation card can name the other device ("Player two") even when the
@@ -259,11 +302,14 @@ class LocalPairingController extends ChangeNotifier {
   void _onAdmission() {
     final PlayAdmission? adm = _admission;
     if (_disposed || adm == null || _phase == PairingPhase.error) return;
-    if (_peer != null && adm.admitted && _phase != PairingPhase.found) {
+    if (_peer != null && !_seatFits(adm)) {
+      _forgetPeer();
+      _phase = PairingPhase.searching;
+      unawaited(_lookAgain());
+    } else if (_peer != null && adm.admitted && _phase != PairingPhase.found) {
       _phase = PairingPhase.found;
     } else if (_peer != null && adm.state == PlayState.none) {
-      _peer = null;
-      _session = null;
+      _forgetPeer();
       _phase = PairingPhase.searching;
     }
     _notify();
@@ -271,6 +317,7 @@ class LocalPairingController extends ChangeNotifier {
 
   Future<void> _handlePeerFound(LocalPeer peer) async {
     _rememberSeat(peer);
+    _nearby[peer.id] = peer;
     final PlayAdmission? adm = _admission;
     if (adm != null) {
       // Only a pinned, paired device may be played with. A lobby that does not answer our signed hello is a stranger.
@@ -278,9 +325,13 @@ class LocalPairingController extends ChangeNotifier {
       if (_peer != null || _helloing || key == null || pinned == null || pinned.isEmpty || token == null) return;
       _helloing = true;
       PlaySession? s;
+      Uint8List? who;
       try {
         // A grown-up's device is paired with several children's devices; the lobby's signed answer says which.
         for (final Uint8List k in pinned) {
+          final Uint8List? seated = adm.seatedKey;
+          if (seated != null && !constantTimeEquals(seated, k)) continue; // our seat is another device's
+          who = k;
           s = await PlaySession.hello(own: key, peerKey: k, lobbyToken: token, post: LocalSessionClient(peer).postHello);
           if (s != null || _disposed) break;
         }
@@ -288,7 +339,16 @@ class LocalPairingController extends ChangeNotifier {
         _helloing = false;
       }
       if (s == null || _disposed || _peer != null) return;
+      _peerKey = who;
+      if (!_seatFits(adm)) {
+        // Another paired device took our seat while this one was answering.
+        _peerKey = null;
+        unawaited(_lookAgain());
+        return;
+      }
+      _rememberSeat(peer);
       _session = s;
+      _heard = false;
       // Found for play only once the lobby on THIS device let that device in (a grown-up's device waits for its yes).
       _peer = peer;
       _phase = adm.admitted ? PairingPhase.found : PairingPhase.searching;
@@ -307,8 +367,9 @@ class LocalPairingController extends ChangeNotifier {
     _notify();
   }
 
-  void _handlePeerLost(String name) {
-    if (_peer?.name != name) return;
+  void _handlePeerLost(String id) {
+    _nearby.remove(id);
+    if (_peer?.id != id) return;
     // MASTERFILE §5.23.2's own vocabulary for a call that drops applies
     // just as honestly here: state the fact, reassure, never blame either
     // device or its network.
@@ -319,7 +380,7 @@ class LocalPairingController extends ChangeNotifier {
     // peer wins" guard above must see this as available again, or a real
     // re-resolution (the common case — see this file's own header) can
     // never actually land.
-    _peer = null;
+    _forgetPeer();
     _notify();
   }
 

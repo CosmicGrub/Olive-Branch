@@ -130,7 +130,10 @@ class PlaySessionController extends ChangeNotifier implements PlayLink {
 
   // ------------------------------------------------------------- presence --
   void _onPresence(PeerPresence p) {
-    if (_endedForGood) return;
+    if (_endedForGood) {
+      if (p == PeerPresence.present) unawaited(_sendOwedBye());
+      return;
+    }
     if (p == PeerPresence.away) {
       _notice = PlayNoticeKind.away;
       _stopRetry();
@@ -296,7 +299,11 @@ class PlaySessionController extends ChangeNotifier implements PlayLink {
       _reject('wrong_game');
       return;
     }
-    if (_endedForGood) return;
+    if (_endedForGood) {
+      // It is still playing a game that finished here: it never heard the goodbye.
+      unawaited(_sendOwedBye());
+      return;
+    }
     final PlayVerdict v = session.receive(env, inbound.senderSeat);
     if (!v.accept) {
       _reject(v.reason ?? 'refused');
@@ -467,8 +474,20 @@ class PlaySessionController extends ChangeNotifier implements PlayLink {
   /// The grown-up chose "Finish for now": tell the other device and clear the save.
   Future<void> finishForNow() async {
     if (_endedForGood) return;
-    await _sendEnv(session.stamp(PlayKind.bye, spec.id));
+    final PlayEnvelope bye = session.stamp(PlayKind.bye, spec.id);
+    if (!await _sendEnv(bye)) _owedBye = bye;
     _endForGood();
+  }
+
+  /// A goodbye that did not get through. It is said as soon as the other device is heard of again, so its game (and the
+  /// dealer's save) ends too instead of waiting for a move that never comes.
+  PlayEnvelope? _owedBye;
+
+  Future<void> _sendOwedBye() async {
+    final PlayEnvelope? bye = _owedBye;
+    if (bye == null || _disposed) return;
+    _owedBye = null;
+    if (!await transport.send(bye.toJson())) _owedBye = bye;
   }
 
   void _endForGood() {

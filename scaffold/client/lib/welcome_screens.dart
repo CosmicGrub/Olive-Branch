@@ -544,6 +544,19 @@ class _WelcomeCentreScreenState extends State<WelcomeCentreScreen> {
 // 4. The request
 // ---------------------------------------------------------------------------------------------------------------
 
+/// Which children a request covers, by name. One this phone has no name for is said to be missing, never left out: the
+/// grown-up is about to sign for exactly these children.
+String childrenWords(MemberProfile p, Map<String, String> names) {
+  final List<String>? ids = p.children;
+  if (ids == null) return 'All the children';
+  final List<String> known = <String>[for (final String id in ids) ?names[id]];
+  final int unknown = ids.length - known.length;
+  return <String>[
+    ...known,
+    if (unknown > 0) unknown == 1 ? 'one child this phone has no name for' : '$unknown children this phone has no names for',
+  ].join(', ');
+}
+
 class WelcomeRequestScreen extends StatefulWidget {
   const WelcomeRequestScreen({
     super.key,
@@ -552,7 +565,11 @@ class WelcomeRequestScreen extends StatefulWidget {
     required this.childName,
     required this.confirmPin,
     required this.onDone,
+    this.childNames = const <String, String>{},
   });
+
+  /// Child id to name, so a request for chosen children says which ones.
+  final Map<String, String> childNames;
   final WelcomeService service;
   final WelcomeRequest request;
   final String childName;
@@ -607,7 +624,7 @@ class _WelcomeRequestScreenState extends State<WelcomeRequestScreen> {
               ('Who', r.personName),
               ('As', presetTitle(r.profile.preset)),
               ('What they can do', reachLine(r.profile.reach)),
-              ('Children', r.profile.children == null ? 'All the children' : (r.profile.children!.length == 1 ? 'One child' : 'Chosen children')),
+              ('Children', childrenWords(r.profile, widget.childNames)),
               ('For how long', timeBoxWords(r.profile)),
               ('Ends if nobody answers', _shortDate(r.expMs)),
             ]),

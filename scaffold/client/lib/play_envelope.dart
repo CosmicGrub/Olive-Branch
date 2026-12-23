@@ -271,7 +271,8 @@ class PlayEnvelopeSession {
     if (!_takeAck(env.ack)) return const PlayVerdict.no('bad_ack');
     if (env.t == PlayKind.reqState) return const PlayVerdict.control();
 
-    if (env.t == PlayKind.state) {
+    // A state is the whole truth and a goodbye is the last word: neither needs what came before it.
+    if (env.t == PlayKind.state || env.t == PlayKind.bye) {
       if (env.n <= lastPeerN) return PlayVerdict.no(env.n == lastPeerN ? 'duplicate' : 'stale');
       lastPeerN = env.n;
       return const PlayVerdict.applied();

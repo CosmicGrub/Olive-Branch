@@ -114,7 +114,9 @@ abstract class GuardianColourStore {
   /// Hands the question back to her. Her own answer is never removed.
   Future<bool> clearColourDay();
   Future<ArtSettings> art();
-  Future<ArtSaveResult> saveArt(Map<String, dynamic> patch);
+  /// [ageYears] is her real age (pixel opens at 8): the shared store is not built for one child's age, so the
+  /// screen that knows it says it.
+  Future<ArtSaveResult> saveArt(Map<String, dynamic> patch, {int? ageYears});
   Future<PlayWindowInfo> playWindow();
   Future<WindowSaveResult> savePlayWindow(PlayWindow w);
   /// "Use a play window" switched off: games are open all day again.
@@ -128,22 +130,27 @@ class MemoryColourStore implements ChildColourStore, GuardianColourStore {
     this.ageYears = 7,
     DateTime Function()? now,
     List<DayColour>? days,
+    DayColour? hers,
     ArtSettings? art,
     PlayWindow? window,
   })  : _now = now ?? DateTime.now,
         _days = [...?days],
         _art = art ?? defaultArtSettings {
     _window = window;
+    _hers = hers;
   }
 
   final int? ageYears;
   final DateTime Function() _now;
   final List<DayColour> _days;
+  /// Her own answer for the day a guardian's colour day is covering, kept so that clearing it never loses hers.
+  DayColour? _hers;
   ArtSettings _art;
   PlayWindow? _window;
 
   /// Read-only views of what this store holds, so a durable wrapper can write it down.
   List<DayColour> get days => List<DayColour>.unmodifiable(_days);
+  DayColour? get coveredAnswer => _hers;
   ArtSettings get artSettings => _art;
   PlayWindow? get window => _window;
 
@@ -156,7 +163,10 @@ class MemoryColourStore implements ChildColourStore, GuardianColourStore {
   int get _minute => _now().hour * 60 + _now().minute;
 
   TodayColour _todayRow() {
-    final d = colourToday(_days, _date);
+    DayColour? d = colourToday(_days, _date);
+    // A colour day that was cleared: her own answer is the colour again, and she may still choose.
+    final DayColour? hers = _hers;
+    if (hers != null && hers.localDate.compareTo(_date) <= 0 && (d == null || hers.localDate.compareTo(d.localDate) > 0)) d = hers;
     return TodayColour(
       localDate: _date, colourId: d?.colourId, chosenBy: d?.chosenBy,
       override: d?.override ?? false, carriedOver: d != null && d.localDate != _date,
@@ -174,6 +184,11 @@ class MemoryColourStore implements ChildColourStore, GuardianColourStore {
     final existing = _rowFor(incoming.localDate);
     final r = mergeDay(existing, incoming);
     if (!r.ok || r.kept != 'incoming') return;
+    if (!incoming.override) {
+      _hers = null;
+    } else if (existing != null && !existing.override) {
+      _hers = existing;
+    }
     _days.removeWhere((d) => d.localDate == incoming.localDate);
     _days.add(r.row!);
   }
@@ -235,8 +250,8 @@ class MemoryColourStore implements ChildColourStore, GuardianColourStore {
   Future<ArtSettings> art() async => _art;
 
   @override
-  Future<ArtSaveResult> saveArt(Map<String, dynamic> patch) async {
-    final r = mergeArtSettings(_art, patch, ageYears);
+  Future<ArtSaveResult> saveArt(Map<String, dynamic> patch, {int? ageYears}) async {
+    final r = mergeArtSettings(_art, patch, ageYears ?? this.ageYears);
     if (!r.ok) return ArtSaveResult.err(r.reason!);
     _art = r.settings!;
     return ArtSaveResult.ok(_art);
@@ -301,6 +316,7 @@ class LocalColourStore implements ChildColourStore, GuardianColourStore {
 
   Future<MemoryColourStore> _load(LocalNamespace ns) async {
     List<DayColour> days = <DayColour>[];
+    DayColour? hers;
     ArtSettings? art;
     PlayWindow? window;
     try {
@@ -312,12 +328,18 @@ class LocalColourStore implements ChildColourStore, GuardianColourStore {
           } catch (_) {}
         }
       }
+      final Object? h = await ns.get('hers');
+      if (h is Map) {
+        try {
+          hers = DayColour.fromJson(h);
+        } catch (_) {}
+      }
       art = ArtSettings.fromJson(await ns.get('art'));
       window = PlayWindow.fromJson(await ns.get('window'));
     } catch (_) {
       days = <DayColour>[]; // unreadable: the store quarantined it; start fresh
     }
-    return MemoryColourStore(ageYears: ageYears ?? 7, now: now, days: days, art: art, window: window);
+    return MemoryColourStore(ageYears: ageYears ?? 7, now: now, days: days, hers: hers, art: art, window: window);
   }
 
   Future<void> _save(MemoryColourStore m) async {
@@ -327,6 +349,12 @@ class LocalColourStore implements ChildColourStore, GuardianColourStore {
       final List<DayColour> sorted = m.days.toList()
         ..sort((DayColour a, DayColour b) => b.localDate.compareTo(a.localDate));
       await ns.put('days', <Object?>[for (final DayColour d in sorted.take(keptColourDays)) d.toJson()]);
+      final DayColour? hers = m.coveredAnswer;
+      if (hers == null) {
+        await ns.delete('hers');
+      } else {
+        await ns.put('hers', hers.toJson());
+      }
       await ns.put('art', m.artSettings.toJson());
       if (m.window == null) {
         await ns.delete('window');
@@ -362,7 +390,8 @@ class LocalColourStore implements ChildColourStore, GuardianColourStore {
   @override
   Future<ArtSettings> art() async => (await _inner()).art();
   @override
-  Future<ArtSaveResult> saveArt(Map<String, dynamic> patch) => _write((MemoryColourStore m) => m.saveArt(patch));
+  Future<ArtSaveResult> saveArt(Map<String, dynamic> patch, {int? ageYears}) =>
+      _write((MemoryColourStore m) => m.saveArt(patch, ageYears: ageYears ?? this.ageYears));
   @override
   Future<WindowSaveResult> savePlayWindow(PlayWindow w) => _write((MemoryColourStore m) => m.savePlayWindow(w));
   @override

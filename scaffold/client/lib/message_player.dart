@@ -334,6 +334,12 @@ class _MessagePlayerScreenState extends State<MessagePlayerScreen> with WidgetsB
   String? _picturePath;
   bool _openedTold = false;
   bool _disposed = false;
+
+  /// It was ready while she was away from the app: it starts when she is back, so it is never played (or marked opened)
+  /// behind another app or a dark screen.
+  bool _startOnReturn = false;
+  bool get _away =>
+      !const <AppLifecycleState?>[null, AppLifecycleState.resumed].contains(WidgetsBinding.instance.lifecycleState);
   PlaybackSnapshot _snap = const PlaybackSnapshot();
 
   @override
@@ -362,6 +368,10 @@ class _MessagePlayerScreenState extends State<MessagePlayerScreen> with WidgetsB
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state != AppLifecycleState.resumed && _snap.playing) unawaited(_port?.pause());
+    if (state == AppLifecycleState.resumed && _startOnReturn) {
+      _startOnReturn = false;
+      unawaited(_toggle());
+    }
   }
 
   void _tellOpened() {
@@ -394,7 +404,17 @@ class _MessagePlayerScreenState extends State<MessagePlayerScreen> with WidgetsB
     try {
       final MediaTicket? ticket = await widget.loadTicket().timeout(widget.resolveTimeout);
       if (ticket == null) return _calm('no file for this message');
-      final LocalMedia media = await widget.fetchMedia(ticket.uri).timeout(const Duration(minutes: 3));
+      bool waiting = true;
+      final Future<LocalMedia> fetching = widget.fetchMedia(ticket.uri);
+      // A download that ends after the wait below is over has no screen to belong to: its file is deleted, not left behind.
+      unawaited(fetching.then((LocalMedia late) => waiting ? null : late.dispose(), onError: (Object _) {}));
+      final LocalMedia media;
+      try {
+        media = await fetching.timeout(const Duration(minutes: 3));
+      } on TimeoutException {
+        waiting = false;
+        rethrow;
+      }
       if (_disposed) {
         await media.dispose();
         return;
@@ -411,6 +431,10 @@ class _MessagePlayerScreenState extends State<MessagePlayerScreen> with WidgetsB
       if (_disposed) return;
       port.state.addListener(_onPlayback);
       if (mounted) setState(() => _phase = _Phase.shown);
+      if (_away) {
+        _startOnReturn = true;
+        return;
+      }
       await port.play();
     } catch (e) {
       _calm(e);

@@ -287,6 +287,7 @@ class _LiveChildHomeScreenState extends State<LiveChildHomeScreen> {
     sharedAccess.setAge(next);
     // A tablet with no server has no later answer to re-learn her age from: keep the new one on this device.
     if (widget.localOnly) unawaited(_rememberProfile(yearsOld: next));
+    unawaited(_growLockedAge(next));
     await _growth.observe(_homeAge());
   }
 
@@ -425,12 +426,16 @@ class _LiveChildHomeScreenState extends State<LiveChildHomeScreen> {
       } catch (e) {
         debugPrint('[olive.activityOverrides] not loaded this run: $e');
       }
+      // The age locked on this device wins, as it does with no signal: what the server says does not move it (§8.5.10).
+      final ProfileCache? known = await _readProfileCache();
+      final int served = ((known?.ageLocked ?? false) ? known!.yearsOld : null) ??
+          (me['yearsOld'] as num?)?.toInt() ?? _failClosedAge;
       FamilyChildSnapshot? family;
       try {
         // Local-first, a secondary read: a failure here never traps the primary screen.
         family = await (widget.familyService ?? localFamilyService).childSnapshot(
             FamilyPrincipal(roleName: 'child', childId: widget.childId),
-            childId: widget.childId, yearsOld: (me['yearsOld'] as num?)?.toInt() ?? _failClosedAge);
+            childId: widget.childId, yearsOld: served);
       } catch (e) {
         debugPrint('[olive.family] not loaded this run: $e');
       }
@@ -440,7 +445,6 @@ class _LiveChildHomeScreenState extends State<LiveChildHomeScreen> {
       // hostile inbox answer can never trap her home, and this home carries no unread dot or count (MASTERFILE 7.19).
       setState(() {
         _childName = (me['displayName'] as String?) ?? 'there';
-        final int served = (me['yearsOld'] as num?)?.toInt() ?? _failClosedAge;
         final DateTime today = _now();
         // A birthday this device already applied today is not undone by an answer that was computed before it.
         _childAge = (_ageFloor != null && _ageDay != null && _ageDay!.year == today.year && _ageDay!.month == today.month &&
@@ -497,6 +501,15 @@ class _LiveChildHomeScreenState extends State<LiveChildHomeScreen> {
         _cache = cached;
         _state = _LoadState.error;
       });
+    }
+  }
+
+  /// A birthday moves a locked age too: it is the one the home reads, with or without a server.
+  Future<void> _growLockedAge(int next) async {
+    try {
+      if ((await _profile.load())?.ageLocked ?? false) await _profile.lockAge(next);
+    } catch (_) {
+      // Tried again on her next birthday; a grown-up can also set it.
     }
   }
 

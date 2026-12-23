@@ -32,7 +32,7 @@ import 'cpace.dart' show cat, lv;
 import 'device_keys.dart';
 import 'local_pin.dart' show constantTimeEquals;
 import 'pairing_protocol.dart' show PairedKid;
-import 'pairing_trust.dart' show TrustBook, TrustStatus;
+import 'pairing_trust.dart' show TrustBook, TrustStatus, TrustedDevice;
 
 /// What a successful grown-up proof looks like to the adult gate: no keypad digit string can equal it.
 const String kPhoneProof = '\u0000phone';
@@ -112,6 +112,9 @@ class UnlockChallenge {
         },
       }).toString();
 
+  /// A moment Dart can turn into a date. A picture can carry any number, and one outside this range throws on conversion.
+  static bool _isDate(int ms) => ms >= 0 && ms <= 8640000000000000;
+
   static UnlockChallenge? parse(String raw) {
     try {
       final Uri u = Uri.parse(raw.trim());
@@ -119,7 +122,7 @@ class UnlockChallenge {
       final UnlockPurpose? p = _purpose(u.queryParameters['p']);
       final int? e = int.tryParse(u.queryParameters['e'] ?? '');
       final Uint8List n = unb64(u.queryParameters['n'] ?? ''), c = unb64(u.queryParameters['c'] ?? '');
-      if (p == null || e == null || n.length != 16 || c.length != 16) return null;
+      if (p == null || e == null || !_isDate(e) || n.length != 16 || c.length != 16) return null;
       final Map<String, String> q = u.queryParameters;
       // A proof is all of key, certificate id and signature, or none: a half-proof is a damaged picture.
       final int proofParts = <String>['k', 'i', 'cs'].where(q.containsKey).length;
@@ -128,7 +131,7 @@ class UnlockChallenge {
       final Uint8List k = unb64(q['k']!), s = unb64(q['cs']!);
       final String id = q['i']!;
       final int? x = q.containsKey('x') ? int.tryParse(q['x']!) : null;
-      if (k.length != 32 || s.length != 64 || id.isEmpty || id.length > 64 || (q.containsKey('x') && x == null)) return null;
+      if (k.length != 32 || s.length != 64 || id.isEmpty || id.length > 64 || (q.containsKey('x') && (x == null || !_isDate(x)))) return null;
       return UnlockChallenge(
           nonce: n, childFingerprint: c, purpose: p, expiresMs: e, childKey: k, certId: id, certExpiresMs: x, proof: s);
     } catch (_) {
@@ -312,6 +315,14 @@ class UnlockResponder {
       }
     }
     if (kid == null) return null;
+    if (t != null && !proved) {
+      // No proof to weigh, but a pause already in the book still holds: leaving the proof out must not get round it.
+      for (final TrustedDevice d in await t.devices()) {
+        if (d.certId == kid.certId && d.status == TrustStatus.paused) {
+          return ChallengeView(c, kid, verdict: UnlockVerdict.paused, pausedName: kid.deviceName);
+        }
+      }
+    }
     int? renewTo;
     if (proved) {
       // The tablet proved this key for this certificate id. The same key refreshes contact. A DIFFERENT key under this

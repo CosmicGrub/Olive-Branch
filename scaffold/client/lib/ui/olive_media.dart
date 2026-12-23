@@ -13,6 +13,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'olive_art.dart';
 import 'olive_base.dart';
@@ -277,13 +278,22 @@ class PlayerChrome extends StatelessWidget {
   }
 }
 
-class _Scrubber extends StatelessWidget {
+class _Scrubber extends StatefulWidget {
   const _Scrubber({required this.progress, required this.onSeek});
   final double progress;
   final ValueChanged<double>? onSeek;
 
   @override
+  State<_Scrubber> createState() => _ScrubberState();
+}
+
+class _ScrubberState extends State<_Scrubber> {
+  bool _focus = false;
+
+  @override
   Widget build(BuildContext context) {
+    final progress = widget.progress;
+    final onSeek = widget.onSeek;
     final step = 0.1;
     return Semantics(
       slider: true,
@@ -291,9 +301,23 @@ class _Scrubber extends StatelessWidget {
       value: '${(progress * 100).round()} percent',
       increasedValue: '${((progress + step).clamp(0.0, 1.0) * 100).round()} percent',
       decreasedValue: '${((progress - step).clamp(0.0, 1.0) * 100).round()} percent',
-      onIncrease: onSeek == null ? null : () => onSeek!((progress + step).clamp(0.0, 1.0)),
-      onDecrease: onSeek == null ? null : () => onSeek!((progress - step).clamp(0.0, 1.0)),
-      child: LayoutBuilder(builder: (context, c) {
+      onIncrease: onSeek == null ? null : () => onSeek((progress + step).clamp(0.0, 1.0)),
+      onDecrease: onSeek == null ? null : () => onSeek((progress - step).clamp(0.0, 1.0)),
+      child: Focus(
+        canRequestFocus: onSeek != null,
+        onFocusChange: (f) => setState(() => _focus = f),
+        // The same keys as OliveSlider.
+        onKeyEvent: (node, e) {
+          if (onSeek == null || e is! KeyDownEvent) return KeyEventResult.ignored;
+          final k = e.logicalKey;
+          final double by = k == LogicalKeyboardKey.arrowRight || k == LogicalKeyboardKey.arrowUp
+              ? step
+              : (k == LogicalKeyboardKey.arrowLeft || k == LogicalKeyboardKey.arrowDown ? -step : 0);
+          if (by == 0) return KeyEventResult.ignored;
+          onSeek((progress + by).clamp(0.0, 1.0));
+          return KeyEventResult.handled;
+        },
+        child: LayoutBuilder(builder: (context, c) {
         const thumb = 16.0;
         final w = c.maxWidth.isFinite ? c.maxWidth : 120.0;
         final usable = (w - thumb).clamp(1.0, double.infinity);
@@ -321,13 +345,16 @@ class _Scrubber extends StatelessWidget {
                 left: progress * usable,
                 child: Container(
                   width: thumb, height: thumb,
-                  decoration: BoxDecoration(color: Colors.white, shape: BoxShape.circle, boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.4), blurRadius: 4, offset: const Offset(0, 1))]),
+                  decoration: BoxDecoration(color: Colors.white, shape: BoxShape.circle, boxShadow: [
+                    BoxShadow(color: Colors.black.withValues(alpha: 0.4), blurRadius: 4, offset: const Offset(0, 1)),
+                    if (_focus) BoxShadow(color: Colors.white.withValues(alpha: 0.45), spreadRadius: 5),
+                  ]),
                 ),
               ),
             ]),
           ),
         );
-      }),
+      })),
     );
   }
 }

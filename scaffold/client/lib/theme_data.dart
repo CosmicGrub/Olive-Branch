@@ -104,6 +104,9 @@ TextTheme _textTheme(ColorScheme s, OliveTokens t) {
       );
 }
 
+/// The clear space between a button and its focus ring (the prototype's outline-offset).
+const double _kFocusGap = 2;
+
 /// THE theme. Pure: the same [AppTheme] always yields an equal ThemeData.
 ThemeData buildThemeData(AppTheme theme) {
   final s = colorSchemeFor(theme);
@@ -122,8 +125,14 @@ ThemeData buildThemeData(AppTheme theme) {
   RoundedRectangleBorder shape(double r, {BorderSide side = BorderSide.none}) =>
       RoundedRectangleBorder(borderRadius: BorderRadius.circular(r), side: side);
   // The prototype's focus ring: 3px, in the focus role. Keyboard / switch-access focus only.
+  // It stands 2px clear of the button, as the prototype's outline does: painted on the button's own edge, the focus role
+  // all but disappears into a filled one (about 1:1 against primary); on the surface around it, it is checked by the generator.
+  final outerFocus = focusSide.copyWith(strokeAlign: 1 + 2 * _kFocusGap / focusSide.width);
   WidgetStateProperty<BorderSide?> ring(BorderSide rest) => WidgetStateProperty.resolveWith(
-      (states) => states.contains(WidgetState.focused) ? focusSide : rest);
+      (states) => states.contains(WidgetState.focused) ? outerFocus : rest);
+  // A control that cannot respond must not look as if it can: null hands that state back to Material's own disabled look.
+  WidgetStateProperty<Color?> unlessDisabled(Color on, Color off) => WidgetStateProperty.resolveWith(
+      (st) => st.contains(WidgetState.disabled) ? null : (st.contains(WidgetState.selected) ? on : off));
 
   return ThemeData(
     useMaterial3: true,
@@ -188,18 +197,18 @@ ThemeData buildThemeData(AppTheme theme) {
     segmentedButtonTheme: SegmentedButtonThemeData(style: ButtonStyle(
       shape: WidgetStatePropertyAll(shape(AppRadius.md)))),
     switchTheme: SwitchThemeData(
-      trackColor: WidgetStateProperty.resolveWith((st) => st.contains(WidgetState.selected) ? s.primary : tokens.track),
-      thumbColor: WidgetStateProperty.resolveWith((st) => st.contains(WidgetState.selected) ? s.onPrimary : s.surfaceContainerLowest),
+      trackColor: unlessDisabled(s.primary, tokens.track),
+      thumbColor: unlessDisabled(s.onPrimary, s.surfaceContainerLowest),
       trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent)),
     checkboxTheme: CheckboxThemeData(
       shape: shape(comp['checkbox']!['radius']!),
-      side: WidgetStateBorderSide.resolveWith((st) => st.contains(WidgetState.selected)
+      side: WidgetStateBorderSide.resolveWith((st) => st.contains(WidgetState.disabled) ? null : st.contains(WidgetState.selected)
           ? BorderSide(color: s.primary, width: comp['checkbox']!['borderWidth']!)
           : BorderSide(color: s.outline, width: comp['checkbox']!['borderWidth']!)),
-      fillColor: WidgetStateProperty.resolveWith((st) => st.contains(WidgetState.selected) ? s.primary : s.surfaceContainerLowest),
-      checkColor: WidgetStatePropertyAll(s.onPrimary)),
+      fillColor: unlessDisabled(s.primary, s.surfaceContainerLowest),
+      checkColor: unlessDisabled(s.onPrimary, s.onPrimary)),
     radioTheme: RadioThemeData(
-      fillColor: WidgetStateProperty.resolveWith((st) => st.contains(WidgetState.selected) ? s.primary : s.outline)),
+      fillColor: unlessDisabled(s.primary, s.outline)),
     sliderTheme: SliderThemeData(
       trackHeight: comp['sliderTrack']!['height']!, activeTrackColor: s.primary,
       inactiveTrackColor: s.surfaceContainerHigh, thumbColor: s.primary, overlayColor: tokens.focus.withValues(alpha: 0.16)),

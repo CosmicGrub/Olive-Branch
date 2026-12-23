@@ -341,9 +341,14 @@ void main() {
     });
     test('otherwise, in priority: not connected, offline, then the part of her day', () {
       expect(guardianStateLine(childName: 'Ivy', connected: false, dayPart: 'school'), contains('isn’t connected yet'));
-      expect(guardianStateLine(childName: 'Ivy', connected: true), contains('You are offline'));
+      expect(guardianStateLine(childName: 'Ivy', connected: true, offline: true), contains('You are offline'));
       expect(guardianStateLine(childName: 'Ivy', connected: true, dayPart: 'after_school'),
           'It is ${dayPartLabel('after_school').toLowerCase()} for Ivy.');
+    });
+    test('no day part is not an outage: /now names none whenever she is reachable', () {
+      final String s = guardianStateLine(childName: 'Ivy', connected: true);
+      expect(s, isNot(contains('offline')));
+      expect(s, contains('nothing marked'));
     });
     test('a blank sentence is not a sentence', () {
       expect(guardianStateLine(childName: 'Ivy', sentence: '  ', connected: false), contains('isn’t connected yet'));

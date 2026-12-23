@@ -505,16 +505,69 @@ class ScreenShareViewer extends StatefulWidget {
   State<ScreenShareViewer> createState() => _ScreenShareViewerState();
 }
 
-class _ScreenShareViewerState extends State<ScreenShareViewer> {
+class _ScreenShareViewerState extends State<ScreenShareViewer> with WidgetsBindingObserver {
+  Timer? _end;
+  late bool _gone = widget.service.timeLeft(widget.share) <= Duration.zero;
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    widget.service.changes.addListener(_look);
+    _arm();
+    unawaited(_look());
     unawaited(widget.service.markSeen(widget.share.idHex));
+  }
+
+  @override
+  void dispose() {
+    _end?.cancel();
+    widget.service.changes.removeListener(_look);
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) unawaited(_look());
+  }
+
+  void _arm() {
+    _end?.cancel();
+    final Duration left = widget.service.timeLeft(widget.share);
+    if (!_gone && left > Duration.zero) _end = Timer(left, _look);
+  }
+
+  /// Its time is up, or the sender took it back, while it was on the screen: the picture goes.
+  Future<void> _look() async {
+    bool here;
+    try {
+      here = await widget.service.stillHere(widget.share);
+    } catch (_) {
+      here = widget.service.timeLeft(widget.share) > Duration.zero;
+    }
+    if (!mounted) return;
+    if (here) {
+      _arm();
+    } else {
+      setState(() => _gone = true);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final ReceivedShare r = widget.share;
+    if (_gone) {
+      return SensitiveScreen(
+        child: Scaffold(
+          appBar: AppBar(title: Text('From ${r.fromName}')),
+          body: const SafeArea(
+              child: Padding(
+                  padding: EdgeInsets.all(16),
+                  child: Text('This picture is not here any more.', key: Key('viewerGone')))),
+        ),
+      );
+    }
     return SensitiveScreen(
       child: Scaffold(
         appBar: AppBar(title: Text('From ${r.fromName}')),

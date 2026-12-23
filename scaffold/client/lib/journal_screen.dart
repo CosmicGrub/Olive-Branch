@@ -179,7 +179,7 @@ class JournalScreen extends StatefulWidget {
   State<JournalScreen> createState() => _JournalScreenState();
 }
 
-enum _Gate { checking, locked, open }
+enum _Gate { checking, unreadable, locked, open }
 
 class _JournalScreenState extends State<JournalScreen> {
   late List<JournalEntry> _entries;
@@ -215,7 +215,10 @@ class _JournalScreenState extends State<JournalScreen> {
     try {
       on = await widget.lock!.isOn();
     } catch (_) {
-      // An unreadable lock record behaves as no lock (the store quarantined it); the pages are sealed regardless.
+      // Nobody can say whether there is a lock, so the pages stay closed and she can ask again. (A damaged record is
+      // not this case: the store sets it aside and reads as no lock.)
+      if (mounted) setState(() => _gate = _Gate.unreadable);
+      return;
     }
     if (!mounted) return;
     setState(() {
@@ -400,9 +403,31 @@ class _JournalScreenState extends State<JournalScreen> {
     if (_gate == _Gate.checking) {
       return Scaffold(appBar: AppBar(title: const Text('My journal')), body: const SizedBox.shrink());
     }
+    if (_gate == _Gate.unreadable) return _unreadableView(context);
     if (_gate == _Gate.locked) return _lockedView(context);
     return _openView(context);
   }
+
+  Widget _unreadableView(BuildContext context) => Scaffold(
+        appBar: AppBar(title: const Text('My journal')),
+        body: SafeArea(
+            child: Center(
+                child: SingleChildScrollView(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(mainAxisSize: MainAxisSize.min, children: <Widget>[
+                      Text("Your journal can't open just now. Let's try again in a little while.",
+                          key: const Key('journalUnreadable'),
+                          textAlign: TextAlign.center, style: Theme.of(context).textTheme.titleMedium),
+                      const SizedBox(height: 16),
+                      SizedBox(height: kChildTarget, child: FilledButton(
+                          key: const Key('journalTryAgain'),
+                          onPressed: () {
+                            setState(() => _gate = _Gate.checking);
+                            unawaited(_checkLock());
+                          },
+                          child: const Text('Try again'))),
+                    ])))),
+      );
 
   Widget _lockedView(BuildContext context) => Scaffold(
         appBar: AppBar(title: const Text('My journal')),

@@ -666,20 +666,19 @@ class WelcomeService {
       if (p.hashHex == e.hashHex) pend = p;
     }
     String status;
-    if (s.members.any((LedgerMember m) => m.gidHex == personGid)) {
-      status = 'welcomed';
-    } else if (pend == null) {
-      return null; // voided or not in effect for another reason: not shown as a request
-    } else {
+    // This request's own ending comes first: a smaller one for the same person can have gone through after this one got a no.
+    if (pend != null) {
       status = pend.status == 'pending' ? 'waiting' : pend.status;
+    } else if (s.members.any((LedgerMember m) => m.gidHex == personGid)) {
+      status = 'welcomed';
+    } else {
+      return null; // voided or not in effect for another reason: not shown as a request
     }
     final Map<String, String> answers = <String, String>{};
     bool askerStepped = false;
     for (final LedgerVote v in votes) {
-      if (v.atMs >= exp || v.atMs < e.issuedAtMs - kClockSkewMs) continue;
-      final LedgerDevice? d = s.deviceFor(v.voter);
-      final String? g = d?.gidHex;
-      if (g == null || !electorate.contains(g)) continue;
+      final String? g = _voterFor(v, e, s, now);
+      if (g == null) continue;
       if (g == askerGid) {
         if (v.answer == 'withdraw' || v.answer == 'no') askerStepped = true;
         continue;
@@ -703,6 +702,9 @@ class WelcomeService {
     ];
     final String? mine = myGid == null ? null : answers[myGid];
     final bool isElector = myGid != null && electorate.contains(myGid) && myGid != askerGid;
+    final LedgerDevice? myDevice = s.deviceFor(_me.publicKey);
+    // A phone that joined after this was asked is not one that can answer it; the phone they had then is.
+    final bool counts = myDevice != null && _mayAnswer(myDevice, e);
     final bool settling = isElector && s.isSettling(_me.publicKey, now);
     return WelcomeRequest(
       hashHex: e.hashHex,
@@ -718,10 +720,28 @@ class WelcomeService {
       status: status,
       candidateYes: false,
       mine: myGid != null && myGid == askerGid,
-      needsMyAnswer: status == 'waiting' && isElector && mine == null && !settling,
+      needsMyAnswer: status == 'waiting' && isElector && mine == null && !settling && counts,
       myAnswer: mine,
       settling: settling,
     );
+  }
+
+  /// The family's own rule (family_ledger_state.dart `_gateFor`): the phones that can answer are the ones that had settled
+  /// in when the question was asked.
+  static bool _mayAnswer(LedgerDevice d, LedgerEntry e) =>
+      d.activatedAtMs <= e.issuedAtMs && !d.settlingAt(e.issuedAtMs);
+
+  /// The parent (gid) whose answer [v] is on [e], or null when the family's record would not count it: not somebody who was
+  /// asked, a phone that could not answer then, or outside the time for answers. The signature is the caller's to check.
+  String? _voterFor(LedgerVote v, LedgerEntry e, LedgerState s, int now) {
+    final Map<String, Object?> pr = e.body['proposal']! as Map<String, Object?>;
+    if (v.atMs >= (pr['exp']! as int) || v.atMs < e.issuedAtMs - kClockSkewMs || v.atMs > now + kClockSkewMs) return null;
+    final LedgerDevice? d = s.deviceFor(v.voter);
+    final String? g = d?.gidHex;
+    if (d == null || g == null) return null;
+    if (g == s.deviceFor(e.signer)?.gidHex) return g; // the asker taking it back
+    if (!(pr['electorate']! as List).any((Object? x) => hexOf(x! as Uint8List) == g)) return null;
+    return _mayAnswer(d, e) ? g : null;
   }
 
   List<String> _history(List<WelcomeRequest> all) {
@@ -755,7 +775,7 @@ class WelcomeService {
     await _checkCandidate(d.candidate);
     final int now = nowMs();
     final LedgerState s = await context.state(nowMs: now);
-    _checkMayAsk(s, d.profile, d.candidate.key, now);
+    await _checkMayAsk(s, d.profile, d.candidate.key, now);
   }
 
   /// The new phone must come with its agreement key signed by its own device key. A record that does not verify
@@ -766,7 +786,7 @@ class WelcomeService {
     }
   }
 
-  void _checkMayAsk(LedgerState s, MemberProfile profile, Uint8List candidateKey, int now) {
+  Future<void> _checkMayAsk(LedgerState s, MemberProfile profile, Uint8List candidateKey, int now) async {
     if (!s.ok) throw const WelcomeRefused('no-family', 'There is no family set up on this phone yet.');
     final LedgerDevice? me = s.deviceFor(_me.publicKey);
     if (me == null || me.kind != 'guardian') {
@@ -824,7 +844,7 @@ class WelcomeService {
       if (!bytesEqual((DeviceRecord.fromValue(e.body['dev'])!).key, candidateKey)) continue;
       final MemberProfile? old = MemberProfile.fromValue(e.body['profile']);
       if (old == null) continue;
-      final int? noAt = _noAt(e);
+      final int? noAt = await _noAt(e, s, now);
       if (noAt != null && now - noAt < kCooldownAfterNoMs && !smallerThan(profile, old)) {
         throw const WelcomeRefused('wait-a-week',
             'That did not go ahead this time. Please wait a week, or ask for something smaller.');
@@ -832,11 +852,12 @@ class WelcomeService {
     }
   }
 
-  /// When a required parent first said no to [e], or null.
-  int? _noAt(LedgerEntry e) {
+  /// When a required parent first said no to [e], or null. Only a no the family's record counts.
+  Future<int?> _noAt(LedgerEntry e, LedgerState s, int now) async {
     int? at;
     for (final LedgerVote v in context.votes) {
       if (v.targetHex != e.hashHex || v.answer != 'no') continue;
+      if (_voterFor(v, e, s, now) == null || !await v.verifySignature()) continue;
       if (at == null || v.atMs < at) at = v.atMs;
     }
     return at;
@@ -863,7 +884,7 @@ class WelcomeService {
     await _checkCandidate(d.candidate);
     final int now = nowMs();
     final LedgerState s = await context.state(nowMs: now);
-    _checkMayAsk(s, d.profile, d.candidate.key, now);
+    await _checkMayAsk(s, d.profile, d.candidate.key, now);
     final String name = cleanName(d.personName);
     if (name.isEmpty) throw const WelcomeRefused('no-name', 'Please type the person’s name.');
     return _all(() => _sign(s, d.profile, d.candidate, name, _bytes(16), forceAll: false, now: now));
@@ -966,7 +987,7 @@ class WelcomeService {
     final DeviceRecord cand = DeviceRecord.fromValue(original.body['dev'])!;
     await _checkCandidate(cand);
     // The wait after a no does not apply to a smaller offer (it is the way out of a flat no); everything else does.
-    _checkMayAsk(s, smaller, cand.key, now);
+    await _checkMayAsk(s, smaller, cand.key, now);
     // Say no to the big one in the same step, so the person is never in at the bigger level by two roads.
     final LedgerVote no = await LedgerVote.sign(_me, target: fromHex(hashHex), answer: 'no', atMs: now);
     return _all(() async {

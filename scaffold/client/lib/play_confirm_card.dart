@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 
 import 'child_connect_screen.dart' show kSasIcons;
 import 'local_pairing.dart';
+import 'pairing_protocol.dart' show Sas;
 import 'play_admission.dart';
 
 class PlayConfirmCard extends StatelessWidget {
@@ -51,7 +52,9 @@ class PlayConfirmCard extends StatelessWidget {
 
 /// Wraps a game screen on EVERY device and shows the confirmation card over it on a grown-up's device when a paired
 /// device connects for the first time (the game screen underneath carries on waiting). On a child's device the
-/// admission never asks, so this is just [child]: a child is never shown the card, a question, or a code.
+/// admission never asks: a child is never shown the card, a question, or a code. What her screen does show, until the
+/// first turn arrives, is the same word and picture the card asks the grown-up about ([_MatchLine]): without it there is
+/// nothing on her screen for the grown-up to look at. It takes no tap.
 class PlayConfirmOverlay extends StatelessWidget {
   const PlayConfirmOverlay({super.key, required this.pairing, required this.child});
 
@@ -67,6 +70,13 @@ class PlayConfirmOverlay extends StatelessWidget {
         listenable: p,
         builder: (BuildContext context, Widget? _) {
           final PlayAdmission? adm = p.admission;
+          final Sas? match = p.matchToShow;
+          if (match != null) {
+            return Stack(children: <Widget>[
+              child,
+              Positioned(left: 0, right: 0, bottom: 8, child: IgnorePointer(child: SafeArea(child: Center(child: _MatchLine(match))))),
+            ]);
+          }
           if (adm == null || !p.awaitingGrownUp) return child;
           return Stack(children: <Widget>[
             child,
@@ -87,5 +97,29 @@ class PlayConfirmOverlay extends StatelessWidget {
           ]);
         },
       );
+  }
+}
+
+/// The word and picture this device's session made, drawn small. Our own words only: nothing the peer sent is here.
+class _MatchLine extends StatelessWidget {
+  const _MatchLine(this.sas);
+  final Sas sas;
+
+  @override
+  Widget build(BuildContext context) {
+    final ColorScheme c = Theme.of(context).colorScheme;
+    return Material(
+      key: const Key('playMatchLine'),
+      color: c.secondaryContainer,
+      borderRadius: BorderRadius.circular(16),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        child: Row(mainAxisSize: MainAxisSize.min, children: <Widget>[
+          Icon(kSasIcons[sas.picture] ?? Icons.star_rounded, size: 32, color: c.onSecondaryContainer),
+          const SizedBox(width: 8),
+          Text(sas.word, style: Theme.of(context).textTheme.titleMedium?.copyWith(color: c.onSecondaryContainer)),
+        ]),
+      ),
+    );
   }
 }
