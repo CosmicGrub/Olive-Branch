@@ -186,8 +186,15 @@ Future<void> bootLiveGuardian({required String guardianId, required AuthSession 
   // local family and local PIN areas are keyed by [kLocalGuardianScope], so they survive
   // connecting.
   await _openLocalStorage(guardianId);
+  final String? childId = await _liveChildId(session);
+  if (childId == null) {
+    // An account with no child yet: the home of this phone's own family, where Settings > Family account picks the
+    // setup up where it stopped. The connected home has nobody to show and no way to get there. (If asking found out
+    // that this device was cut off, [_returnToPairing] is choosing the screen, not this.)
+    if (!session.hasEnded) await bootGuardianFlow(DeviceRole.other);
+    return;
+  }
   unawaited(_startUpdater());
-  final String childId = await _liveChildId();
   await _showChild(childId);
   final GuardianLocalServices local = GuardianLocalServices.from(LocalServices.current);
   final initialTheme = await _fetchInitialTheme(guardianId, childId);
@@ -318,12 +325,16 @@ void _openAccount(BuildContext context) => openFamilyAccount(context,
     baseUrl: kLiveBaseUrl, onCodeRedeemed: completeGuardianRedeem);
 
 /// The child the connected shell looks at. A development build names one; otherwise it is the child added to this
-/// phone's account; otherwise the seeded default (which is the case for a phone paired with a code, whose child is
-/// not known to the build).
-Future<String> _liveChildId() => resolveLiveChildId(
+/// phone's account or listed there by the server; otherwise the seeded default (a phone paired with a code that cannot
+/// reach the server). Null: an account with no child yet.
+Future<String?> _liveChildId(AuthSession session) => resolveLiveChildId(
       fallback: kLiveChildId,
       buildNamesChild: kHasChildIdDartDefine,
       record: accountRecordStoreFor(LocalServices.current),
+      childIds: () async => <String>[
+        for (final Map<String, dynamic> c in await fetchMyChildren(kLiveBaseUrl, await session.token()))
+          if (c['id'] is String) c['id'] as String,
+      ],
     );
 
 /// The pairing screen alone, for a device that was connected and has been cut off and has no

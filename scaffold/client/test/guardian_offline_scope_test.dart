@@ -13,6 +13,7 @@ import 'package:olive_client/device_role.dart';
 import 'package:olive_client/family_account_store.dart';
 import 'package:olive_client/guardian_boot.dart';
 import 'package:olive_client/guardian_home.dart';
+import 'package:olive_client/guardian_home_live.dart';
 import 'package:olive_client/guardian_local_scope.dart';
 import 'package:olive_client/guardian_more.dart';
 import 'package:olive_client/live_common.dart' show kLiveBaseUrl, kLiveChildId;
@@ -119,6 +120,21 @@ void main() {
     await connect(t);
     expect(LocalServices.current.childId, _ivy);
     expect(await now(t, 'family', 'doc'), 'who is in her life');
+    expect(await now(t, 'emergencycard', 'doc'), _peanut);
+    await close(t);
+  });
+
+  testWidgets('an account made and left before a child was added opens the phone\'s own home, with the account page in reach',
+      (WidgetTester t) async {
+    await t.runAsync(() async {
+      final LocalServices s = await phone();
+      await s.area('emergencycard').put('doc', _peanut);
+      await accountRecordStoreFor(s).save(AccountRecord(stage: AccountStage.signedUp, at: DateTime.utc(2026, 11)));
+    });
+    await connect(t);
+    expect(find.byType(LiveGuardianHomeScreen), findsNothing);
+    expect(find.byType(GuardianHome), findsOneWidget);
+    expect(GuardianLocalScope.maybeOf(t.element(find.byType(GuardianHome)))?.onAccount, isNotNull);
     expect(await now(t, 'emergencycard', 'doc'), _peanut);
     await close(t);
   });
