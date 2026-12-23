@@ -601,6 +601,12 @@ class _ChangePreviewState extends State<ChangePreviewScreen> {
     if (mounted) setState(() => _ov = o);
   }
 
+  /// What will really happen: a change to something with details still held waits with them.
+  Timing _effective(FamilyOverview o) => _kind == 'date' && _date == null
+      ? _timing()
+      : FamilyService.earliestTiming(
+          <FamilyRecord>[for (final HistoryRow h in o.history) h.record], widget.op, _timing(), widget.ctx.service.today());
+
   Timing _timing() => _kind == 'date' ? Timing('date', _date) : Timing(_kind);
 
   Map<String, Object?>? _storyOrNull() {
@@ -651,6 +657,8 @@ class _ChangePreviewState extends State<ChangePreviewScreen> {
     final String child = widget.ctx.childName;
     final Map<String, Object?> full = withBefore(widget.intended, widget.op);
     final bool big = isBigChange(full);
+    final String kind = o == null ? _kind : _effective(o).kind;
+    final bool waits = o != null && _effective(o).toJson().toString() != _timing().toJson().toString();
     return Scaffold(
       appBar: AppBar(title: Text('What $child will see')),
       body: o == null
@@ -659,7 +667,7 @@ class _ChangePreviewState extends State<ChangePreviewScreen> {
               Text(describeOp(widget.op, 'You'), key: const Key('previewSummary'), style: Theme.of(context).textTheme.titleMedium),
               _gap(),
               Builder(builder: (BuildContext context) {
-                final Map<String, Object?> pv = previewChange(o.released, widget.op, _timing(), o.effectiveBand, null, o.rungs, widget.ctx.service.today());
+                final Map<String, Object?> pv = previewChange(o.released, widget.op, _effective(o), o.effectiveBand, null, o.rungs, widget.ctx.service.today());
                 final bool differs = pv['differs']! as bool;
                 final ChildView before = deriveChildView(o.released, o.effectiveBand, null, o.rungs);
                 final ChildView after = deriveChildView(applyOp(o.released, full), o.effectiveBand, null, o.rungs);
@@ -709,6 +717,13 @@ class _ChangePreviewState extends State<ChangePreviewScreen> {
                     key: const Key('storyPages'), controller: _pages, minLines: 4, maxLines: 10,
                     decoration: const InputDecoration(labelText: 'Pages (leave a blank line between pages)', border: OutlineInputBorder())),
               ],
+              if (waits) ...<Widget>[
+                _gap(AppSpacing.sm),
+                _note(context, kind == 'hold'
+                    ? 'You are still holding an earlier change to this back from $child, and this one would give it away. It is held with it until you release both.'
+                    : 'An earlier change to this is waiting for ${_effective(o).on}, and this one would give it away. It waits for that day too.',
+                    key: const Key('timingWaits')),
+              ],
               if (_error != null) ...<Widget>[
                 _gap(AppSpacing.sm),
                 Text(_error!, key: const Key('previewError'), style: TextStyle(color: Theme.of(context).colorScheme.error)),
@@ -717,7 +732,7 @@ class _ChangePreviewState extends State<ChangePreviewScreen> {
               FilledButton(
                 key: const Key('previewSave'),
                 onPressed: _saving ? null : _save,
-                child: Text(_nowOnly || _kind == 'now' ? 'Save and apply' : _kind == 'hold' ? 'Save and hold' : 'Save for a date')),
+                child: Text(_nowOnly || kind == 'now' ? 'Save and apply' : kind == 'hold' ? 'Save and hold' : 'Save for a date')),
               _gap(AppSpacing.sm),
               _note(context, 'The other guardian sees this change when you save, whichever timing you pick. '
                   'Nothing reaches $child until it is released. $syncLaterNote'),

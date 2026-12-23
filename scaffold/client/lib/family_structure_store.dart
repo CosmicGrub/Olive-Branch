@@ -300,6 +300,49 @@ class FamilyService {
     return true;
   }
 
+  /// When [op] can reach her at the earliest. A person or home is written whole, so a change that reaches her brings every
+  /// detail along, including ones a guardian is still holding back: a new label on a held person would show her the
+  /// person. So a change to something with details still pending waits as long as they do. [undoing] is the change an undo
+  /// takes back; it and changes already taken back hold nothing up.
+  static Timing earliestTiming(List<FamilyRecord> records, Map<String, Object?> op, Timing asked, String today, {String? undoing}) {
+    final String? person = _personOf(op), home = _homeOf(op);
+    if ((op['op'] != 'put_person' && op['op'] != 'put_home') || asked.kind == 'hold') return asked;
+    final Set<String?> takenBack = <String?>{undoing, for (final FamilyRecord r in records) r.undoes};
+    final List<HistoryEntry> entries = <HistoryEntry>[for (final FamilyRecord r in records) r.entry];
+    Timing out = asked;
+    for (final HistoryEntry e in pendingChanges(entries, today)) {
+      if (takenBack.contains(e.id)) continue;
+      final bool same = person != null
+          ? _personOf(e.op!) == person || (e.op!['op'] == 'remove_home' && _livedIn(entries, e, person))
+          : _homeOf(e.op!) == home;
+      if (!same) continue;
+      final Timing t = e.timing!;
+      if (t.kind == 'hold') return Timing.hold;
+      if (out.kind == 'now' || t.on!.compareTo(out.on!) > 0) out = t;
+    }
+    return out;
+  }
+
+  static String? _personOf(Map<String, Object?> op) => switch (op['op']) {
+        'put_person' => (op['person']! as Map<Object?, Object?>)['id'] as String?,
+        'remove_person' => op['personId'] as String?,
+        _ => null,
+      };
+
+  static String? _homeOf(Map<String, Object?> op) => switch (op['op']) {
+        'put_home' => (op['home']! as Map<Object?, Object?>)['id'] as String?,
+        'remove_home' => op['homeId'] as String?,
+        _ => null,
+      };
+
+  /// [person] lived in the home that [removal] takes away (removing it moves them out).
+  static bool _livedIn(List<HistoryEntry> entries, HistoryEntry removal, String person) {
+    final FamilyStructure before = foldIntended(const FamilyStructure(), <HistoryEntry>[
+      for (final HistoryEntry e in entries) if (e.seq < removal.seq) e,
+    ]);
+    return before.people.any((Person p) => p.id == person && p.homeId == removal.op!['homeId']);
+  }
+
   Future<FamilyWrite> _append(FamilyPrincipal? principal, String actorName, int yearsOld, Rhythm? order,
       Object? op, Object? timingRaw, Object? story, String? undoes) async {
     _guardian(principal);
@@ -313,7 +356,7 @@ class FamilyService {
       if (!sv.ok) return FamilyWrite.no(sv.reason!);
     }
     final Map<String, Object?> full = withBefore(intended, (op! as Map).cast<String, Object?>());
-    final Timing timing = v.timing!;
+    final Timing timing = earliestTiming(s.records, full, v.timing!, t, undoing: undoes);
     final String id = 'c${s.nextSeq}';
     final FamilyRecord rec = FamilyRecord(
       entry: HistoryEntry.change(id: id, seq: s.nextSeq, op: full, timing: timing),

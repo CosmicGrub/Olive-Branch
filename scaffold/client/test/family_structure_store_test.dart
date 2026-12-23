@@ -87,6 +87,49 @@ void main() {
       expect((await r.store.load()).records.last.toldOn, '2026-11-06');
       expect((await r.svc.release(guardian, actorName: 'Dad', yearsOld: 7, changeId: held.id!)).reason, 'already_released');
     });
+    test('a later edit of a held person or home does not give the held part away', () async {
+      final Rig r = await Rig.make();
+      await r.add(putHome(home('h1', "Mom's house")));
+      await r.add(putPerson(person('p1', 'Mom', 'guardian', 'h1', <String>['live_call'])));
+      final FamilyWrite held = await r.add(putPerson(person('p2', 'Dana', 'step_parent', 'h1', <String>['message'])), hold);
+      // Only the label is edited, and "now" is what the editor offers for that.
+      final FamilyWrite label = await r.add(putPerson(person('p2', 'Dee', 'step_parent', 'h1', <String>['message'])));
+      expect(label.state, 'held', reason: 'the guardian is told it waits');
+      expect(names(await r.kid()), <String>['Mom']);
+      expect((await r.ov()).intended.people.last.label, 'Dee');
+      // An unrelated edit is still hers at once.
+      expect((await r.add(putPerson(person('p1', 'Mama', 'guardian', 'h1', <String>['live_call'])))).state, 'applied');
+      expect(names(await r.kid()), <String>['Mama']);
+      await r.svc.release(guardian, actorName: 'Mom', yearsOld: 7, changeId: held.id!);
+      expect(names(await r.kid()), <String>['Mama', 'Dana']);
+      await r.svc.release(guardian, actorName: 'Mom', yearsOld: 7, changeId: label.id!);
+      expect(names(await r.kid()), <String>['Mama', 'Dee']);
+      expect((await r.add(putPerson(person('p2', 'Dana', 'step_parent', 'h1', <String>['message'])))).state, 'applied',
+          reason: 'nothing is held back any more');
+      // A held rename of a home, then another edit of that home.
+      await r.add(putHome(home('h1', 'The new house')), hold);
+      expect((await r.add(putHome(<String, Object?>{'id': 'h1', 'name': 'The new house', 'childSleeps': false}))).state, 'held');
+      expect((await r.kid()).view.places.first.name, "Mom's house");
+    });
+    test('an edit after a scheduled change waits for that day; one after a taken-back change does not wait', () async {
+      final Rig r = await Rig.make();
+      await r.add(putPerson(person('p1', 'Gran', 'relative', null, <String>['message'])), <String, Object?>{'kind': 'date', 'on': '2026-11-21'});
+      final FamilyWrite w = await r.add(putPerson(person('p1', 'Granny', 'relative', null, <String>['message'])));
+      expect(w.state, 'scheduled');
+      expect((await r.store.load()).records.last.toldOn, '2026-11-21');
+      final FamilyWrite h = await r.add(putPerson(person('p2', 'Bo', 'relative', null, <String>['message'])), hold);
+      expect((await r.svc.undo(guardian, actorName: 'Dad', yearsOld: 7, changeId: h.id!)).state, 'applied');
+      expect((await r.add(putPerson(person('p2', 'Bo', 'relative', null, <String>['message'])))).state, 'applied');
+    });
+    test('undoing one change to a person does not release another that is still held', () async {
+      final Rig r = await Rig.make();
+      await r.add(putHome(home('h1', 'H')));
+      final FamilyWrite held = await r.add(putPerson(person('p2', 'Dana', 'step_parent', 'h1', <String>['message'])), hold);
+      final FamilyWrite label = await r.add(putPerson(person('p2', 'Dee', 'step_parent', 'h1', <String>['message'])));
+      await r.svc.undo(guardian, actorName: 'Dad', yearsOld: 7, changeId: label.id!);
+      expect(names(await r.kid()), isEmpty);
+      expect((await r.ov()).pending, contains(held.id));
+    });
     test('a dated change arrives on its day, not before', () async {
       final Rig r = await Rig.make();
       await r.add(putHome(home('h1', 'H')));
