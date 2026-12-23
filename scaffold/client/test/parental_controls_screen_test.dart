@@ -457,7 +457,7 @@ void main() {
     });
 
     testWidgets('Games sub-groups into exactly "Games" and "More games", and every one of '
-        'the 21 games (12 catalogue + 8 hub + Find the thing) appears exactly once',
+        'the 24 games (12 catalogue + 8 hub + 3 solo + Find the thing) appears exactly once',
         (tester) async {
       await useTallSurface(tester);
       await pump(tester, client: stubClient());
@@ -481,6 +481,12 @@ void main() {
       }
       expect(game_catalogue.hubGameMinAge.length, 8);
       for (final key in game_catalogue.hubGameMinAge.keys) {
+        await tester.ensureVisible(find.byKey(Key('visible_game:$key')));
+        expect(find.byKey(Key('visible_game:$key')), findsOneWidget, reason: key);
+      }
+      // The games she plays on her own are hers to see or not, too (games_hub.dart asks for these keys).
+      expect(game_catalogue.soloGameMinAge.keys, <String>['memoryPairs', 'warSolo', 'wordGame']);
+      for (final key in game_catalogue.soloGameMinAge.keys) {
         await tester.ensureVisible(find.byKey(Key('visible_game:$key')));
         expect(find.byKey(Key('visible_game:$key')), findsOneWidget, reason: key);
       }

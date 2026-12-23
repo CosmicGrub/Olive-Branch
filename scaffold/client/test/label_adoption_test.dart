@@ -6,6 +6,8 @@
 //
 // Also here: the on-device data catalogue must have a plain-words name for EVERY area (a raw
 // area id such as 'explainers' once reached a grown-up's screen).
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:olive_client/a11y_speech.dart';
@@ -157,6 +159,28 @@ void main() {
       expect(find.text('Papa'), findsOneWidget);
       expect(GrownupLabelScope.read(inner).nicknames, <String, String>{'g-dad': 'Papa'});
       expect(await t.runAsync(hers.load), <String, String>{'g-dad': 'Papa'}, reason: 'unchanged');
+    });
+
+    testWidgets('changing child drops the last child\'s names at once, and a slow earlier read cannot bring them back', (t) async {
+      final _SlowReader first = _SlowReader(), second = _SlowReader();
+      Widget page(NicknameReader r) => MaterialApp(
+            home: GrownupLabelsProvider(
+                contacts: const <GrownupContact>[_dad], primaryId: 'g-dad', age: _nine, reader: r,
+                child: Builder(builder: (BuildContext c) => Text(GrownupLabelScope.of(c).nameFor()))),
+          );
+      await t.pumpWidget(page(first));
+      first.answer.complete(<String, String>{'g-dad': 'Papa'});
+      await t.pumpAndSettle();
+      expect(find.text('Papa'), findsOneWidget);
+      final _SlowReader third = _SlowReader();
+      await t.pumpWidget(page(second));
+      expect(find.text('Papa'), findsNothing);
+      await t.pumpWidget(page(third));
+      third.answer.complete(<String, String>{'g-dad': 'Pop'});
+      await t.pumpAndSettle();
+      second.answer.complete(<String, String>{'g-dad': 'Papa'});
+      await t.pumpAndSettle();
+      expect(find.text('Pop'), findsOneWidget);
     });
 
     testWidgets('a store that cannot be read shows the defaults, never a crash', (t) async {
@@ -407,4 +431,10 @@ void main() {
 class _BrokenReader implements NicknameReader {
   @override
   Future<Map<String, String>> load() async => throw StateError('store unreadable');
+}
+
+class _SlowReader implements NicknameReader {
+  final Completer<Map<String, String>> answer = Completer<Map<String, String>>();
+  @override
+  Future<Map<String, String>> load() => answer.future;
 }

@@ -110,18 +110,29 @@ class LocalOnboardingDraftRepository implements OnboardingDraftRepository {
   final LocalNamespace _ns;
   static const String _key = 'draft';
 
+  /// The answers a failed save could not keep, held for this run so she is not asked again after pairing.
+  static OnboardingDraft? _unsaved;
+
   @override
   Future<OnboardingDraft?> load() async {
+    if (_unsaved != null) return _unsaved;
     final Object? raw = await _ns.get(_key);
     if (raw is! Map) return null;
     return OnboardingDraft.fromJson(Map<String, Object?>.from(raw));
   }
 
   @override
-  Future<void> save(OnboardingDraft draft) => _ns.put(_key, draft.toJson());
+  Future<void> save(OnboardingDraft draft) async {
+    _unsaved = draft;
+    await _ns.put(_key, draft.toJson());
+    _unsaved = null;
+  }
 
   @override
-  Future<void> clear() => _ns.delete(_key);
+  Future<void> clear() {
+    _unsaved = null;
+    return _ns.delete(_key);
+  }
 }
 
 /// What one attempt to deliver the draft came to.

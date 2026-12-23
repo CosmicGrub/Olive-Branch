@@ -107,6 +107,16 @@ void main() {
       expect(back?.name, 'Ivy');
     });
 
+    test('answers that could not be saved are still there for the rest of this run', () async {
+      final LocalOnboardingDraftRepository repo = LocalOnboardingDraftRepository(_FullPhone());
+      await expectLater(repo.save(_done), throwsStateError);
+      final LocalOnboardingDraftRepository afterPairing = LocalOnboardingDraftRepository(
+          LocalServices.memory(childId: 'c-1', isLive: true, demoSeeds: false).area('onboarding', ownerId: kPendingDeviceScope));
+      expect((await afterPairing.load())?.name, _done.name);
+      await afterPairing.clear();
+      expect(await afterPairing.load(), isNull);
+    });
+
     test('clear removes it', () async {
       final LocalServices s = LocalServices.memory(
           childId: kPendingDeviceScope, isLive: true, demoSeeds: false);
@@ -409,4 +419,12 @@ class _FlakyClearRepo extends MemoryOnboardingDraftRepository {
   _FlakyClearRepo(super.draft);
   @override
   Future<void> clear() async => throw StateError('clear failed');
+}
+
+/// A phone with no room left: every write fails.
+class _FullPhone implements LocalNamespace {
+  @override
+  Future<void> put(String key, Object? value) async => throw StateError('disk full');
+  @override
+  dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
 }
