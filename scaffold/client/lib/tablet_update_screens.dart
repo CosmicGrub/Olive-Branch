@@ -178,6 +178,10 @@ class _TabletUpdateBodyState extends State<_TabletUpdateBody> {
           _notes(u.notes),
           const SizedBox(height: 6),
           Text('${friendlyMegabytes(u.apk.size)}. Nothing is installed yet.', style: theme.textTheme.bodySmall),
+          if (s.result != null) ...<Widget>[
+            const SizedBox(height: 8),
+            _words(tabletUpdateAdultWords(s.result!), key: const Key('tabletUpdateResult')),
+          ],
           const SizedBox(height: 10),
           Wrap(spacing: 8, children: <Widget>[
             FilledButton(key: const Key('tabletUpdateGet'), onPressed: s.acceptOffer, child: const Text('Get it')),

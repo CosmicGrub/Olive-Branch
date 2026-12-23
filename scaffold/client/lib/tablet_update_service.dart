@@ -303,6 +303,7 @@ class TabletUpdateService extends ChangeNotifier {
   Future<void> acceptOffer() async {
     final TabletUpdateReceiver? r = _receiver;
     if (r == null) return;
+    _result = null;
     try {
       await r.accept();
     } on TabletUpdateRefused catch (e) {
