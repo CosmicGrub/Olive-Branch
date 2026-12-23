@@ -176,6 +176,9 @@ void main() {
     expect(after, isNotNull);
     expect(after!.phoneOnly, isTrue);
     expect(await pinRepo.load(), isNull);
+    // A check that was already running can put the old verifier back; the pairing still has no code.
+    await pinRepo.save(LocalPinRecord(iterations: 1, salt: Uint8List(16), hash: Uint8List(32)));
+    expect((await repo.load())!.unlockVerifier, isNull);
   });
 
   test('paired kids: phone-only is kept and forget removes', () async {

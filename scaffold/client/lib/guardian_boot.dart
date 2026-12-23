@@ -164,6 +164,8 @@ Future<void> bootLiveGuardian({required String guardianId, required AuthSession 
   final String childId = await _liveChildId();
   final initialTheme = await _fetchInitialTheme(guardianId, childId);
   final bool? serverHasPin = await _fetchServerHasPin(guardianId);
+  // Asking may be what found out that this device was cut off: [_returnToPairing] is choosing the screen, not this.
+  if (session.hasEnded) return;
   final bool localPinSet = await _safe(local.pin.isSet, false);
   final GuardianEntry entry = resolveGuardianEntry(serverHasPin: serverHasPin, localPinSet: localPinSet);
   final LocalFamily? family = await _safe(local.families.load, null);
