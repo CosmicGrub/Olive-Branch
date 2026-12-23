@@ -665,13 +665,18 @@ class WelcomeService {
     for (final PendingItem p in s.pending) {
       if (p.hashHex == e.hashHex) pend = p;
     }
+    // About THIS request, not the person: they may have been welcomed by another one (a smaller one, say).
+    final bool isIn = s.members.any((LedgerMember m) => m.gidHex == personGid);
     String status;
-    if (s.members.any((LedgerMember m) => m.gidHex == personGid)) {
+    if (pend == null) {
+      // Voided or not in effect for another reason: not shown as a request.
+      if (!isIn || s.voided.containsKey(e.hashHex)) return null;
       status = 'welcomed';
-    } else if (pend == null) {
-      return null; // voided or not in effect for another reason: not shown as a request
+    } else if (pend.status == 'pending') {
+      if (isIn) return null; // nothing left to ask
+      status = 'waiting';
     } else {
-      status = pend.status == 'pending' ? 'waiting' : pend.status;
+      status = pend.status;
     }
     final Map<String, String> answers = <String, String>{};
     bool askerStepped = false;
