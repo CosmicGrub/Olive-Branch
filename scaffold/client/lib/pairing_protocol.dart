@@ -322,6 +322,11 @@ class AdultWindow extends ChangeNotifier {
   Uint8List? _pollNonce;
   final List<Uint8List> _helloNonces = <Uint8List>[];
 
+  /// True only once the credential has really left this phone (the tablet polled, proved it holds the key, and was
+  /// handed the sealed credential). A window can close [WindowState.closed] for other reasons too (it expired, it ran
+  /// out of tries): this is the one honest signal that delivery, not merely closing, happened.
+  bool delivered = false;
+
   Uint8List _freshNonce() {
     final Random r = Random.secure();
     return Uint8List.fromList(List<int>.generate(16, (_) => r.nextInt(256)));
@@ -721,6 +726,7 @@ class AdultWindow extends ChangeNotifier {
         if (state == WindowState.approved) {
           final Uint8List sealed = _sealed!;
           final PairedKid? kid = _kid;
+          delivered = true;
           close(); // a credential is handed over once, and only to a device that proved it holds the key
           // The record of this tablet is made when the credential LEAVES this phone, not when the grown-up taps Yes: a tablet
           // that never came back for it is not listed as connected.

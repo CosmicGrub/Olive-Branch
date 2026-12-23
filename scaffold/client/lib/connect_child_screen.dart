@@ -386,7 +386,6 @@ class _ConnectChildScreenState extends State<ConnectChildScreen> {
           : 'That was not it. Check the numbers on her tablet and type them again.';
     }
     _lastAttempts = w.attemptsLeft;
-    final bool wasSending = _stage == _Stage.sending;
     setState(() {
       switch (w.state) {
         case WindowState.awaitingApproval:
@@ -396,8 +395,9 @@ class _ConnectChildScreenState extends State<ConnectChildScreen> {
         case WindowState.declined:
           _stage = _Stage.intro;
         case WindowState.closed:
-          // A window closes right after it hands the credential over: only THEN is it connected.
-          if (wasSending) {
+          // A window closing is "connected" only when the credential really left this phone (w.delivered): sending can
+          // still end in a closed window with nothing delivered (it expired, or ran out of tries, while sending).
+          if (w.delivered) {
             _stage = _Stage.done;
           } else {
             _stage = _Stage.intro;
