@@ -6,6 +6,8 @@
 //
 // Also here: the on-device data catalogue must have a plain-words name for EVERY area (a raw
 // area id such as 'explainers' once reached a grown-up's screen).
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:olive_client/a11y_speech.dart';
@@ -157,6 +159,30 @@ void main() {
       expect(find.text('Papa'), findsOneWidget);
       expect(GrownupLabelScope.read(inner).nicknames, <String, String>{'g-dad': 'Papa'});
       expect(await t.runAsync(hers.load), <String, String>{'g-dad': 'Papa'}, reason: 'unchanged');
+    });
+
+    testWidgets('one child\'s names never show for another: the old ones go at once, and a late read is dropped', (t) async {
+      final Map<String, Completer<Map<String, String>>> reads = <String, Completer<Map<String, String>>>{
+        'a': Completer<Map<String, String>>(), 'b': Completer<Map<String, String>>()};
+      Widget app(String id) => MaterialApp(
+          home: GrownupLabelsProvider(
+              contacts: const <GrownupContact>[_dad], primaryId: 'g-dad', age: _nine, childId: id, reader: _SlowReader(reads[id]!),
+              child: Builder(builder: (BuildContext c) => Text(GrownupLabelScope.of(c).nameFor()))));
+      await t.pumpWidget(app('a'));
+      await t.pumpWidget(app('b'));
+      reads['b']!.complete(<String, String>{'g-dad': 'Papa'});
+      await t.pump();
+      await t.pump();
+      expect(find.text('Papa'), findsOneWidget);
+      reads['a']!.complete(<String, String>{'g-dad': 'Dada'});
+      await t.pump();
+      await t.pump();
+      expect(find.text('Papa'), findsOneWidget, reason: 'the first child\'s late answer is dropped');
+      reads['b'] = Completer<Map<String, String>>();
+      reads['a'] = Completer<Map<String, String>>();
+      await t.pumpWidget(app('a'));
+      expect(find.text('Papa'), findsNothing);
+      expect(find.text('Daddy'), findsOneWidget, reason: 'the default while the new names are read');
     });
 
     testWidgets('a store that cannot be read shows the defaults, never a crash', (t) async {
@@ -402,6 +428,13 @@ void main() {
       expect(find.textContaining("Nana's time"), findsWidgets);
     });
   });
+}
+
+class _SlowReader implements NicknameReader {
+  _SlowReader(this.answer);
+  final Completer<Map<String, String>> answer;
+  @override
+  Future<Map<String, String>> load() => answer.future;
 }
 
 class _BrokenReader implements NicknameReader {

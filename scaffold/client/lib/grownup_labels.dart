@@ -178,17 +178,23 @@ class _GrownupLabelsProviderState extends State<GrownupLabelsProvider> {
   @override
   void didUpdateWidget(GrownupLabelsProvider old) {
     super.didUpdateWidget(old);
-    if (old.reader != widget.reader || old.childId != widget.childId || old.services != widget.services) _load();
+    if (old.reader != widget.reader || old.childId != widget.childId || old.services != widget.services) {
+      _nicknames = const <String, String>{}; // the names of another child must not show while hers are read
+      _load();
+    }
   }
 
+  int _asked = 0;
+
   Future<void> _load() async {
+    final int mine = ++_asked;
     Map<String, String> n;
     try {
       n = await _reader.load();
     } catch (_) {
       n = const <String, String>{}; // a store that cannot be read shows the defaults
     }
-    if (!mounted) return;
+    if (!mounted || mine != _asked) return; // a later question has replaced this one
     setState(() => _nicknames = n);
   }
 
