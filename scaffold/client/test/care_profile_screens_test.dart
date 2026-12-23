@@ -289,6 +289,24 @@ void main() {
       expect(svc.isUnlocked, isFalse, reason: 'leaving the part closes it');
     });
 
+    testWidgets('an open part closes by itself when the PIN window ends, and the PIN opens it again', (t) async {
+      await svc.unlock(mom, _pinOk, '2580');
+      await svc.addEntry(mom, CareProfilePart.health, 'Asthma since 2024');
+      await _showPushed(t, () => part(CareProfilePart.health));
+      expect(find.text('Asthma since 2024'), findsOneWidget);
+      clock.t = clock.t.add(cpUnlockWindow);
+      await t.pump(cpUnlockWindow);
+      await t.pump();
+      expect(find.text('Asthma since 2024'), findsNothing);
+      expect(find.byKey(const Key('partClosed')), findsOneWidget);
+      await t.tap(find.byKey(const Key('partReopen')));
+      await t.pumpAndSettle();
+      await t.enterText(find.byKey(const Key('profilePinField')), '2580');
+      await t.tap(find.byKey(const Key('profilePinOk')));
+      await t.pumpAndSettle();
+      expect(find.text('Asthma since 2024'), findsOneWidget);
+    });
+
     testWidgets('cancelling leaves the part closed and the screen goes back', (t) async {
       await _showPushed(t, () => part(CareProfilePart.moods));
       expect(find.byKey(const Key('profilePinField')), findsOneWidget);
@@ -480,6 +498,21 @@ void main() {
       await t.tap(find.byKey(const Key('optHelps')));
       await t.pumpAndSettle();
       expect(t.widget<FilterChip>(find.byKey(const Key('optHealth'))).selected, isFalse);
+      expect(sheetText(t), isNot(contains('Asthma since')));
+      expect(find.byKey(const Key('sheetRelocked')), findsOneWidget);
+    });
+
+    testWidgets('the sheet drops the locked text by itself when the PIN window ends', (t) async {
+      await svc.unlock(mom, _pinOk, '2580');
+      await svc.addEntry(mom, CareProfilePart.health, 'Asthma since 2024');
+      await _show(t, sheet());
+      await t.ensureVisible(find.byKey(const Key('optHealth')));
+      await t.tap(find.byKey(const Key('optHealth')));
+      await t.pumpAndSettle();
+      expect(sheetText(t), contains('Asthma since 2024'));
+      clock.t = clock.t.add(cpUnlockWindow);
+      await t.pump(cpUnlockWindow);
+      await t.pumpAndSettle();
       expect(sheetText(t), isNot(contains('Asthma since')));
       expect(find.byKey(const Key('sheetRelocked')), findsOneWidget);
     });

@@ -587,6 +587,9 @@ class _PartState extends State<CareProfilePartScreen> {
   bool _gated = false;
   bool _refused = false;
   bool _showAway = false;
+  bool _timedOut = false;
+  bool _historyUp = false;
+  Timer? _closing;
 
   String get _me => (widget.principal?.userId as String?) ?? '';
 
@@ -601,6 +604,7 @@ class _PartState extends State<CareProfilePartScreen> {
 
   @override
   void dispose() {
+    _closing?.cancel();
     if (widget.part.locked) widget.service.lock();
     super.dispose();
   }
@@ -627,15 +631,34 @@ class _PartState extends State<CareProfilePartScreen> {
   Future<void> _reload() async {
     try {
       final CareProfileDoc d = await widget.service.read(widget.principal);
-      if (mounted) {
-        setState(() {
-          _doc = d;
-          _gated = true;
-        });
-      }
+      if (!mounted) return;
+      if (widget.part.locked && !widget.service.isUnlocked) return _close();
+      setState(() {
+        _doc = d;
+        _gated = true;
+        _timedOut = false;
+      });
+      _arm();
     } on CareProfileRefused {
       if (mounted) setState(() => _refused = true);
     }
+  }
+
+  void _arm() {
+    _closing?.cancel();
+    final Duration? left = widget.part.locked ? widget.service.unlockLeft : null;
+    if (left != null) _closing = Timer(left, () => widget.service.isUnlocked ? _arm() : _close());
+  }
+
+  /// The PIN window ended: what it opened leaves the screen, and the PIN is asked again.
+  void _close() {
+    if (!mounted) return;
+    if (_historyUp) Navigator.of(context).pop();
+    setState(() {
+      _doc = null;
+      _gated = false;
+      _timedOut = true;
+    });
   }
 
   Future<void> _write({CpEntry? existing, String? versionOf}) async {
@@ -682,7 +705,9 @@ class _PartState extends State<CareProfilePartScreen> {
     if (saved == true) await _reload();
   }
 
-  Future<void> _history(CpEntry e) => showDialog<void>(
+  Future<void> _history(CpEntry e) {
+    _historyUp = true;
+    return showDialog<void>(
         context: context,
         builder: (BuildContext ctx) => AlertDialog(
           title: const Text('What changed'),
@@ -699,7 +724,8 @@ class _PartState extends State<CareProfilePartScreen> {
           ),
           actions: <Widget>[TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Close'))],
         ),
-      );
+      ).whenComplete(() => _historyUp = false);
+  }
 
   Future<void> _do(Future<CareResult<Object?>> Function() f) async {
     final CareResult<Object?> r = await f();
@@ -749,7 +775,13 @@ class _PartState extends State<CareProfilePartScreen> {
     final CareProfileDoc? d = _doc;
     final String title = careProfilePartTitle(widget.part, widget.childName);
     if (d == null || !_gated) {
-      return Scaffold(appBar: AppBar(title: Text(title)), body: const SafeArea(child: Center(child: Text('This part is closed.', key: Key('partClosed')))));
+      return Scaffold(appBar: AppBar(title: Text(title)), body: SafeArea(child: Center(child: Column(mainAxisSize: MainAxisSize.min, children: <Widget>[
+            const Text('This part is closed.', key: Key('partClosed')),
+            if (_timedOut) ...<Widget>[
+              const SizedBox(height: 12),
+              FilledButton(key: const Key('partReopen'), onPressed: () => unawaited(_open()), child: const Text('Open it with your PIN')),
+            ],
+          ]))));
     }
     final List<List<CpEntry>> groups = cpDisagreements(d, widget.part);
     final Set<String> grouped = <String>{for (final List<CpEntry> g in groups) for (final CpEntry e in g) e.id};
@@ -1206,6 +1238,7 @@ class _SheetState extends State<CareProfileSheetScreen> {
   bool _refused = false;
   bool _everyday = false, _helps = false, _health = false, _moods = false;
   bool _relocked = false;
+  Timer? _closing;
 
   @override
   void initState() {
@@ -1215,6 +1248,7 @@ class _SheetState extends State<CareProfileSheetScreen> {
 
   @override
   void dispose() {
+    _closing?.cancel();
     widget.service.lock();
     super.dispose();
   }
@@ -1256,10 +1290,25 @@ class _SheetState extends State<CareProfileSheetScreen> {
         unlocked: widget.service.isUnlocked,
         now: (widget.clock ?? DateTime.now)(),
       );
-      if (mounted) setState(() => _text = t);
+      if (!mounted) return;
+      setState(() => _text = t);
+      _arm();
     } on CareProfileRefused {
       if (mounted) setState(() => _refused = true);
     }
+  }
+
+  /// The sheet rebuilds itself when the PIN window ends, so the locked text does not stay up until the next tap.
+  void _arm() {
+    _closing?.cancel();
+    final Duration? left = _health || _moods ? widget.service.unlockLeft : null;
+    if (left == null) return;
+    _closing = Timer(left, () {
+      if (!mounted) return;
+      if (widget.service.isUnlocked) return _arm();
+      setState(() => _text = null);
+      unawaited(_build());
+    });
   }
 
   Future<void> _toggle(String which, bool v) async {

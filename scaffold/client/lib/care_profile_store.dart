@@ -132,6 +132,10 @@ class CareProfileService {
   /// Whether the locked parts are open right now.
   bool get isUnlocked => _openUntil != null && _clock().isBefore(_openUntil!);
 
+  /// How long the locked parts stay open if nothing more happens; null when they are closed. A screen that shows one
+  /// uses this to clear itself in time: filtering a read cannot close what is already on screen.
+  Duration? get unlockLeft => isUnlocked ? _openUntil!.difference(_clock()) : null;
+
   /// Verifies [pin] with [verify] (the guardian PIN check) and, only if it is right, opens the locked parts for
   /// [cpUnlockWindow]. A null [verify] (no PIN on this device) keeps them locked.
   Future<bool> unlock(FamilyPrincipal? p, Future<bool> Function(String pin)? verify, String pin) async {
