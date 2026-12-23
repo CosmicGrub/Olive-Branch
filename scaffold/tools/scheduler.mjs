@@ -636,32 +636,13 @@ export async function runExpiryDigestJob(pool, opts = {}) {
   const leadDays = opts.leadDays ?? DIGEST_LEAD_DAYS;
   const limit = opts.batchLimit ?? DEFAULT_DIGEST_BATCH;
 
-  const arts = await withSystemSession(pool, (q) => q(
-    `SELECT id, child_id, kind,
-            to_char(captured_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS captured_at,
-            preserved,
-            to_char(expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS expires_at
-       FROM media_artifact
-      WHERE NOT preserved AND expires_at IS NOT NULL
-        AND expires_at > $1::timestamptz
-        AND expires_at <= $1::timestamptz + make_interval(days => $2::int)
-      ORDER BY child_id, expires_at
-      LIMIT $3`,
-    [now.toISOString(), leadDays, limit],
-  ));
-
-  const byChild = new Map();
-  for (const a of arts) {
-    if (!byChild.has(a.child_id)) byChild.set(a.child_id, []);
-    byChild.get(a.child_id).push({ id: a.id, kind: a.kind, capturedAt: a.captured_at,
-      preserved: a.preserved, expiresAt: a.expires_at });
-  }
-
-  let recorded = 0, unchanged = 0, errored = 0;
-  for (const [childId, list] of byChild) {
+  let scanned = 0, children = 0, recorded = 0, unchanged = 0, errored = 0;
+  const record = async (childId, list) => {
+    children++;
     try {
-      const rec = digestRecordFor(childId, list, now, leadDays);
-      if (!rec) { unchanged++; continue; }
+      const rec = digestRecordFor(childId,
+        list.sort((a, b) => a.expiresAt.localeCompare(b.expiresAt)), now, leadDays);
+      if (!rec) { unchanged++; return; }
       const inserted = await withSystemSession(pool, (q) => q(
         `INSERT INTO expiry_digest
            (child_id, lead_days, item_count, earliest_expiry, latest_expiry, digest_key, digest)
@@ -677,7 +658,38 @@ export async function runExpiryDigestJob(pool, opts = {}) {
       errLine({ event: 'row_error', job: 'expiry-digest', child_id: childId,
         error: String(e?.message ?? e).slice(0, 300), at: DateTime.utc().toISO() });
     }
+  };
+
+  // Every qualifying row is read, a page at a time, in child order. A page can end in the middle of a child, so her
+  // rows are held until the next child (or the end) shows that all of them have arrived: a digest is of the whole set.
+  let after = null, childId = null, list = [];
+  for (;;) {
+    const page = await withSystemSession(pool, (q) => q(
+      `SELECT id, child_id, kind,
+              to_char(captured_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS captured_at,
+              preserved,
+              to_char(expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS expires_at
+         FROM media_artifact
+        WHERE NOT preserved AND expires_at IS NOT NULL
+          AND expires_at > $1::timestamptz
+          AND expires_at <= $1::timestamptz + make_interval(days => $2::int)
+          AND ($4::uuid IS NULL OR (child_id, id) > ($4::uuid, $5::uuid))
+        ORDER BY child_id, id
+        LIMIT $3`,
+      [now.toISOString(), leadDays, limit, after?.child_id ?? null, after?.id ?? null],
+    ));
+    for (const a of page) {
+      if (a.child_id !== childId) {
+        if (list.length) await record(childId, list);
+        childId = a.child_id; list = [];
+      }
+      list.push({ id: a.id, kind: a.kind, capturedAt: a.captured_at, preserved: a.preserved, expiresAt: a.expires_at });
+    }
+    scanned += page.length;
+    if (page.length < limit) break;
+    after = page[page.length - 1];
   }
+  if (list.length) await record(childId, list);
 
   const purged = await withSystemSession(pool, (q) => q(
     `DELETE FROM expiry_digest
@@ -686,8 +698,7 @@ export async function runExpiryDigestJob(pool, opts = {}) {
     [now.toISOString(), DIGEST_KEEP_DAYS],
   ));
 
-  return { scanned: arts.length, children: byChild.size, recorded, unchanged, errored,
-    purged: purged.length, batchLimitHit: arts.length === limit };
+  return { scanned, children, recorded, unchanged, errored, purged: purged.length };
 }
 
 // ----------------------------------------------------------------- backup ---
@@ -963,7 +974,7 @@ export async function runNamedJob(pool, databaseUrl, jobName, storage = defaultM
     logLine({
       event: 'end', job: jobName, status: r.errored ? 'partial' : 'ok', duration_ms: durationMs,
       scanned: r.scanned, children: r.children, recorded: r.recorded, unchanged: r.unchanged,
-      errored: r.errored, purged: r.purged, batch_limit_hit: r.batchLimitHit,
+      errored: r.errored, purged: r.purged,
       at: DateTime.utc().toISO(),
     });
     return { ok: r.errored === 0, skipped: false };
