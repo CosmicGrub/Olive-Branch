@@ -354,4 +354,21 @@ void main() {
       expect(find.byKey(const Key('hospCardAllergies')), findsOneWidget);
     });
   });
+
+  testWidgets('server unreachable: a change saved to the local card is on the card at once', (t) async {
+    final EmergencyCardService s = await written();
+    await pump(t, EmergencyCardScreen(
+        childName: 'Ivy', baseUrl: 'http://api.test', guardianId: 'ga', childId: 'child-a',
+        httpClient: server(fail: true), localService: s, principal: gA));
+    expect(find.textContaining('Penicillin (rash)'), findsOneWidget);
+    await t.tap(find.byKey(const Key('editLocalCard')));
+    await t.pumpAndSettle();
+    await t.enterText(find.byKey(const Key('cardAllergies')), 'Bee stings');
+    await t.ensureVisible(find.byKey(const Key('saveCard')));
+    await t.tap(find.byKey(const Key('saveCard')));
+    await t.pumpAndSettle();
+    expect(find.textContaining('Bee stings'), findsOneWidget);
+    expect(find.textContaining('Penicillin (rash)'), findsNothing, reason: 'an old allergy list is the dangerous one');
+    expect(find.text("Couldn't reach the server, so this is the card saved on this device."), findsOneWidget);
+  });
 }

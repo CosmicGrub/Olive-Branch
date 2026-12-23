@@ -241,7 +241,8 @@ class _EmergencyCardScreenState extends State<EmergencyCardScreen> {
     final bool? saved = await Navigator.of(context).push<bool>(MaterialPageRoute<bool>(
         builder: (_) => EmergencyCardEditorScreen(
             service: widget.localService!, principal: widget.principal, childName: widget.childName)));
-    if (saved == true && !widget._isLive) await _loadLocal();
+    // Also when a live build fell back to the local card: what was just written is what has to be on screen.
+    if (saved == true && (!widget._isLive || _src == _Src.local)) await _loadLocal();
   }
 
   /// The ONLY place this screen calls the network — mirrors meds_care.dart's
