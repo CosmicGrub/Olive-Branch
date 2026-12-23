@@ -567,8 +567,13 @@ class _Reducer {
     }
     final bool settling = d.settlingAt(e.issuedAtMs);
     final Map<String, Object?> b = e.body;
-    if (s.paused.containsKey(n.signerHex) && e.type != EntryType.guardianLeave) {
-      // A suspended device signs nothing. Leaving the family stays a floor: the person themself can always leave.
+    if (s.paused.containsKey(n.signerHex) &&
+        e.type != EntryType.guardianLeave &&
+        e.type != EntryType.deviceRevokeCancel) {
+      // A suspended device signs nothing, with the same two floors as above: leaving the family (the person
+      // themself can always leave), and defending their OWN device against a pending revocation -- _revokeCancel's
+      // own "only-the-owner-can-cancel" check still gates this, so a pause cannot be used to run out the clock on
+      // a notice the device's real owner is trying to cancel.
       n.reject = 'signer-paused';
       return;
     }
