@@ -45,6 +45,7 @@ class OnboardingDraft {
     this.birthdayDay,
     this.complete = false,
     this.ageLocked = false,
+    this.forChild,
   });
 
   /// Exactly what she typed; null when she skipped the step.
@@ -64,6 +65,13 @@ class OnboardingDraft {
   /// count (P2).
   final bool ageLocked;
 
+  /// The child this device was first connected to after the questions. Null until then. See [DraftForChild].
+  final String? forChild;
+
+  OnboardingDraft boundTo(String childId) => OnboardingDraft(
+      name: name, age: age, gender: gender, colourId: colourId, birthdayMonth: birthdayMonth, birthdayDay: birthdayDay,
+      complete: complete, ageLocked: ageLocked, forChild: childId);
+
   Map<String, Object?> toJson() => <String, Object?>{
         if (name != null) 'name': name,
         if (age != null) 'age': age,
@@ -73,6 +81,7 @@ class OnboardingDraft {
         if (birthdayDay != null) 'birthdayDay': birthdayDay,
         if (ageLocked) 'ageLocked': true,
         'complete': complete,
+        if (forChild != null) 'forChild': forChild,
       };
 
   /// Fail-closed decode: a field of the wrong type is dropped, never trusted.
@@ -85,6 +94,7 @@ class OnboardingDraft {
         birthdayDay: m['birthdayDay'] is int ? m['birthdayDay'] as int : null,
         complete: m['complete'] == true,
         ageLocked: m['ageLocked'] == true && m['age'] is int,
+        forChild: m['forChild'] is String ? m['forChild'] as String : null,
       );
 }
 
@@ -122,6 +132,33 @@ class LocalOnboardingDraftRepository implements OnboardingDraftRepository {
 
   @override
   Future<void> clear() => _ns.delete(_key);
+}
+
+/// The device's draft as one connected child sees it. The first child it is read for owns it from then on, so a tablet that
+/// is later connected to another child never writes the first one's answers into the second one's profile, and the second
+/// child gets her own welcome.
+class DraftForChild implements OnboardingDraftRepository {
+  DraftForChild(this._repo, this.childId);
+  final OnboardingDraftRepository _repo;
+  final String childId;
+
+  @override
+  Future<OnboardingDraft?> load() async {
+    final OnboardingDraft? d = await _repo.load();
+    if (d == null || !d.complete || d.forChild == childId) return d;
+    if (d.forChild != null) return null;
+    final OnboardingDraft mine = d.boundTo(childId);
+    await _repo.save(mine); // if this fails nothing is sent: it stays an unread draft, tried again later
+    return mine;
+  }
+
+  @override
+  Future<void> save(OnboardingDraft draft) => _repo.save(draft.boundTo(childId));
+
+  @override
+  Future<void> clear() async {
+    if ((await _repo.load())?.forChild == childId) await _repo.clear();
+  }
 }
 
 /// What one attempt to deliver the draft came to.

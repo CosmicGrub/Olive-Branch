@@ -279,8 +279,12 @@ class AdultWindow extends ChangeNotifier {
   /// Mode B: the adult scanned the child's picture. From now on only a hello that carries that device's key AND a
   /// valid proof-of-possession signature is answered, and anything else is dropped BEFORE an attempt is counted.
   /// The window's tag is then made from the child's salt, which only that child can recognise.
+  /// A claim already under way was let in before this choice, so it is dropped: it would hold the window against the
+  /// child that was picked, and its confirmation is not checked against the picked key.
   void allowChild({required Uint8List childKey, required Uint8List childSalt}) {
     if (state != WindowState.open) return;
+    _pending = null;
+    _pendingAt = null;
     _allowedChildKey = Uint8List.fromList(childKey);
     _childSalt = Uint8List.fromList(childSalt);
     notifyListeners();
